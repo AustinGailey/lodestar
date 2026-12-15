@@ -2,18 +2,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage } from 'node:http';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { fetchBus, transact } from '../src/bus/bus.ts';
 import type { Agent } from '../src/bus/agents.ts';
-import { attemptTransition, decidePost, decideTransition, DuplicateRef, legalTransition, listPosts, markPublished, publishTransition, queuePost, recordLegal, type QueuedPost } from '../src/bus/posts.ts';
+import { attemptTransition, decidePost, decideTransition, DuplicateRef, isSendLocked, legalTransition, listPosts, lockTransition, markPublished, newSendRun, publishTransition, queuePost, recordAttempt, recordLegal, SendLocked, takeSendLock, type QueuedPost } from '../src/bus/posts.ts';
 import { resolve, type Policy } from '../src/autonomy/policy.ts';
 import { adapterFor, DEFAULT_PUBLISH, holdHoursFor, loadPublishConfig, parsePublish, type PublishConfig } from '../src/publish/config.ts';
-import { approveVerdict, duePosts, isDue, legalCleared, legalGateFor, legalRecordVerdict, legalState, scheduleProblem, sendVerdict } from '../src/publish/rules.ts';
+import { approveVerdict, duePosts, isDue, legalCleared, legalGateFor, legalRecordVerdict, legalState, LOCK_FRESH_MS, lockNote, lockView, rejectedLockNote, scheduleProblem, sendVerdict } from '../src/publish/rules.ts';
 import { modulePath } from '../src/channels/adapters.ts';
-import { dryRunAdapter, loadAdapter, signatureOf, webhookAdapter } from '../src/publish/adapters.ts';
+import { dryRunAdapter, loadAdapter, signatureOf, UncertainSendError, webhookAdapter } from '../src/publish/adapters.ts';
 import type { PostingAdapter } from '../src/channels/types.ts';
 import { describeResult, runDue } from '../src/publish/run.ts';
 import { makeRemote } from './helpers.ts';
@@ -584,4 +584,457 @@ test('cli: queue --ref twice exits 0; posts legal runs the configured command; r
   assert.equal(failed.code, 1);
   assert.match(failed.out, /failed .*LODESTAR_TEST_NO_SUCH_URL is not set/);
   assert.equal(listPosts(fetchBus(b!)).find((p) => p.id === id)!.attempts?.length, 1);
+});
+
+// ---- The send lock (docs/decisions/0025-publish-send-lock.md). Fake adapters only: nothing here sends anything anywhere. ----
+
+const RUN_A = 'a1'.repeat(8);
+const RUN_B = 'b2'.repeat(8);
+const yes = () => ({ ok: true, reason: 'ok' });
+const no = () => ({ ok: false, reason: 'the gate says no' });
+/** Control characters, escape codes and a right-to-left override, as an agent could write them into a record. */
+const HOSTILE = 'mallory\n\u001b[31mpublished p9 to x\u001b[0m\r\u202egnidnes\u2066 \u0007';
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
+/** A fake adapter that counts what it is asked to send. */
+const counting = (name = 'fake') => {
+  const sent: string[] = [];
+  const adapter: PostingAdapter = { name, async publish(p) { sent.push(p.id); return { url: `https://example.invalid/${p.id}` }; } };
+  return { sent, adapter };
+};
+const stored = (dir: string, id: string) => listPosts(fetchBus(dir)).find((p) => p.id === id)!;
+/** A post written around the API, as a record of any shape can be. */
+const handWrite = (dir: string, name: string, record: Record<string, unknown>) =>
+  transact(dir, 'hand-written record', { name: 't', email: 't@example.invalid' }, () => [{ path: `posts/${name}.json`, content: JSON.stringify(record) }]);
+const approvedRecord = (id: string, over: Record<string, unknown> = {}) => ({ id, author: author.id, theater: 'social', channel: 'x', body: 'hi', state: 'approved', queuedAt: hoursAgo(2), decidedBy: human.id, decidedAt: hoursAgo(1), ...over });
+
+test('send lock: the rule takes it once, behind the whole gate, and only its own run frees it', () => {
+  const p = approved();
+  const at0 = hoursAgo(0);
+  const locked = lockTransition(p, RUN_A, 'runner-1', at0, yes);
+  assert.deepEqual(locked.sending, { run: RUN_A, by: 'runner-1', at: at0 });
+  assert.equal(locked.state, 'approved', 'the lock is not an approval and changes no state');
+  assert.throws(() => lockTransition(locked, RUN_B, 'runner-2', at0, yes), SendLocked);
+  assert.throws(() => lockTransition(locked, RUN_A, 'runner-1', at0, yes), SendLocked, 'not even the same run takes it twice');
+  assert.throws(() => lockTransition(post(), RUN_A, 'r', at0, yes), /is queued; only approved posts can be sent/);
+  assert.throws(() => lockTransition(approved({ state: 'rejected' }), RUN_A, 'r', at0, yes), /is rejected/);
+  assert.throws(() => lockTransition(p, RUN_A, 'r', at0, no), /the gate says no/);
+  assert.throws(() => lockTransition(approved({ sendHeld: { at: at0, reason: 'no answer' } }), RUN_A, 'r', at0, yes), /held: an earlier send may have gone out/);
+  assert.throws(() => lockTransition(p, 'short', 'r', at0, yes), /at least 8 random bytes/);
+  assert.match(newSendRun(), /^[0-9a-f]{16}$/, '8 random bytes');
+  assert.notEqual(newSendRun(), newSendRun());
+
+  // Any `sending` value locks, whatever its shape.
+  for (const odd of [null, '', 'yes', 0, false, {}, { by: 'someone' }, []]) {
+    const record = { ...p, sending: odd } as unknown as QueuedPost;
+    assert.equal(isSendLocked(record), true, JSON.stringify(odd));
+    assert.throws(() => lockTransition(record, RUN_A, 'r', at0, yes), SendLocked, JSON.stringify(odd));
+    assert.equal(isSendLocked(attemptTransition(record, 'boom', at0, false, RUN_A)), true, 'a failure never removes a lock it cannot read');
+  }
+  assert.equal(isSendLocked(p), false, 'a record without the field is not locked');
+
+  // Ownership is the run id alone.
+  assert.equal(attemptTransition(locked, 'refused', at0, false, RUN_A).sending, undefined, 'its own definite failure frees it');
+  assert.deepEqual(attemptTransition(locked, 'refused', at0, false, RUN_B).sending, locked.sending, 'another run\'s failure does not');
+  assert.deepEqual(attemptTransition(locked, 'cannot load adapter', at0).sending, locked.sending, 'nor one from a run that took nothing');
+  const held = attemptTransition(locked, 'no answer', at0, true, RUN_A);
+  assert.ok(held.sendHeld && held.sending === undefined, 'an uncertain send swaps the lock for the hold');
+  const heldByOther = attemptTransition(locked, 'no answer', at0, true, RUN_B);
+  assert.ok(heldByOther.sendHeld && heldByOther.sending, 'under the same rule');
+  // Same agent id, different run: still not the owner.
+  assert.ok(attemptTransition({ ...locked, sending: { ...locked.sending!, by: 'runner-2' } }, 'refused', at0, false, RUN_B).sending);
+
+  // The result ends the lock in the same record.
+  const done = publishTransition(locked, 'https://example.invalid/1', at0);
+  assert.equal(done.state, 'published');
+  assert.equal('sending' in done, false);
+  // A human reject of a taken post is final: no rule sends a rejected post, lock or no lock.
+  const pulled = decideTransition(locked, human, 'reject', 'not this week', at0);
+  assert.equal(pulled.state, 'rejected');
+  assert.throws(() => lockTransition(pulled, RUN_B, 'r', at0, yes), /is rejected/);
+  assert.equal(isDue(pulled, NOW), false);
+  assert.throws(() => publishTransition(pulled, undefined, at0), /only approved/);
+});
+
+test('send lock: what a human reads is one bounded line, whatever the record holds', () => {
+  const lock = (sending: unknown, id = 'p1') => ({ id, sending });
+  const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
+  assert.equal(lockNote({ id: 'p1' }, NOW), undefined);
+  assert.equal(lockNote(lock({ run: RUN_A, by: 'runner-1', at: minutesAgo(2) }), NOW), `another run is sending it (by runner-1, since ${minutesAgo(2)})`);
+  assert.equal(LOCK_FRESH_MS, 10 * 60_000);
+  const long = /^held: a run by runner-1 took this post at \S+ and recorded no result\. Check the channel, then record it with `lodestar posts published p1`, or reject it and queue it again$/;
+  assert.match(lockNote(lock({ run: RUN_A, by: 'runner-1', at: minutesAgo(11) }), NOW)!, long, 'older than ten minutes');
+  assert.match(lockNote(lock({ run: RUN_A, by: 'runner-1', at: hoursAgo(24 * 30) }), NOW)!, long, 'a month old is still held, never free');
+  assert.match(lockNote(lock({ run: RUN_A, by: 'runner-1', at: new Date(NOW + 3600_000).toISOString() }), NOW)!, long, 'a time in the future');
+  for (const odd of [null, 'yes', {}, { run: RUN_A }, { by: 7, at: 7 }, { by: 'runner-1', at: 'soon' }, { by: 'runner-1', at: '9'.repeat(400) }]) {
+    const note = lockNote(lock(odd), NOW)!;
+    assert.match(note, /^held: a run by .+ took this post at a time that cannot be read and recorded no result\./, JSON.stringify(odd));
+  }
+  assert.equal(lockView(lock(null), NOW)!.by, 'an agent that is not named');
+
+  // Hostile parts: each is cleaned and cut on its own, and the instruction at the end survives.
+  for (const at of [minutesAgo(1), hoursAgo(50), `${minutesAgo(1)}\n\u001b[2Jx`]) {
+    const note = lockNote(lock({ run: HOSTILE, by: HOSTILE + 'x'.repeat(5000), at }, 'p1\n\u202e'), NOW)!;
+    assert.doesNotMatch(note, CONTROL);
+    assert.ok(note.length < 500, `bounded (${note.length})`);
+    assert.ok(note.startsWith('another run is sending it (by mallory ') || note.endsWith('or reject it and queue it again'), note);
+  }
+  const rejected = rejectedLockNote(lock({ run: RUN_A, by: HOSTILE, at: 'never' }), NOW)!;
+  assert.doesNotMatch(rejected, CONTROL);
+  assert.match(rejected, /^note: a run by mallory .* took this post at a time that cannot be read and recorded no result, so it may already be out: check the channel\. No run will send it now\.$/);
+  assert.equal(rejectedLockNote({}, NOW), undefined);
+
+  // The printed line: every part bounded, so the longest id, channel and reason still end with the instruction.
+  const detail = lockNote(lock({ run: RUN_A, by: 'b'.repeat(500), at: hoursAgo(50) }, 'i'.repeat(500)), NOW)!;
+  const line = describeResult({ id: 'i'.repeat(500), channel: `c\n${'c'.repeat(500)}\u202e`, outcome: 'blocked', detail });
+  assert.doesNotMatch(line, CONTROL);
+  assert.ok(line.length < 1000, `bounded (${line.length})`);
+  assert.match(line, /^blocked   i+ to c c+: held: a run by b+ took this post .* or reject it and queue it again$/);
+  assert.doesNotMatch(describeResult({ id: 'p1', channel: 'x', outcome: 'failed', adapter: `a\u001b[0m`, detail: `first\nsecond\u202e` }), CONTROL);
+});
+
+test('send lock: the take is a compare-and-set, so of two runners with the same view one wins', () => {
+  const { clones: [a, b] } = makeRemote(2);
+  const p = queuePost(a!, author, { channel: 'linkedin', body: 'once' });
+  decidePost(b!, human, p.id, 'approve');
+  fetchBus(a!);
+  // Runner A has read the record and decided to take it; before its push lands, runner B takes it.
+  let asked = 0;
+  let winner: QueuedPost | undefined;
+  assert.throws(
+    () => takeSendLock(a!, approver, p.id, RUN_A, () => {
+      if (asked++ === 0) winner = takeSendLock(b!, approver, p.id, RUN_B, yes);
+      return yes();
+    }),
+    (e: unknown) => e instanceof SendLocked && e.existing.sending?.run === RUN_B,
+  );
+  assert.equal(asked, 2, 'the loser was asked again on the new view, and refused there');
+  assert.equal(winner!.sending!.run, RUN_B);
+  assert.deepEqual(stored(a!, p.id).sending, winner!.sending, 'exactly one lock, the winner\'s');
+  // The gate argument is evaluated inside the transaction, on the record as it is there.
+  const q = queuePost(a!, author, { channel: 'linkedin', body: 'pulled' });
+  decidePost(b!, human, q.id, 'approve');
+  decidePost(b!, human, q.id, 'reject', 'no');
+  assert.throws(() => takeSendLock(a!, approver, q.id, RUN_A, yes), /is rejected/);
+  assert.throws(() => takeSendLock(a!, approver, 'no-such-post', RUN_A, yes), /no queued post/);
+  assert.equal(isSendLocked(stored(a!, q.id)), false);
+});
+
+test('posts run: two runners racing on one due post send it once; the loser reports blocked', async () => {
+  // Two clones: two machines, each with its own .lodestar folder, sharing only the bus.
+  const { clones: [a, b] } = makeRemote(2);
+  const c = cfg({});
+  const p = queuePost(a!, author, { channel: 'linkedin', body: 'exactly once' });
+  decidePost(b!, human, p.id, 'approve');
+  const sent: string[] = [];
+  let loser: Awaited<ReturnType<typeof runDue>> = [];
+  const second: PostingAdapter = { name: 'runner-b', async publish(x) { sent.push(`b:${x.id}`); return {}; } };
+  // Runner A is inside its send when runner B, with the same agent id, starts on the same due post.
+  const first: PostingAdapter = {
+    name: 'runner-a',
+    async publish(x) {
+      sent.push(`a:${x.id}`);
+      loser = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => second });
+      return { url: 'https://example.invalid/once' };
+    },
+  };
+  const winner = await runDue(a!, approver, { config: c, env: {}, adapterOf: () => first });
+  assert.deepEqual(sent, [`a:${p.id}`], 'one adapter call in all');
+  assert.deepEqual(winner.map((r) => r.outcome), ['published']);
+  assert.deepEqual(loser.map((r) => r.outcome), ['blocked'], 'blocked is not a failure: the exit code is as for any blocked post');
+  assert.match(describeResult(loser[0]!), new RegExp(`^blocked   ${p.id} to linkedin: another run is sending it \\(by reviewer-r, since \\S+\\)$`));
+  const after = stored(b!, p.id);
+  assert.equal(after.state, 'published');
+  assert.equal('sending' in after, false, 'the lock went in the commit that recorded the result');
+  assert.equal(after.attempts, undefined, 'the loser wrote no attempt');
+  assert.ok(!existsSync(join(b!, '.lodestar', 'sent')), 'the loser has no sent marker');
+});
+
+test('posts run: a lock with no result is never sent again, whatever its age; only a human settles it', async () => {
+  const { clones: [a, b] } = makeRemote(2);
+  const c = cfg({});
+  const fake = counting();
+  const run = (dir: string, over: Partial<Parameters<typeof runDue>[2]> = {}) => runDue(dir, approver, { config: c, env: {}, adapterOf: () => fake.adapter, ...over });
+
+  // A runner took the post, sent it (or not: nobody knows) and stopped before it wrote anything.
+  const crashed = queuePost(a!, author, { channel: 'linkedin', body: 'the runner stopped mid-send' });
+  decidePost(b!, human, crashed.id, 'approve');
+  takeSendLock(a!, approver, crashed.id, RUN_A, yes);
+  const [soon] = await run(b!);
+  assert.equal(soon!.outcome, 'blocked');
+  assert.match(soon!.detail!, /^another run is sending it \(by reviewer-r, since /);
+  // Hours, days, a month later: the words change, nothing else does.
+  for (const days of [1, 7, 30]) {
+    const [later] = await run(b!, { now: Date.now() + days * 86_400_000 });
+    assert.equal(later!.outcome, 'blocked', `${days} days on`);
+    assert.match(later!.detail!, new RegExp(`^held: a run by reviewer-r took this post at \\S+ and recorded no result\\. Check the channel, then record it with \`lodestar posts published ${crashed.id}\`, or reject it and queue it again$`));
+  }
+  // The machine that took it gets no further either: it has no sent marker, so it cannot know.
+  assert.equal((await run(a!, { now: Date.now() + 86_400_000 }))[0]!.outcome, 'blocked');
+  // A dry run says the same and writes nothing.
+  const before = fetchBus(a!).commit;
+  const [dry] = await run(b!, { dryRun: true });
+  assert.equal(dry!.outcome, 'blocked');
+  assert.match(dry!.detail!, /another run is sending it/);
+  assert.ok(!existsSync(join(b!, '.lodestar', 'outbox', `${crashed.id}.json`)));
+  assert.equal(fetchBus(a!).commit, before, 'a dry run writes nothing to the bus');
+  assert.deepEqual(fake.sent, [], 'no path sent it');
+  assert.equal(stored(a!, crashed.id).attempts, undefined, 'and a blocked run records no attempt');
+
+  // A failure from a run that does not hold the lock (its adapter cannot be loaded) leaves the lock alone.
+  const [broken] = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => { throw new Error('cannot load adapter module'); } });
+  assert.equal(broken!.outcome, 'failed');
+  assert.equal(stored(a!, crashed.id).attempts!.length, 1);
+  assert.equal(stored(a!, crashed.id).sending!.run, RUN_A, 'run A still holds it');
+  recordAttempt(b!, approver, crashed.id, 'refused', false, RUN_B);
+  assert.equal(stored(a!, crashed.id).sending!.run, RUN_A, 'a failed attempt from run B does not remove run A\'s lock');
+  assert.equal((await run(b!))[0]!.outcome, 'blocked');
+
+  // Settled by hand: recorded as published, which sends nothing and ends the lock.
+  const settled = markPublished(b!, human, crashed.id, 'https://example.invalid/by-hand', (x) => legalCleared(c, x, HUMANS));
+  assert.equal(settled.state, 'published');
+  assert.equal('sending' in stored(a!, crashed.id), false);
+
+  // The other way out: a human rejects it. That is final, and the same ref can be queued again as a new post.
+  const pulled = queuePost(a!, author, { channel: 'linkedin', body: 'rejected while taken', ref: 'cal-7' });
+  decidePost(b!, human, pulled.id, 'approve');
+  takeSendLock(a!, approver, pulled.id, RUN_A, yes);
+  decidePost(b!, human, pulled.id, 'reject', 'checked the channel: it is not out');
+  assert.deepEqual(await run(b!), [], 'a rejected post is never due');
+  const again = queuePost(a!, author, { channel: 'linkedin', body: 'rejected while taken', ref: 'cal-7' });
+  assert.notEqual(again.id, pulled.id);
+  decidePost(b!, human, again.id, 'approve');
+  assert.deepEqual((await run(b!)).map((r) => [r.id, r.outcome]), [[again.id, 'published']]);
+  assert.deepEqual(fake.sent, [again.id]);
+});
+
+test('posts run: once the adapter returned, nothing frees the lock or sends again', async () => {
+  const { clones: [a, b] } = makeRemote(2);
+  const c = cfg({});
+  const other = counting('elsewhere');
+  const elsewhere = () => runDue(a!, approver, { config: c, env: {}, adapterOf: () => other.adapter });
+
+  // 1. The platform took the post; this machine can write no sent marker and the bus will not store the link.
+  const p = queuePost(a!, author, { channel: 'linkedin', body: 'sent, then everything after failed' });
+  decidePost(b!, human, p.id, 'approve');
+  mkdirSync(join(b!, '.lodestar'), { recursive: true });
+  writeFileSync(join(b!, '.lodestar', 'sent'), 'a file where the marker folder belongs\n');
+  let calls = 0;
+  const oddLink: PostingAdapter = { name: 'odd-link', async publish() { calls++; return { url: 'javascript:alert(1)' }; } };
+  const [first] = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => oddLink });
+  assert.equal(first!.outcome, 'failed');
+  assert.match(first!.detail!, /^sent, but not recorded \(published link must be an http\(s\) URL\); run `lodestar posts published \S+` \(the sent marker could not be written/);
+  assert.equal(calls, 1);
+  const left = stored(a!, p.id);
+  assert.equal(left.state, 'approved');
+  assert.ok(left.sending, 'the lock is still there');
+  assert.equal(left.attempts, undefined, 'it is not recorded as a failed attempt, which would free it');
+  // A later run from a second clone sends nothing; nor does this machine, marker or no marker.
+  assert.deepEqual((await elsewhere()).map((r) => r.outcome), ['blocked']);
+  const [sameMachine] = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => oddLink });
+  assert.equal(sameMachine!.outcome, 'blocked');
+  assert.equal(calls, 1);
+  assert.deepEqual(other.sent, []);
+  markPublished(a!, human, p.id);
+
+  // 2. The marker cannot be written but the bus takes the result: published, lock gone.
+  const q = queuePost(a!, author, { channel: 'linkedin', body: 'sent, marker failed, recorded' });
+  decidePost(b!, human, q.id, 'approve');
+  const fine = counting();
+  assert.deepEqual((await runDue(b!, approver, { config: c, env: {}, adapterOf: () => fine.adapter })).map((r) => r.outcome), ['published']);
+  assert.equal('sending' in stored(a!, q.id), false);
+
+  // 3. An adapter that answers with nothing readable has still sent the post.
+  const r = queuePost(a!, author, { channel: 'linkedin', body: 'an adapter that returns nothing' });
+  decidePost(b!, human, r.id, 'approve');
+  const mute = { name: 'mute', async publish() { calls++; return undefined; } } as unknown as PostingAdapter;
+  assert.deepEqual((await runDue(b!, approver, { config: c, env: {}, adapterOf: () => mute })).map((x) => x.outcome), ['published']);
+  assert.equal(calls, 2);
+  assert.deepEqual((await elsewhere()), []);
+});
+
+test('posts run: a crash after the sent marker is recorded on the same machine without a second send', async () => {
+  const { clones: [a, b] } = makeRemote(2);
+  const c = cfg({});
+  const p = queuePost(a!, author, { channel: 'linkedin', body: 'sent, marked, not recorded' });
+  decidePost(b!, human, p.id, 'approve');
+  let calls = 0;
+  const oddLink: PostingAdapter = { name: 'odd-link', async publish() { calls++; return { url: 'javascript:alert(1)' }; } };
+  const [first] = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => oddLink });
+  assert.match(first!.detail!, /sent, but not recorded/);
+  assert.ok(stored(a!, p.id).sending, 'still locked on the bus');
+  // Another machine has no marker: it is blocked, and sends nothing.
+  const other = counting();
+  assert.deepEqual((await runDue(a!, approver, { config: c, env: {}, adapterOf: () => other.adapter })).map((r) => r.outcome), ['blocked']);
+  // The machine that sent it has the marker: it records the post and the lock goes with the result.
+  const [second] = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => oddLink });
+  assert.equal(second!.outcome, 'published');
+  assert.equal(calls, 1);
+  assert.deepEqual(other.sent, []);
+  const after = stored(a!, p.id);
+  assert.equal(after.state, 'published');
+  assert.equal('sending' in after, false);
+});
+
+test('posts run: a definite failure frees the lock for a retry; an uncertain one leaves a hold and no lock', async () => {
+  const { clones: [a, b] } = makeRemote(2);
+  const c = cfg({});
+  const plain = queuePost(a!, author, { channel: 'x', body: 'refused, then fine' });
+  const unsure = queuePost(a!, author, { channel: 'linkedin', body: 'no answer' });
+  decidePost(b!, human, plain.id, 'approve');
+  decidePost(b!, human, unsure.id, 'approve');
+  const calls: string[] = [];
+  let refuse = true;
+  const seen: unknown[] = [];
+  const adapter: PostingAdapter = {
+    name: 'flaky',
+    async publish(x) {
+      calls.push(x.id);
+      // The lock is on the bus before the adapter is called.
+      seen.push(stored(a!, x.id).sending?.by);
+      if (x.id === unsure.id) throw new UncertainSendError('no answer: the post may or may not have gone out');
+      if (refuse) throw new Error('refused; nothing was posted');
+      return {};
+    },
+  };
+  const run = (dir: string) => runDue(dir, approver, { config: c, env: {}, adapterOf: () => adapter });
+  const first = new Map((await run(b!)).map((r) => [r.id, r]));
+  assert.deepEqual(seen, ['reviewer-r', 'reviewer-r']);
+  assert.equal(first.get(plain.id)!.outcome, 'failed');
+  const afterPlain = stored(a!, plain.id);
+  assert.equal('sending' in afterPlain, false, 'freed in the commit that recorded the failure');
+  assert.deepEqual(afterPlain.attempts!.map((x) => x.error), ['refused; nothing was posted']);
+  const afterUnsure = stored(a!, unsure.id);
+  assert.ok(afterUnsure.sendHeld, 'the existing hold takes over');
+  assert.equal('sending' in afterUnsure, false);
+  // The next run, from another machine, retries the one and not the other.
+  refuse = false;
+  const second = new Map((await run(a!)).map((r) => [r.id, r]));
+  assert.equal(second.get(plain.id)!.outcome, 'published');
+  assert.equal(second.get(unsure.id)!.outcome, 'blocked');
+  assert.match(second.get(unsure.id)!.detail!, /held: an earlier send may have gone out/);
+  assert.equal(calls.filter((id) => id === unsure.id).length, 1);
+  assert.equal(calls.filter((id) => id === plain.id).length, 2);
+  // The hold on the record blocks inside the take as well, for a runner whose list is older than the hold.
+  assert.throws(() => takeSendLock(a!, approver, unsure.id, RUN_A, yes), /held: an earlier send may have gone out/);
+});
+
+test('posts run: no take, no send: a bus that cannot be reached, a reject or a legal fail before the take', async () => {
+  const { origin, clones: [a, b] } = makeRemote(2);
+  const c = cfg({ legal: { gate: 'agent' } });
+  const ready = (body: string) => {
+    const p = queuePost(a!, author, { channel: 'linkedin', body });
+    recordLegal(b!, counsel, p.id, 'pass');
+    decidePost(b!, approver, p.id, 'approve', undefined, yes);
+    return p;
+  };
+  const fake = counting();
+  // Each of these happens after this run listed the post as due and before it takes the lock.
+  const between = async (act: () => void) => (await runDue(b!, approver, { config: c, env: {}, humans: HUMANS, adapterOf: () => { act(); return fake.adapter; } }))[0]!;
+
+  const offline = ready('the bus goes away');
+  const down = await between(() => renameSync(origin, `${origin}.away`));
+  renameSync(`${origin}.away`, origin);
+  assert.equal(down.outcome, 'failed');
+  assert.match(down.detail!, /^the send lock could not be taken on the bus \(.*\); nothing was sent by this run\. If `lodestar posts list` now shows a run holding this post, settle it as a held post$/);
+  assert.doesNotMatch(down.detail!, /next run|try again|retr/i, 'no promise about the next run');
+  assert.deepEqual(fake.sent, [], 'zero adapter calls');
+  assert.equal(isSendLocked(stored(a!, offline.id)), false);
+  decidePost(a!, human, offline.id, 'reject', 'test done');
+
+  const pulled = ready('a human rejects it just before the take');
+  const stopped = await between(() => decidePost(a!, human, pulled.id, 'reject', 'not this one'));
+  assert.equal(stopped.outcome, 'blocked');
+  assert.match(stopped.detail!, /is rejected; only approved posts can be sent/);
+
+  const failedLegal = ready('legal fails it just before the take');
+  const refused = await between(() => recordLegal(a!, counsel, failedLegal.id, 'fail', 'names a rate'));
+  assert.equal(refused.outcome, 'blocked');
+  assert.match(refused.detail!, /legal: fail by legal-l \(names a rate\)/);
+
+  assert.deepEqual(fake.sent, [], 'none of the three was sent');
+  for (const p of [pulled, failedLegal]) {
+    const after = stored(a!, p.id);
+    assert.equal(isSendLocked(after), false, 'and none was taken');
+    assert.equal(after.attempts, undefined);
+  }
+  // A record approved around the API is refused by the same gate inside the take.
+  handWrite(a!, 'self', approvedRecord('self', { decidedBy: author.id }));
+  assert.throws(() => takeSendLock(b!, approver, 'self', RUN_A, (p) => sendVerdict(c, p, Date.now(), HUMANS)), /approved by its author/);
+});
+
+test('posts run and the cli: a lock of any shape blocks, and prints as one clean line', async () => {
+  const { clones: [a, b] } = makeRemote(2);
+  const c = cfg({});
+  const old = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  const shapes: Record<string, unknown> = { 'lock-null': null, 'lock-text': 'yes', 'lock-norun': { by: 'runner-1', at: old }, 'lock-empty': {}, 'lock-hostile': { run: HOSTILE, by: HOSTILE, at: old } };
+  for (const [id, sending] of Object.entries(shapes)) handWrite(a!, id, approvedRecord(id, { sending }));
+  // A record from before the lock existed still lists and still sends.
+  handWrite(a!, 'old-record', approvedRecord('old-record'));
+  const listed = listPosts(fetchBus(b!));
+  assert.deepEqual(listed.map((p) => p.id).sort(), [...Object.keys(shapes), 'old-record'].sort(), 'a malformed lock does not drop the post');
+  for (const id of Object.keys(shapes)) assert.equal(isSendLocked(listed.find((p) => p.id === id)!), true, `${id} is still locked after listing`);
+
+  const fake = counting();
+  for (const dryRun of [true, false]) {
+    const results = new Map((await runDue(b!, approver, { config: c, env: {}, dryRun, adapterOf: () => fake.adapter })).map((r) => [r.id, r]));
+    for (const id of Object.keys(shapes)) {
+      assert.equal(results.get(id)!.outcome, 'blocked', `${id} (dry run: ${dryRun})`);
+      const line = describeResult(results.get(id)!);
+      assert.doesNotMatch(line, CONTROL, id);
+      assert.match(line, new RegExp(`^blocked   ${id} to x: held: a run by .+ took this post at .+ and recorded no result\\. Check the channel, then record it with \`lodestar posts published ${id}\`, or reject it and queue it again$`));
+    }
+    assert.equal(results.get('old-record')!.outcome, dryRun ? 'dry-run' : 'published');
+  }
+  assert.deepEqual(fake.sent, ['old-record']);
+  for (const id of Object.keys(shapes)) assert.deepEqual(stored(a!, id).sending, shapes[id], `${id}: the lock is as it was`);
+
+  // The same through the command line: run, due and list each say it in one line per post.
+  const cli = join(import.meta.dirname, '..', 'bin', 'lodestar.mjs');
+  const run = (who: Agent, ...args: string[]) => {
+    const r = spawnSync(process.execPath, [cli, ...args], { cwd: b!, encoding: 'utf8', env: { ...process.env, LODESTAR_AGENT: who.id, LODESTAR_ROLE: who.role } });
+    return { code: r.status, out: r.stdout + r.stderr };
+  };
+  const ran = run(approver, 'posts', 'run');
+  assert.equal(ran.code, 0, 'a held post is blocked, not failed: the exit code does not change');
+  const runLines = ran.out.trim().split('\n');
+  assert.equal(runLines.length, Object.keys(shapes).length, ran.out);
+  for (const line of runLines) {
+    assert.match(line, /^blocked   lock-\S+ to x: held: a run by .* or reject it and queue it again$/);
+    assert.doesNotMatch(line, CONTROL);
+  }
+  for (const sub of ['due', 'list']) {
+    const shown = run(approver, 'posts', sub);
+    assert.equal(shown.code, 0, shown.out);
+    const heads = shown.out.split('\n').filter((l) => /^lock-/.test(l));
+    assert.equal(heads.length, Object.keys(shapes).length, shown.out);
+    for (const line of heads) {
+      assert.match(line, / · HELD: a run by .+ took this post at .+ and recorded no result\. Check the channel, then record it with `lodestar posts published lock-\S+`, or reject it and queue it again$/, sub);
+      assert.doesNotMatch(line, CONTROL);
+    }
+    assert.match(heads.find((l) => l.startsWith('lock-hostile'))!, /HELD: a run by mallory \[31mpublished p9 to x \[0m gnidnes took this post at \d{4}-/);
+  }
+  // A lock taken a moment ago reads as a send under way.
+  handWrite(a!, 'lock-fresh', approvedRecord('lock-fresh', { sending: { run: RUN_A, by: 'runner-1', at: new Date().toISOString() } }));
+  assert.match(run(approver, 'posts', 'list').out, /^lock-fresh .* · SENDING: another run is sending it \(by runner-1, since \S+\)$/m);
+  assert.match(run(approver, 'posts', 'run').out, /^blocked   lock-fresh to x: another run is sending it \(by runner-1, since \S+\)$/m);
+
+  // A human reject of a taken post: final, with one extra line saying it may be out.
+  const agentReject = run(approver, 'posts', 'reject', 'lock-hostile');
+  assert.equal(agentReject.code, 1, 'an agent still cannot reject');
+  const rejected = run({ id: 'human', role: 'human' }, 'posts', 'reject', 'lock-hostile', '--reason', 'checked');
+  assert.equal(rejected.code, 0, rejected.out);
+  const notes = rejected.out.split('\n').filter((l) => l.startsWith('note: '));
+  assert.equal(notes.length, 1, rejected.out);
+  assert.match(notes[0]!, /^note: a run by mallory .* took this post at \S+ and recorded no result, so it may already be out: check the channel\. No run will send it now\.$/);
+  assert.doesNotMatch(notes[0]!, CONTROL);
+  assert.equal(stored(a!, 'lock-hostile').state, 'rejected');
+  assert.doesNotMatch(run(approver, 'posts', 'run').out, /lock-hostile/, 'no later run touches it');
+  // A reject of a post no run took prints no such line.
+  handWrite(a!, 'plain', approvedRecord('plain'));
+  assert.doesNotMatch(run({ id: 'human', role: 'human' }, 'posts', 'reject', 'plain').out, /^note: /m);
+  // Recording it by hand ends the lock, and sends nothing.
+  const byHand = run(approver, 'posts', 'published', 'lock-null', '--link', 'https://example.invalid/p/1');
+  assert.equal(byHand.code, 0, byHand.out);
+  assert.equal('sending' in stored(a!, 'lock-null'), false);
+  assert.deepEqual(fake.sent, ['old-record']);
 });

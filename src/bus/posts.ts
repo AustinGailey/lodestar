@@ -7,6 +7,10 @@
  *
  * One file per post at posts/<id>.json. Decisions rewrite the file inside a bus transaction,
  * so two people deciding the same post at once can't both win.
+ *
+ * The send lock (`sending`, docs/decisions/0025-publish-send-lock.md) is a field of the same
+ * record: a run takes it in a bus transaction before it calls a sending adapter, so of two runs
+ * only one sends. It is not an approval and it never expires.
  */
 import { randomBytes } from 'node:crypto';
 import { BusConflict, transact, type BusView } from './bus.ts';
@@ -36,6 +40,32 @@ export class DuplicateRef extends BusConflict {
   }
 }
 
+/** Thrown when a run tries to take a post another run already took. `existing` is the record as the bus has it. */
+export class SendLocked extends BusConflict {
+  constructor(public existing: QueuedPost) {
+    super(`post ${existing.id} is already taken by a run`);
+  }
+}
+
+/** Which run is sending a post. Ownership is `run` alone: two runners may share an agent id. */
+export interface SendLock {
+  /** Random, made once per `posts run` (`newSendRun`). */
+  run: string;
+  by: string;
+  at: string;
+}
+
+/** A run id: 8 random bytes, as hex. */
+export const newSendRun = () => randomBytes(8).toString('hex');
+const isSendRun = (run: unknown): run is string => typeof run === 'string' && /^[0-9a-f]{16,64}$/.test(run);
+
+/**
+ * Is the post taken by a run? Any `sending` value locks, whatever its shape (null, a string, an
+ * object without `run`): records are written by agents, and a lock that cannot be read is still
+ * a lock.
+ */
+export const isSendLocked = (p: { sending?: unknown }): boolean => p.sending !== undefined;
+
 export const DEFAULT_KIND = 'post';
 export const kindOf = (p: { kind?: string }) => p.kind ?? DEFAULT_KIND;
 const MAX_ATTEMPTS_KEPT = 5;
@@ -60,6 +90,11 @@ export interface QueuedPost {
   attempts?: SendAttempt[];
   /** Set when a send may have gone out and nobody knows: `posts run` never sends such a post again. */
   sendHeld?: { at: string; reason: string };
+  /**
+   * The send lock: the run that took this post to send it. Set just before the adapter is called and
+   * removed in the commit that records the result. Read it with `isSendLocked`: any value locks.
+   */
+  sending?: SendLock;
   state: PostState;
   queuedAt: string;
   decidedBy?: string;
@@ -137,6 +172,8 @@ export function listPosts(view: BusView): QueuedPost[] {
         (p.legal === undefined || isLegal(p.legal)) &&
         (p.attempts === undefined || (Array.isArray(p.attempts) && p.attempts.every((a) => a && typeof a.at === 'string' && typeof a.error === 'string')))
       ) {
+        // `sending` is not checked for shape on purpose: any value is a lock (`isSendLocked`), and
+        // dropping or repairing a malformed one here would turn a locked post into an unlocked one.
         out.push(p);
       }
     } catch {
@@ -183,7 +220,28 @@ export function publishTransition(post: QueuedPost, url: string | undefined, at:
   const v = allow?.(post);
   if (v && !v.ok) throw new BusConflict(v.reason);
   if (url !== undefined && !isHttpUrl(url)) throw new BusConflict('published link must be an http(s) URL');
-  return { ...post, state: 'published', publishedAt: at, ...(url ? { url } : {}) };
+  // The result and the end of the send lock are one record, so one commit.
+  const { sending: _lock, ...rest } = post;
+  return { ...rest, state: 'published', publishedAt: at, ...(url ? { url } : {}) };
+}
+
+/**
+ * Take the send lock for `run`. `allow` is required: it is the whole send gate (`sendVerdict` in
+ * src/publish/rules.ts: approval, approver, legal, schedule), asked about the record as it is in
+ * this transaction. Refused when the post is not approved, the gate says no, a send is held, or
+ * any run (this one included) already took it. The lock is not an approval and changes no state.
+ */
+export function lockTransition(post: QueuedPost, run: string, by: string, at: string, allow: (post: QueuedPost) => { ok: boolean; reason: string }): QueuedPost {
+  if (!isSendRun(run)) throw new BusConflict('a send lock needs a run id of at least 8 random bytes, as hex');
+  if (post.state !== 'approved') throw new BusConflict(`post ${post.id} is ${post.state}; only approved posts can be sent`);
+  const v = allow(post);
+  if (!v.ok) throw new BusConflict(v.reason);
+  if (post.sendHeld !== undefined) {
+    const since = typeof post.sendHeld?.at === 'string' ? post.sendHeld.at : 'time not recorded';
+    throw new BusConflict(`held: an earlier send may have gone out (${since}). Check the channel, then record it with \`lodestar posts published ${post.id}\`, or reject it and queue it again`);
+  }
+  if (isSendLocked(post)) throw new SendLocked(post);
+  return { ...post, sending: { run, by, at } };
 }
 
 /**
@@ -207,12 +265,20 @@ export function legalTransition(
   return { ...post, legal: { verdict, by: by.id, at, ...(note ? { note } : {}) } };
 }
 
-/** A failed send: kept on the post (last few only) so the next run and the humans can see why. */
-export function attemptTransition(post: QueuedPost, error: string, at: string, uncertain = false): QueuedPost {
+/**
+ * A failed send: kept on the post (last few only) so the next run and the humans can see why.
+ * `run` is given only by the run whose own adapter call failed: the send lock is removed in the
+ * same record when, and only when, that run holds it. A failure from any other run (one that never
+ * took the post, or took nothing at all) leaves the lock alone.
+ */
+export function attemptTransition(post: QueuedPost, error: string, at: string, uncertain = false, run?: string): QueuedPost {
   const line = error.replace(/\s+/g, ' ').trim().slice(0, 300) || 'unknown error';
   const next: QueuedPost = { ...post, attempts: [...(post.attempts ?? []), { at, error: line }].slice(-MAX_ATTEMPTS_KEPT) };
   // The hold is a field of its own: later failures add attempts but never clear it.
   if (uncertain && !next.sendHeld) next.sendHeld = { at, reason: line };
+  const lock: unknown = post.sending;
+  const mine = isSendRun(run) && !!lock && typeof lock === 'object' && (lock as { run?: unknown }).run === run;
+  if (mine) delete next.sending;
   return next;
 }
 
@@ -253,6 +319,17 @@ export function recordLegal(
   return update(repo, agent, id, `legal ${verdict}`, (p) => legalTransition(p, agent, verdict, note, new Date().toISOString(), allow));
 }
 
-export function recordAttempt(repo: string, agent: Agent, id: string, error: string, uncertain = false): QueuedPost {
-  return update(repo, agent, id, uncertain ? 'send held' : 'send failed', (p) => attemptTransition(p, error, new Date().toISOString(), uncertain));
+/** `run`: only when this run's own adapter call failed (see `attemptTransition`). */
+export function recordAttempt(repo: string, agent: Agent, id: string, error: string, uncertain = false, run?: string): QueuedPost {
+  return update(repo, agent, id, uncertain ? 'send held' : 'send failed', (p) => attemptTransition(p, error, new Date().toISOString(), uncertain, run));
+}
+
+/**
+ * Compare-and-set: record `run` as the sender of this post. The bus pushes without force and runs
+ * the rule again on a fresh view after a rejected push, so of two runs holding the same old view
+ * exactly one gets the lock; the other gets `SendLocked`. Any throw means the lock was not taken
+ * as far as this caller can tell: the caller must not send.
+ */
+export function takeSendLock(repo: string, agent: Agent, id: string, run: string, allow: (post: QueuedPost) => { ok: boolean; reason: string }): QueuedPost {
+  return update(repo, agent, id, 'sending', (p) => lockTransition(p, run, agent.id, new Date().toISOString(), allow));
 }
