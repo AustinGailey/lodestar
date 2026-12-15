@@ -95,6 +95,17 @@ export interface SignalView {
   changePct?: number;
   /** Why the signal is flagged; empty when no threshold is crossed. */
   flags: string[];
+  /**
+   * Set when the job has gone quiet (see quietSince). Never part of `flags`: those decide the
+   * once-per-crossing warning event inside recordSignals, which must not depend on the clock.
+   */
+  quiet?: Quiet;
+}
+
+/** A signal whose job stopped recording: the first period it owes, and how many periods have ended with no record. */
+export interface Quiet {
+  expected: string;
+  missed: number;
 }
 
 /** A refusal, with every problem named and none of the refused text repeated. */
@@ -153,6 +164,72 @@ export function granularityOf(period: unknown): Granularity | null {
   }
   if (week) return Number(week[2]) >= 1 && Number(week[2]) <= isoWeeksIn(year) ? 'week' : null;
   return Number(month![2]) >= 1 && Number(month![2]) <= 12 ? 'month' : null;
+}
+
+const DAY_MS = 86_400_000;
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** When a period starts (UTC), for a period `granularityOf` accepts or the one right after such a period. */
+function periodStart(period: string): number | null {
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(period);
+  if (day) return Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]));
+  const month = /^(\d{4})-(\d{2})$/.exec(period);
+  if (month) return Date.UTC(Number(month[1]), Number(month[2]) - 1, 1);
+  const week = /^(\d{4})-W(\d{2})$/.exec(period);
+  if (!week) return null;
+  // ISO 8601: week 1 is the week (Monday to Sunday) that holds 4 January.
+  const jan4 = Date.UTC(Number(week[1]), 0, 4);
+  return jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * DAY_MS + (Number(week[2]) - 1) * 7 * DAY_MS;
+}
+
+/** The period of a granularity that holds an instant, in UTC: `2026-12-15`, `2026-W51`, `2026-12`. */
+export function periodAt(ms: number, granularity: Granularity): string {
+  const iso = new Date(ms).toISOString();
+  if (granularity === 'day') return iso.slice(0, 10);
+  if (granularity === 'month') return iso.slice(0, 7);
+  // An ISO week belongs to the year of its Thursday.
+  const midnight = Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
+  const thursday = new Date(midnight + (3 - ((new Date(midnight).getUTCDay() + 6) % 7)) * DAY_MS);
+  const week = 1 + Math.floor((thursday.getTime() - Date.UTC(thursday.getUTCFullYear(), 0, 1)) / (7 * DAY_MS));
+  return `${thursday.getUTCFullYear()}-W${pad(week)}`;
+}
+
+/** The period right after this one, in the same granularity; null when the text is not shaped like a period. */
+export function nextPeriod(period: string): string | null {
+  const start = periodStart(period);
+  if (start === null) return null;
+  const granularity: Granularity = period.includes('W') ? 'week' : period.length === 7 ? 'month' : 'day';
+  // A month starts on its first day, so 32 days later is always inside the next month.
+  return periodAt(start + (granularity === 'day' ? 1 : granularity === 'week' ? 7 : 32) * DAY_MS, granularity);
+}
+
+/** The instant a period ends (UTC): the start of the next one. Null when it is not a period. */
+export function periodEnd(period: string): number | null {
+  const next = nextPeriod(period);
+  return next === null ? null : periodStart(next);
+}
+
+/**
+ * How long after the owed period ends a signal still counts as current, in days, by granularity.
+ * It covers a job that records a finished period shortly after it ends.
+ */
+export const QUIET_GRACE_DAYS: Record<Granularity, number> = { day: 1, week: 2, month: 3 };
+
+/**
+ * Has the job gone quiet? With L the latest period, the job owes L+1. The signal is quiet from the
+ * end of L+1 plus the grace for its granularity (UTC), and not before: so a latest period that is
+ * current, or in the future, is never quiet. `expected` is L+1. `missed` is the number of periods
+ * after L whose end has passed at `now`; the grace is not counted in it, so it is at least 1 when
+ * quiet. Pure: the clock is the `now` passed in.
+ */
+export function quietSince(latestPeriod: string, now: number): Quiet | null {
+  const granularity = granularityOf(latestPeriod);
+  if (!granularity) return null;
+  const expected = nextPeriod(latestPeriod)!;
+  if (!(now >= periodEnd(expected)! + QUIET_GRACE_DAYS[granularity] * DAY_MS)) return null;
+  let missed = 0;
+  for (let p = expected; periodEnd(p)! <= now; p = nextPeriod(p)!) missed++;
+  return { expected, missed };
 }
 
 const PERIOD_HELP = 'period must be a real day (YYYY-MM-DD), ISO week (YYYY-Www) or month (YYYY-MM)';
@@ -233,7 +310,8 @@ export function parseBatch(text: string): Signal[] {
 
 export const signalPath = (s: { name: string; id: string }) => `signals/${s.name}/${s.id}.json`;
 const RECORD_KEYS = ['id', 'by', 'at', ...SIGNAL_KEYS] as readonly string[];
-const written = (a: SignalRecord, b: SignalRecord) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id);
+/** Order written: by time, then by id. */
+export const written = (a: SignalRecord, b: SignalRecord) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id);
 
 /**
  * Every well-formed signal record on the bus, in the order written. A malformed file (hand-edited,
@@ -279,7 +357,7 @@ export function recentSignals(records: SignalRecord[], config: SignalsConfig, no
 }
 
 /** A name keeps the granularity of its first record: the change is only ever between like periods. */
-function granularityOfName(own: SignalRecord[]): Granularity | null {
+export function granularityOfName(own: SignalRecord[]): Granularity | null {
   return own.length ? granularityOf([...own].sort(written)[0]!.period) : null;
 }
 
@@ -299,8 +377,11 @@ const fmtPct = (n: number) => `${(Math.round(n * 10) / 10).toFixed(1)}%`;
 /** A value with its unit: `120`, `4.5 hours`, `12%`. */
 export const withUnit = (n: number, unit?: Unit) => (unit === 'percent' ? `${fmt(n)}%` : unit && unit !== 'count' ? `${fmt(n)} ${unit}` : fmt(n));
 
-/** One name's view from its records, or null when it has none. Pure. */
-export function assessSignal(name: string, records: SignalRecord[], thresholds: SignalThresholds = {}): SignalView | null {
+/**
+ * One name's view from its records, or null when it has none. Pure. `quiet` is worked out only
+ * when `now` is given: without it nothing is quiet, which is how recordSignals calls this.
+ */
+export function assessSignal(name: string, records: SignalRecord[], thresholds: SignalThresholds = {}, now?: number): SignalView | null {
   const periods = latestByPeriod(records, name);
   const latest = periods.at(-1);
   if (!latest) return null;
@@ -315,6 +396,7 @@ export function assessSignal(name: string, records: SignalRecord[], thresholds: 
   if (t.max !== undefined && latest.value > t.max) flags.push(`above the maximum of ${fmt(t.max)}`);
   if (t.drop_pct !== undefined && changePct !== undefined && changePct <= -t.drop_pct) flags.push(`down ${fmtPct(-changePct)} since ${previous!.period} (limit ${fmt(t.drop_pct)}%)`);
   if (t.rise_pct !== undefined && changePct !== undefined && changePct >= t.rise_pct) flags.push(`up ${fmtPct(changePct)} since ${previous!.period} (limit ${fmt(t.rise_pct)}%)`);
+  const quiet = now === undefined ? null : quietSince(latest.period, now);
   return {
     name,
     period: latest.period,
@@ -325,31 +407,39 @@ export function assessSignal(name: string, records: SignalRecord[], thresholds: 
     ...(change !== undefined ? { change } : {}),
     ...(changePct !== undefined ? { changePct } : {}),
     flags,
+    ...(quiet ? { quiet } : {}),
   };
 }
 
 /**
- * One view per declared name that has a value: flagged ones first, then by name. Undeclared names
- * are never shown, and neither is a record above its name's limit (one written before the limit
- * existed, or by hand).
+ * One view per declared name that has a value: flagged or quiet ones first, then by name.
+ * Undeclared names are never shown, and neither is a record above its name's limit (one written
+ * before the limit existed, or by hand). With `now`, a name whose job has gone quiet is marked;
+ * a declared name with no record has no view at all, so it is never quiet.
  */
-export function assessSignals(all: SignalRecord[], config: SignalsConfig): SignalView[] {
+export function assessSignals(all: SignalRecord[], config: SignalsConfig, now?: number): SignalView[] {
   const records = all.filter((r) => r.value <= maxValueOf(config, r.name));
-  const views = [...config].map(([name, t]) => assessSignal(name, records, t)).filter((v): v is SignalView => v !== null);
-  return views.sort((a, b) => Number(b.flags.length > 0) - Number(a.flags.length > 0) || a.name.localeCompare(b.name));
+  const views = [...config].map(([name, t]) => assessSignal(name, records, t, now)).filter((v): v is SignalView => v !== null);
+  const first = (v: SignalView) => Number(v.flags.length > 0 || v.quiet !== undefined);
+  return views.sort((a, b) => first(b) - first(a) || a.name.localeCompare(b.name));
 }
 
 /** The title of the warning event and of the report's to-watch line: the name and numbers only. */
 export const flagTitle = (v: SignalView) => `signal ${v.name}: ${withUnit(v.value, v.unit)} for ${v.period}, ${v.flags.join('; ')}`;
 
-/** One report line: the latest value, the change since the previous period, and the flag when a threshold is crossed. */
+/** The report's to-watch line for a quiet signal: the name and a period only. */
+export const quietTitle = (v: SignalView) => `signal ${v.name}: quiet, no period since ${v.period}`;
+
+/** One report line: the latest value, the change since the previous period, the flag when a threshold is crossed, and whether the job has gone quiet. */
 export function signalLine(v: SignalView): string {
   const sign = (n: number) => (n > 0 ? '+' : '');
   const change =
     v.previous === undefined || v.change === undefined
       ? 'no earlier period to compare'
       : `${sign(v.change)}${withUnit(v.change, v.unit)}${v.changePct !== undefined ? ` (${sign(v.changePct)}${fmtPct(v.changePct)})` : ''} since ${v.previous.period}`;
-  return `${v.name}: ${withUnit(v.value, v.unit)} for ${v.period}, ${change}${v.flags.length ? ` · FLAGGED: ${v.flags.join('; ')}` : ''}`;
+  return `${v.name}: ${withUnit(v.value, v.unit)} for ${v.period}, ${change}${v.flags.length ? ` · FLAGGED: ${v.flags.join('; ')}` : ''}${
+    v.quiet ? ` · QUIET: no period since ${v.period}, ${v.quiet.expected} is overdue (${v.quiet.missed} missed)` : ''
+  }`;
 }
 
 /**
