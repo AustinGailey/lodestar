@@ -1,0 +1,71 @@
+name: dispatch
+
+# A dry run of one `lodestar dispatch` pass every 30 minutes: it shows what a live pass would
+# launch, and starts and writes nothing. Live passes (with a launch command) run only from the
+# cron on a machine the human controls (docs/dispatch.md, "Running it on a timer"; decision 0028).
+# This workflow takes no launch command and uses no secret. It reads the bus over the public
+# remote and never writes to it. Runs only main's own code, never PR code.
+#
+# Off until a human sets the repository variable LODESTAR_DISPATCH=on. With it set, the gate job
+# still reports `off` while dispatch.max_agents is 0, and the pass job is skipped.
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dispatch
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    # workflow_dispatch can pick any branch; only main's code runs here.
+    if: github.ref == 'refs/heads/main' && vars.LODESTAR_DISPATCH == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      enabled: ${{ steps.state.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Is dispatch on in lodestar.yaml?
+        id: state
+        # Reads lodestar.yaml only. If the command fails, this step fails and the pass is skipped.
+        run: |
+          state=$(npx lodestar dispatch enabled)
+          echo "$state"
+          if [ "${state%%:*}" = on ]; then echo enabled=true; else echo enabled=false; fi >> "$GITHUB_OUTPUT"
+
+  pass:
+    needs: gate
+    if: github.ref == 'refs/heads/main' && vars.LODESTAR_DISPATCH == 'on' && needs.gate.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: One dispatch pass, dry run
+        env:
+          LODESTAR_AGENT: builder-dsch
+          LODESTAR_ROLE: builder
+        run: npx lodestar dispatch --dry-run --summary-line

@@ -267,6 +267,7 @@ prefer `hold` or `human`.
   to stop it without having to approve every one.
   [publishing.md](publishing.md) covers the rest of the pipeline: a legal gate, per-kind hold
   windows, the schedule and the adapters that send posts.
+- **Dispatch on a timer** ([dispatch.md](dispatch.md#running-it-on-a-timer)): to stop it at once, remove the cron line, unset the repository variable `LODESTAR_DISPATCH`, or set `dispatch.max_agents: 0`.
 - **Legal and partner commitments** are not a check at all: make them `human-led` items.
 - **Identity.** Bus identities are declared, not authenticated (decision 0002), so "a human
   identity" stops mistakes and well-behaved agents, not a malicious one.

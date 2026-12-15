@@ -21,6 +21,7 @@ import { currentPolicy } from '../autonomy/policy.ts';
 import { currentHeading } from '../matrix/heading.ts';
 import type { ExternalDeps } from '../matrix/ids.ts';
 import { loadMatrix } from '../matrix/load.ts';
+import { oneLine } from '../matrix/pi.ts';
 import type { Next } from '../matrix/next.ts';
 import type { Opportunity } from '../matrix/schema.ts';
 import { humansOf } from '../warroom/settings.ts';
@@ -250,4 +251,27 @@ export async function dispatchPass(repo: string, by: Agent, launcher: Launcher, 
 export function resetSlot(repo: string, human: Agent, opp: string): boolean {
   if (human.role !== 'human') throw new BusConflict('only a human can reset a dispatch slot');
   return transact(repo, `dispatch: reset ${opp} by ${human.id}`, identityOf(human), (view) => (view.exists(slotPath(opp)) ? [{ path: slotPath(opp), delete: true }] : [])).changed;
+}
+
+/** Longest summary line a scheduler writes (docs/dispatch.md, "Running it on a timer"). */
+export const PASS_LINE_MAX = 300;
+
+/**
+ * One line for a scheduler's log or run summary. It is built from counts and item ids only:
+ * the launcher's error text never appears (it may hold paths or names), nor does any bus text.
+ */
+export function passLine(r: PassResult): string {
+  const { plan } = r;
+  const idsOf = (xs: { opp: string }[]) => (xs.length ? ` (${xs.map((x) => x.opp).join(', ')})` : '');
+  let line: string;
+  if (plan.blocked) {
+    const why = plan.limit === 0 ? (/^dispatch is off/.test(plan.blocked) ? 'off' : 'limited to 0 sessions') : 'paused by the weekly spend cap';
+    line = `dispatch: nothing launched, ${why}`;
+  } else {
+    const verb = r.dryRun ? 'dry run, would launch' : 'launched';
+    line =
+      `dispatch: ${verb} ${r.launched.length}${idsOf(r.launched)}, failed ${r.failed.length}${idsOf(r.failed)}, ` +
+      `waiting ${plan.waiting.length}, freed ${r.freed.length}${idsOf(r.freed)}, limit ${plan.limit}`;
+  }
+  return oneLine(line, PASS_LINE_MAX);
 }
