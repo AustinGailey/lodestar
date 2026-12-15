@@ -63,11 +63,9 @@ test('skills: the Opportunity Buddy skill exists with front matter and an intake
 
   const cli = read('src/cli.ts');
   const used = new Set([...skill.matchAll(/\blodestar ([a-z]+)\b/g)].map((m) => m[1]!));
-  // `signal` is named as a command that does not exist yet (the signals feed adds it).
-  used.delete('signal');
   for (const cmd of used) assert.ok(cli.includes(`case '${cmd}':`), `the skill names \`lodestar ${cmd}\`, which the CLI does not have`);
-  for (const cmd of ['hello', 'autonomy', 'quick', 'similar', 'new', 'velocity', 'privacy', 'post', 'inbox', 'thread', 'report']) assert.ok(used.has(cmd), `the intake procedure uses \`lodestar ${cmd}\``);
-  assert.match(skill, /signal` exists/, 'signals are a source only once the command exists');
+  for (const cmd of ['hello', 'autonomy', 'quick', 'similar', 'new', 'velocity', 'privacy', 'post', 'inbox', 'thread', 'report', 'signal']) assert.ok(used.has(cmd), `the intake procedure uses \`lodestar ${cmd}\``);
+  assert.match(skill, /lodestar signal list --json/, 'signals are read with the real command');
 });
 
 test('skills: intake says outright what it never does, and reads the one threshold constant', () => {
