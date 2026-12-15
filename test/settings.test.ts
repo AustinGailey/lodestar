@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { hello, type Agent } from '../src/bus/agents.ts';
-import { fetchBus } from '../src/bus/bus.ts';
+import { hello, identityOf, type Agent } from '../src/bus/agents.ts';
+import { fetchBus, transact } from '../src/bus/bus.ts';
 import { serve } from '../src/warroom/server.ts';
 import { parseHeading, previewHeading, readSettings, saveAutonomy, saveHeading, type HeadingPreview, type SaveResult, type SettingsView } from '../src/warroom/settings.ts';
 import { makeRemote, OPP_YAML } from './helpers.ts';
@@ -280,4 +280,15 @@ test('settings: the functions work without a server, and blank fields never beco
   assert.deepEqual(readSettings(ctx).heading, before.heading);
   assert.throws(() => saveHeading({ ...ctx, me: builder }, {}), /Only a human/);
   assert.equal(saveHeading(ctx, {}).settings.heading.source, 'bus');
+});
+
+test('settings: the "what next" preview never lists an item whose claim cannot be read', () => {
+  const repo = repoWithItems();
+  const live = { repo, me: builder, demo: false, token: 't' };
+  assert.ok(ids(previewHeading(live, {}).picks).includes('OPP-0003'), 'the control');
+  // A claim of OPP-0003 that lost its heartbeat, filed under another name.
+  const claim = { opp: 'OPP-0003', agent: 'builder-z', branch: 'opp/OPP-0003-x', claimedAt: new Date().toISOString() };
+  transact(repo, 'hand edit', identityOf(builder), () => [{ path: 'claims/OPP-0099.json', content: JSON.stringify(claim) }]);
+  assert.ok(!ids(previewHeading(live, {}).picks).includes('OPP-0003'));
+  assert.ok(!ids(readSettings(live).picks).includes('OPP-0003'));
 });

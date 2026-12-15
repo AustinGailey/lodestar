@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { git } from '../git.ts';
 import { fetchBus, type BusView } from '../bus/bus.ts';
 import type { Agent, AgentRecord } from '../bus/agents.ts';
-import type { Claim } from '../bus/claims.ts';
+import { unreadableClaims, type Claim } from '../bus/claims.ts';
 import { parseMessage, type Message } from '../bus/messages.ts';
 import { listEvents } from '../bus/events.ts';
 import { listIncidents } from '../bus/incidents.ts';
@@ -18,6 +18,7 @@ import { loadSignalsConfig, NO_SIGNALS } from '../signals/config.ts';
 import { assessSignals, listSignals } from '../signals/signals.ts';
 import { loadMatrix } from '../matrix/load.ts';
 import { listReviews, readRequest } from '../review/review.ts';
+import type { Skipped } from '../bus/malformed.ts';
 import { openPulls } from '../review/github.ts';
 import { loadPortfolio, loadProjectConfig } from './project.ts';
 import type { AppStatus, PrState, WarInput } from './types.ts';
@@ -40,16 +41,20 @@ export function githubSlug(repo: string): string | null {
  * Read every file under `dir`, keeping the records `ok` accepts. A file that doesn't parse or has
  * the wrong shape is skipped with a warning: one hand-edited bus file must not blind the Observatory.
  */
-function tolerant<T>(view: BusView, dir: string, parse: (path: string, text: string) => T, ok: (x: T) => boolean, warnings: string[]): T[] {
+function tolerant<T>(view: BusView, dir: string, parse: (path: string, text: string) => T, ok: (x: T) => boolean, warnings: string[], badPaths?: string[]): T[] {
   const out: T[] = [];
   let bad = 0;
   for (const path of view.list(dir)) {
     try {
       const x = parse(path, view.read(path) ?? '');
       if (x && ok(x)) out.push(x);
-      else bad++;
+      else {
+        bad++;
+        badPaths?.push(path);
+      }
     } catch {
       bad++;
+      badPaths?.push(path);
     }
   }
   if (bad) warnings.push(`${bad} malformed record(s) under ${dir}/ skipped`);
@@ -98,10 +103,15 @@ async function readPrs(repo: string, view: BusView, doneOpps: Set<string>, warni
   const out: PrState[] = [];
   for (const pr of numbers.sort((a, b) => a - b)) {
     try {
-      const request = readRequest(view, pr);
-      if (!request) continue;
+      const bad: Skipped[] = [];
+      const request = readRequest(view, pr, bad);
+      if (!request) {
+        if (bad.length) warnings.push(`review records for PR #${pr} are malformed; skipped`);
+        continue;
+      }
       if (open ? !open.has(pr) : request.opp && doneOpps.has(request.opp)) continue;
-      const reviews = listReviews(view, pr).filter((r) => r && str(r.sha) && str(r.reviewer) && str(r.verdict) && str(r.at));
+      const reviews = listReviews(view, pr, bad);
+      if (bad.length) warnings.push(`review records for PR #${pr} are malformed; skipped`);
       out.push({ request, reviews, head: heads.get(pr) ?? null });
     } catch {
       warnings.push(`review records for PR #${pr} are malformed; skipped`);
@@ -217,6 +227,7 @@ export async function readLive(repo: string, me: Agent | null, { reliability = t
     warnings.push((e as Error).message);
   }
   const now = Date.now();
+  const badClaims: string[] = [];
   const done = new Set(opportunities.filter((o) => o.status === 'done' || o.status === 'rejected').map((o) => o.id));
   return {
     mode: 'live',
@@ -228,7 +239,8 @@ export async function readLive(repo: string, me: Agent | null, { reliability = t
     me,
     opportunities,
     agents: view ? tolerant(view, 'agents', json<AgentRecord>, (a) => str(a.id) && str(a.role) && str(a.lastSeenAt), warnings) : [],
-    claims: view ? tolerant(view, 'claims', json<Claim>, (c) => str(c.opp) && str(c.agent) && str(c.heartbeatAt) && str(c.claimedAt), warnings) : [],
+    claims: view ? tolerant(view, 'claims', json<Claim>, (c) => str(c.opp) && str(c.agent) && str(c.heartbeatAt) && str(c.claimedAt), warnings, badClaims) : [],
+    unreadableClaims: unreadableClaims(badClaims.map((path) => ({ path, why: '' }))),
     messages: view ? safeMessages(view, warnings) : [],
     events: view ? listEvents(view) : [],
     incidents: view ? listIncidents(view) : [],

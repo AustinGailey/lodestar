@@ -8,10 +8,11 @@
  */
 import { fetchBus, transact, type BusView, type Change } from './bus.ts';
 import { identityOf, type Agent } from './agents.ts';
-import { claimPath, isStale, listClaims, type Claim } from './claims.ts';
+import { claimPath, isStale, listClaims, skippedClaimItems, UNREADABLE_HOLDER, type Claim } from './claims.ts';
 import { listIncidents, type Incident } from './incidents.ts';
 import { listMessages, newMessage, parseMessage, type Message } from './messages.ts';
 import { newEvent } from './events.ts';
+import type { Skipped } from './malformed.ts';
 import { openAsks } from '../warroom/model.ts';
 import { assessSignal, granularityOf, granularityOfName, maxValueOf, readSignals, signalPath, written, type SignalRecord, type SignalsConfig } from '../signals/signals.ts';
 
@@ -38,6 +39,11 @@ export interface ReapPlan {
   signals: string[];
   /** Set when the signal step failed; the claims and messages steps were already done and stand. */
   signalsError?: string;
+  /**
+   * Unreadable message records. While there is one, no message moves: nobody can tell which
+   * conversation it belongs to, or whether it is an ask a human still has open.
+   */
+  archiveHeldBy?: string[];
 }
 type ClaimPlan = Pick<ReapPlan, 'warn' | 'release' | 'keptForHuman'>;
 
@@ -226,18 +232,31 @@ function claimChanges(view: BusView, agent: Agent, graceHours: number, now: numb
  * view yet. The real run archives after that step is written, so the dry run plans against what it
  * would leave (released claims gone, its warnings posted) and both give the same list.
  */
-function archiveChanges(view: BusView, opts: Pick<ReapOptions, 'closed' | 'humans' | 'onMain'>, archiveDays: number, now: number, pending: Change[] = []): { ids: string[]; changes: Change[] } {
+function archiveChanges(view: BusView, opts: Pick<ReapOptions, 'closed' | 'humans' | 'onMain'>, archiveDays: number, now: number, pending: Change[] = []): { ids: string[]; changes: Change[]; heldBy: string[] } {
   const gone = new Set(pending.filter((c) => 'delete' in c).map((c) => c.path));
   const posted = pending.flatMap((c) => ('content' in c && c.path.startsWith('messages/') ? [parseMessage(c.path, c.content)] : []));
-  const messages = posted.length ? [...listMessages(view), ...posted].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) : listMessages(view);
-  const claims = listClaims(view).filter((c) => !gone.has(claimPath(c.opp)));
-  const ids = planArchiveWithFalseAlarms(messages, { closed: opts.closed, humans: opts.humans, incidents: listIncidents(view), claims, onMain: opts.onMain, archiveDays, now });
+  const badMessages: Skipped[] = [];
+  const read = listMessages(view, badMessages);
+  // A skipped message may be a reply in any conversation, or a human's open ask: none can be judged whole.
+  if (badMessages.length) return { ids: [], changes: [], heldBy: badMessages.map((s) => s.path) };
+  const messages = posted.length ? [...read, ...posted].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) : read;
+  // A claim that cannot be read still holds its item, so its fix is no false alarm; a claim file
+  // whose item cannot even be named, or an incident that cannot be read (it may be an open one
+  // naming the item), leaves no false alarm at all.
+  const badClaims: Skipped[] = [];
+  const claims: Claim[] = listClaims(view, badClaims).filter((c) => !gone.has(claimPath(c.opp)));
+  const stand = skippedClaimItems(badClaims);
+  for (const opp of stand.opps) claims.push({ opp, agent: UNREADABLE_HOLDER, branch: '', claimedAt: '', heartbeatAt: '' });
+  const badIncidents: string[] = [];
+  const incidents = listIncidents(view, badIncidents);
+  const onMain = stand.unnamed.length || badIncidents.length ? undefined : opts.onMain;
+  const ids = planArchiveWithFalseAlarms(messages, { closed: opts.closed, humans: opts.humans, incidents, claims, onMain, archiveDays, now });
   const changes: Change[] = [];
   for (const id of ids) {
     const from = `messages/${id}.md`;
     changes.push({ path: `${ARCHIVE_DIR}/${id}.md`, content: view.read(from)! }, { path: from, delete: true });
   }
-  return { ids, changes };
+  return { ids, changes, heldBy: [] };
 }
 
 /** The same move as messages: the file's bytes land under the archive and the source is deleted. */
@@ -247,6 +266,9 @@ function signalChanges(view: BusView, signalDays: number, now: number, config?: 
   for (const from of paths) changes.push({ path: `archive/${from}`, content: view.read(from)! }, { path: from, delete: true });
   return { paths, changes };
 }
+
+/** `archiveHeldBy` is on a plan only when something held the archive back. */
+const held = (paths: string[]) => (paths.length ? { archiveHeldBy: paths } : {});
 
 export interface ReapOptions {
   graceHours?: number;
@@ -285,9 +307,11 @@ export function reap(repo: string, agent: Agent, opts: ReapOptions): ReapPlan {
     const view = opts.view ?? fetchBus(repo);
     const t = now();
     const claims = claimChanges(view, agent, graceHours, t, opts.humans);
+    const archived = archiveChanges(view, opts, archiveDays, t, claims.changes);
     return {
       ...claims.plan,
-      archive: archiveChanges(view, opts, archiveDays, t, claims.changes).ids,
+      archive: archived.ids,
+      ...held(archived.heldBy),
       signals: opts.skipSignals ? [] : signalChanges(view, signalDays, t, opts.signals).paths,
     };
   }
@@ -298,13 +322,15 @@ export function reap(repo: string, agent: Agent, opts: ReapOptions): ReapPlan {
     return r.changes;
   });
   let archive: string[] = [];
+  let archiveHeldBy: string[] = [];
   transact(repo, `reap: archive by ${agent.id}`, identityOf(agent), (view) => {
     const r = archiveChanges(view, opts, archiveDays, now());
     archive = r.ids;
+    archiveHeldBy = r.heldBy;
     return r.changes;
   });
   let signals: string[] = [];
-  if (opts.skipSignals) return { ...claims, archive, signals };
+  if (opts.skipSignals) return { ...claims, archive, ...held(archiveHeldBy), signals };
   try {
     transact(repo, `reap: signals by ${agent.id}`, identityOf(agent), (view) => {
       const r = signalChanges(view, signalDays, now(), opts.signals);
@@ -312,7 +338,7 @@ export function reap(repo: string, agent: Agent, opts: ReapOptions): ReapPlan {
       return r.changes;
     });
   } catch (e) {
-    return { ...claims, archive, signals: [], signalsError: (e as Error).message.split('\n')[0]! };
+    return { ...claims, archive, ...held(archiveHeldBy), signals: [], signalsError: (e as Error).message.split('\n')[0]! };
   }
-  return { ...claims, archive, signals };
+  return { ...claims, archive, ...held(archiveHeldBy), signals };
 }

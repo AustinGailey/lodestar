@@ -3,7 +3,7 @@
  * `lodestar report` renders it for the morning log (last day) or the weekly report (last week).
  * It only reads: the matrix on this checkout, the bus, and open review requests.
  */
-import { isStale } from '../bus/claims.ts';
+import { isStale, UNREADABLE_HOLDER } from '../bus/claims.ts';
 import { isIncidentEvent, openIncidents, resolutionLine, withoutClosedIncidentAsks } from '../bus/incidents.ts';
 import type { Policy } from '../autonomy/policy.ts';
 import { daysUntil, describeDays, dueItems, type DueItem } from '../matrix/due.ts';
@@ -150,8 +150,11 @@ export function buildReport(
   // stale one that carries a human decision is never released. Any other stale claim holds nothing
   // (`next` offers the item), so say that and how to take it over; `claim --steal` obeys the spend
   // pause like any pickup.
+  const unreadable = new Set(input.unreadableClaims ?? []);
   const holderOf = (opp: string): string => {
     const c = claimOn.get(opp);
+    // A claim the bus has but nobody can read still holds the item: it is not free to take.
+    if (!c && unreadable.has(opp)) return `${opp}: its claim record cannot be read, a human repairs or removes claims/${opp}.json`;
     if (!c) return `${opp} unclaimed${paused ? ', agent pickup is paused' : ''}`;
     if (humans.has(c.agent) || !isStale(c, now)) return `${opp} held by ${c.agent}`;
     const quiet = `no heartbeat for ${Math.round(hoursBetween(c.heartbeatAt, now) * 10) / 10}h`;
@@ -254,12 +257,14 @@ export function buildReport(
   // What `lodestar next` offers. Where a human selects and nothing selected is ready, the best
   // scored ones instead, so a human can see what to select.
   const selectAuto = policy.checks.select === 'auto';
-  const offered = nextReady(input.opportunities, input.claims, { limit: 3, now, selectAuto, heading: heading.heading, incidents });
-  const ready = offered.length || selectAuto ? offered : nextReady(input.opportunities, input.claims, { limit: 3, now, any: true, incidents });
+  // As `next` reads claims (`claimsHeld`): an unreadable claim still holds its item, so it is not offered.
+  const held = [...input.claims, ...[...unreadable].filter((opp) => !claimOn.has(opp)).map((opp) => ({ opp, agent: UNREADABLE_HOLDER, branch: '', claimedAt: new Date(now).toISOString(), heartbeatAt: new Date(now).toISOString() }))];
+  const offered = nextReady(input.opportunities, held, { limit: 3, now, selectAuto, heading: heading.heading, incidents });
+  const ready = offered.length || selectAuto ? offered : nextReady(input.opportunities, held, { limit: 3, now, any: true, incidents });
   const nextUp = ready.map((r) => ({ id: r.opp.id, title: r.opp.title, wsjf: r.wsjf, selected: r.opp.status === 'selected', via: r.via }));
   // The heading's own picks, in `lodestar next` order, past any items a human selected outright.
   const headingNext = selectAuto
-    ? nextReady(input.opportunities, input.claims, { limit: Infinity, now, selectAuto, heading: heading.heading })
+    ? nextReady(input.opportunities, held, { limit: Infinity, now, selectAuto, heading: heading.heading })
         .filter((r) => r.via === 'pinned' || r.via === 'heading')
         .slice(0, 3)
         .map((r) => ({ id: r.opp.id, title: r.opp.title, wsjf: r.wsjf, via: r.via }))

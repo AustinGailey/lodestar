@@ -1,0 +1,18 @@
+id: OPP-0088
+title: Single bus record reads name the malformed file
+type: build
+pillar: security-stability
+status: candidate
+summary: OPP-0025 made the bus list functions skip malformed records. Reads of
+  one record by path (the claim in claim, release, assign, recall and authorsOf;
+  an agent's own presence record in inbox and mark-read) still throw a bare JSON
+  SyntaxError that does not name the file. Give them an error that names the
+  path and the repair, and decide whether a human may take over a malformed
+  claim. Also fold the Observatory's own tolerant readers in
+  src/warroom/sources.ts onto src/bus/malformed.ts so there is one shape check
+  per record kind.
+source:
+  - OPP-0025
+depends_on: []
+agent_mode: agent+review
+acceptance: []
