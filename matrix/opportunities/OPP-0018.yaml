@@ -26,7 +26,7 @@ acceptance:
 actuals:
   effort: 5
   completed_at: 2026-12-15
-  pr: PENDING
+  pr: https://github.com/AustinGailey/lodestar/pull/9
   notes: "src/discovery: a VersionControl interface, a GitHub connector that only sends GET, a tool-neutral inventory
     (languages, CI, code owners, deploy configs by file path) and a writer for Systems and Connections (migration
     0003, decision 0017). `lodestar discover vcs` writes to the local embedded database and prints counts only.
