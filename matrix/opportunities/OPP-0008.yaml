@@ -23,6 +23,7 @@ acceptance:
 actuals:
   effort: 8
   completed_at: "2026-12-15"
+  pr: https://github.com/AustinGailey/lodestar/pull/11
   notes: "`lodestar score OPP --from FILE` applies all five scores with a reason each or, when any
     is uncertain, writes nothing and posts one question per uncertain score. `validate` now fails
     an open scored item without a reason for each score, except the nine ids in
