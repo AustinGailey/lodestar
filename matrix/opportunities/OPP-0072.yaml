@@ -28,7 +28,7 @@ acceptance:
 actuals:
   effort: 3
   completed_at: 2026-12-15
-  pr: PR_URL
+  pr: https://github.com/AustinGailey/lodestar/pull/25
   notes: The acceptance is the plan review's wording (bus decision 20261215T145401169Z-reviewer-5a7d-8e26).
     The report now reads a claim as the reaper does. The archive gained one source of closed items,
     decided inside the reap transaction, and leaves in place any conversation holding a plan, a
