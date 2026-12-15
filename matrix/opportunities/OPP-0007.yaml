@@ -24,7 +24,7 @@ acceptance:
 actuals:
   effort: 3
   completed_at: '2026-12-15'
-  pr: https://github.com/AustinGailey/lodestar/pull/PRNUM
+  pr: https://github.com/AustinGailey/lodestar/pull/3
   notes: "The skill (.claude/skills/opportunity-buddy/SKILL.md) is a procedure plus one deterministic command,
     `lodestar similar` (src/matrix/similar.ts): words only, offline, exit 0 none, 1 match, 2 usage error. A test
     runs ideas restated from every section of docs/vision.md against this matrix and names the item each one
