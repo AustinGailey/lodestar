@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 /**
  * The few calls the migration runner and the importer need from a Postgres connection. Today the
- * only implementation is the embedded engine below (decision 0014). A driver for a real server is
+ * only implementation is the embedded engine below (decision 0015). A driver for a real server is
  * a later item and would be a second implementation of this interface.
  */
 export interface Db {

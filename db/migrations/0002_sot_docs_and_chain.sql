@@ -24,7 +24,7 @@ CREATE TABLE connections (
   UNIQUE (system_id, name)
 );
 
--- The embedding has 1536 dimensions (decision 0014): a placeholder until an embedding model is
+-- The embedding has 1536 dimensions (decision 0015): a placeholder until an embedding model is
 -- chosen, under the 2000 that an HNSW index on `vector` can hold. It is nullable, nothing in this
 -- migration computes one, and a different size is a new migration that rebuilds column and index.
 CREATE TABLE sot_docs (

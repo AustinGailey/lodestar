@@ -1,4 +1,4 @@
--- 0001: opportunities, the first slice of the Source of Truth data model (decision 0014).
+-- 0001: opportunities, the first slice of the Source of Truth data model (decision 0015).
 --
 -- The YAML files under matrix/opportunities on `main` stay the source of truth. These tables are a
 -- derived copy that `lodestar db import` rebuilds. Never edit a row by hand: change the file.

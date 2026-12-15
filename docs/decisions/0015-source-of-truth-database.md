@@ -1,4 +1,4 @@
-# 0014: Source of Truth database: YAML on main stays canonical, Postgres is a derived copy
+# 0015: Source of Truth database: YAML on main stays canonical, Postgres is a derived copy
 
 - **Status:** accepted
 - **Date:** 2026-12-15

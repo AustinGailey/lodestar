@@ -4,7 +4,7 @@ The Opportunity Matrix is YAML on `main`, and that does not change: files are th
 and they change by pull request. The database is a **derived copy** for queries the files are bad
 at (the dependency graph in SQL, and later document search with vectors). It can be thrown away
 and rebuilt from the files at any time. Why it is built this way:
-[decision 0014](decisions/0014-source-of-truth-database.md).
+[decision 0015](decisions/0015-source-of-truth-database.md).
 
 ```bash
 npx lodestar db check   --embedded                      # build it in memory from the files and prove the round trip

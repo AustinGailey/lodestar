@@ -24,4 +24,5 @@ acceptance:
 actuals:
   effort: 5
   completed_at: '2026-12-15'
-  notes: Two SQL migrations and a small in-repo runner; opportunities import and export byte for byte (all matrix files plus synthetic edge cases); sot_docs has a vector(1536) column with an HNSW index, exercised by a nearest-neighbour test. Runs only on embedded Postgres (PGlite 0.6.3 with pgvector, exact pins), loaded by dynamic import; there is no network driver and no hosted database. Stub tables for the rest of the chain. Decision 0014. A real-server driver and CI job are OPP-0069.
+  pr: https://github.com/AustinGailey/lodestar/pull/7
+  notes: Two SQL migrations and a small in-repo runner; opportunities import and export byte for byte (all matrix files plus synthetic edge cases); sot_docs has a vector(1536) column with an HNSW index, exercised by a nearest-neighbour test. Runs only on embedded Postgres (PGlite 0.6.3 with pgvector, exact pins), loaded by dynamic import; there is no network driver and no hosted database. Stub tables for the rest of the chain. Decision 0015. A real-server driver and CI job are OPP-0069.
