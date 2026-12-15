@@ -3,7 +3,7 @@ title: Matrix dashboard
 type: build
 pillar: risks-opportunities
 milestone: M5
-status: scored
+status: done
 summary: "Shareable view: ranked matrix, dependency map, burndown, velocity trend, live agents and claims."
 source:
   - chat:2026-09-30
@@ -20,3 +20,15 @@ agent_mode: agent+review
 acceptance:
   - single page generated from repo + bus state
   - works on phone width
+actuals:
+  effort: 8
+  completed_at: 2026-12-15T18:00:00Z
+  notes: "`lodestar dashboard --out FILE [--date] [--sprint] [--weeks] [--no-bus]` writes the static
+    Matrix dashboard: one self-contained HTML page (ranked matrix, dependency map, sprint burndown,
+    velocity trend, agents and claims) with no script and no request, under a strict CSP. It is a
+    planning report and shares nothing with the Observatory. `buildGraph()` was extracted from
+    `renderGraph` behind a golden test, so `lodestar graph` is byte-identical. Every string goes
+    through one clean-and-escape path; notes, decisions, branches, paths and commits are never
+    embedded; private names are masked, fail closed. One `now` drives all ages, so `--date` gives
+    the same bytes. Larger than estimated: the no-script rule meant hand-drawn responsive SVG and a
+    small layout engine. Decision 0024, docs/dashboard.md."
