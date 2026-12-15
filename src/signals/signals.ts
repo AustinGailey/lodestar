@@ -1,0 +1,376 @@
+/**
+ * Signals: privacy-safe product counts (docs/signals.md). One signal is one aggregate: a declared
+ * name, a period and a number. It is never a record about a person, and the format has no field
+ * that could carry one: no note, label or dimension, unknown keys are refused, and a name must be
+ * declared under `signals:` in lodestar.yaml, which changes only by a reviewed PR.
+ *
+ * Records are immutable files on the bus, `signals/<name>/<stamp>-<agent>-<hex>.json`, like
+ * channel snapshots. Recording the same name and period again is a correction: the latest wins.
+ * A signal that turns flagged logs one `warning` ops event in the business theater.
+ *
+ * No message built here repeats a refused name, key or value: the bus, a job's log and a CI log
+ * are public, and the refused text is exactly what must not land there.
+ */
+import { randomBytes } from 'node:crypto';
+import { transact, type BusView, type Change } from '../bus/bus.ts';
+import { identityOf, type Agent } from '../bus/agents.ts';
+import { newEvent, stampOf, type OpsEvent } from '../bus/events.ts';
+import { CONFIG_FILE } from '../autonomy/policy.ts';
+
+export const SIGNAL_KEYS = ['name', 'period', 'value', 'unit'] as const;
+export const UNITS = ['count', 'seconds', 'minutes', 'hours', 'days', 'percent'] as const;
+export type Unit = (typeof UNITS)[number];
+export const THRESHOLD_KEYS = ['min', 'max', 'drop_pct', 'rise_pct'] as const;
+export const GRANULARITIES = ['day', 'week', 'month'] as const;
+export type Granularity = (typeof GRANULARITIES)[number];
+
+export const MAX_NAME_LENGTH = 48;
+export const MAX_VALUE = 1e15;
+export const MAX_BATCH = 200;
+export const MAX_DECLARED = 100;
+
+/** What a job sends: one aggregate. */
+export interface Signal {
+  name: string;
+  period: string;
+  value: number;
+  unit?: Unit;
+}
+
+/** What is kept on the bus: the signal, who recorded it and when. */
+export interface SignalRecord extends Signal {
+  id: string;
+  by: string;
+  at: string;
+}
+
+/** All optional. `min`/`max` bound the value; `drop_pct`/`rise_pct` bound the change since the previous period. */
+export interface SignalThresholds {
+  min?: number;
+  max?: number;
+  drop_pct?: number;
+  rise_pct?: number;
+}
+
+/** The declared names (the `signals:` key of lodestar.yaml) with their thresholds. */
+export type SignalsConfig = Map<string, SignalThresholds>;
+
+/** One declared signal as the report shows it: the latest period, the one before, and what is flagged. */
+export interface SignalView {
+  name: string;
+  period: string;
+  value: number;
+  unit?: Unit;
+  /** When the latest value was recorded. */
+  at: string;
+  /** The period before the latest that has a value, in the same granularity and unit. */
+  previous?: { period: string; value: number };
+  /** `value - previous.value`. Absent with a single period: there is no change to show yet. */
+  change?: number;
+  /** The change as a percentage of the previous value. Absent when that was 0. */
+  changePct?: number;
+  /** Why the signal is flagged; empty when no threshold is crossed. */
+  flags: string[];
+}
+
+/** A refusal, with every problem named and none of the refused text repeated. */
+export class SignalRefused extends Error {
+  constructor(readonly problems: string[]) {
+    super(`signal refused:\n  ${problems.join('\n  ')}`);
+  }
+}
+
+const SLUG = /^[a-z][a-z0-9]*(-[a-z0-9]+){0,4}$/;
+const UUID = /[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/i;
+const AGENT_ID = /^[a-z0-9][a-z0-9-]{0,63}$/i;
+const hexRuns = (s: string) => s.match(/[0-9a-f]{8,}/gi) ?? [];
+
+/**
+ * Is the text shaped like an id? A UUID, a run of four or more digits, or a run of eight or more
+ * hex characters. The same checks run on the text with its hyphens removed, so an id split into
+ * groups is caught too; there a hex run must hold a digit, or two plain words that happen to be
+ * spelled in a-f would trip it.
+ */
+export function idShaped(text: string): boolean {
+  if (UUID.test(text) || /\d{4,}/.test(text) || hexRuns(text).length > 0) return true;
+  const joined = text.replace(/-/g, '');
+  return /\d{4,}/.test(joined) || hexRuns(joined).some((run) => /\d/.test(run));
+}
+
+/** Why a name is refused, or null. The message never contains the name. */
+export function nameProblem(name: unknown): string | null {
+  if (typeof name !== 'string') return 'name must be a string';
+  if (!name) return 'name is empty';
+  if (name.includes('@')) return 'name is shaped like an email address; a signal names a count, never a person';
+  if (name.length > MAX_NAME_LENGTH) return `name is longer than ${MAX_NAME_LENGTH} characters`;
+  if (idShaped(name)) return 'name is shaped like an id (a long run of digits or hex characters); a signal names a count, never a person or a record';
+  if (!SLUG.test(name)) return 'name must be a lowercase slug: letters and digits in up to five groups joined by hyphens, starting with a letter (no spaces, no free text)';
+  return null;
+}
+
+const leap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+/** ISO 8601: a year has 53 weeks when 1 January is a Thursday, or a Wednesday in a leap year. */
+function isoWeeksIn(year: number): number {
+  const jan1 = new Date(Date.UTC(year, 0, 1)).getUTCDay();
+  return jan1 === 4 || (jan1 === 3 && leap(year)) ? 53 : 52;
+}
+
+/** The granularity of a period that names a real day, ISO week or month; null for anything else. */
+export function granularityOf(period: unknown): Granularity | null {
+  if (typeof period !== 'string') return null;
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(period);
+  const week = /^(\d{4})-W(\d{2})$/.exec(period);
+  const month = /^(\d{4})-(\d{2})$/.exec(period);
+  const year = Number((day ?? week ?? month)?.[1]);
+  if (!(year >= 2000 && year <= 2100)) return null;
+  if (day) {
+    const d = new Date(Date.UTC(year, Number(day[2]) - 1, Number(day[3])));
+    return d.getUTCFullYear() === year && d.getUTCMonth() === Number(day[2]) - 1 && d.getUTCDate() === Number(day[3]) ? 'day' : null;
+  }
+  if (week) return Number(week[2]) >= 1 && Number(week[2]) <= isoWeeksIn(year) ? 'week' : null;
+  return Number(month![2]) >= 1 && Number(month![2]) <= 12 ? 'month' : null;
+}
+
+const PERIOD_HELP = 'period must be a real day (YYYY-MM-DD), ISO week (YYYY-Www) or month (YYYY-MM)';
+const VALUE_HELP = `value must be a plain number from 0 to ${MAX_VALUE} (a count, never text)`;
+
+const validValue = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_VALUE;
+
+/**
+ * A `--value` flag as a number, or null. Plain decimal digits only: no sign, exponent, hex,
+ * separators or trailing text. `Number()` would take several of those; nothing here is coerced.
+ */
+export function parseValueText(text: string): number | null {
+  if (!/^(0|[1-9]\d{0,15})(\.\d{1,6})?$/.test(text)) return null;
+  const n = Number(text);
+  return validValue(n) ? n : null;
+}
+
+/** Check one record as a job sends it. Problems are prefixed by the caller; none repeats the input. */
+export function parseSignal(raw: unknown): { signal: Signal } | { problems: string[] } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { problems: ['must be an object with name, period and value'] };
+  const r = raw as Record<string, unknown>;
+  const problems: string[] = [];
+  if (Object.keys(r).some((k) => !(SIGNAL_KEYS as readonly string[]).includes(k))) {
+    problems.push(`has a key the format does not allow (the only keys are ${SIGNAL_KEYS.join(', ')}): there is no field for free text`);
+  }
+  const name = nameProblem(r.name);
+  if (name) problems.push(name);
+  if (!granularityOf(r.period)) problems.push(PERIOD_HELP);
+  if (!validValue(r.value)) problems.push(VALUE_HELP);
+  if (r.unit !== undefined && !(UNITS as readonly unknown[]).includes(r.unit)) problems.push(`unit must be one of: ${UNITS.join(', ')}`);
+  if (problems.length) return { problems };
+  const unit = r.unit as Unit | undefined;
+  return { signal: { name: r.name as string, period: r.period as string, value: (r.value as number) + 0, ...(unit && unit !== 'count' ? { unit } : {}) } };
+}
+
+/**
+ * A `--file` batch: a JSON array of records (or one record). Throws SignalRefused naming every
+ * problem by the record's position. Strict: a number written with an exponent is refused before
+ * parsing, because once parsed it cannot be told from a plain one.
+ */
+export function parseBatch(text: string): Signal[] {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new SignalRefused(['the batch is not valid JSON: send an array of { name, period, value } records']);
+  }
+  // Outside strings, valid JSON has only punctuation, numbers and three literals: any other e/E is an exponent.
+  const bare = text.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/\b(?:true|false|null)\b/g, '');
+  if (/[eE]/.test(bare)) throw new SignalRefused(['a number in the batch uses exponent notation; write it out in plain digits']);
+  const list = Array.isArray(doc) ? doc : [doc];
+  if (!list.length) throw new SignalRefused(['the batch is empty']);
+  if (list.length > MAX_BATCH) throw new SignalRefused([`the batch has more than ${MAX_BATCH} records`]);
+  const out: Signal[] = [];
+  const problems: string[] = [];
+  list.forEach((raw, i) => {
+    const parsed = parseSignal(raw);
+    if ('problems' in parsed) problems.push(...parsed.problems.map((p) => `record ${i + 1}: ${p}`));
+    else out.push(parsed.signal);
+  });
+  if (problems.length) throw new SignalRefused(problems);
+  return out;
+}
+
+export const signalPath = (s: { name: string; id: string }) => `signals/${s.name}/${s.id}.json`;
+const RECORD_KEYS = ['id', 'by', 'at', ...SIGNAL_KEYS] as readonly string[];
+const written = (a: SignalRecord, b: SignalRecord) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id);
+
+/**
+ * Every well-formed signal record on the bus, in the order written. A malformed file (hand-edited,
+ * an unknown key, a name that would be refused today) is counted and skipped, never shown: it
+ * must not take the report down, and its content is not repeated anywhere.
+ */
+export function readSignals(view: BusView): { records: SignalRecord[]; skipped: number } {
+  const records: SignalRecord[] = [];
+  let skipped = 0;
+  for (const path of view.list('signals')) {
+    try {
+      const raw = view.readJson<Record<string, unknown>>(path);
+      const parsed = raw && typeof raw === 'object' && !Array.isArray(raw) ? parseSignal(Object.fromEntries(Object.entries(raw).filter(([k]) => !['id', 'by', 'at'].includes(k)))) : null;
+      if (
+        !raw ||
+        !parsed ||
+        'problems' in parsed ||
+        Object.keys(raw).some((k) => !RECORD_KEYS.includes(k)) ||
+        typeof raw.id !== 'string' ||
+        path !== signalPath({ name: parsed.signal.name, id: raw.id }) ||
+        typeof raw.by !== 'string' ||
+        !AGENT_ID.test(raw.by) ||
+        typeof raw.at !== 'string' ||
+        !Number.isFinite(Date.parse(raw.at))
+      ) {
+        skipped++;
+        continue;
+      }
+      records.push({ id: raw.id, ...parsed.signal, by: raw.by, at: raw.at });
+    } catch {
+      skipped++;
+    }
+  }
+  return { records: records.sort(written), skipped };
+}
+
+export const listSignals = (view: BusView): SignalRecord[] => readSignals(view).records;
+
+/** The records the intake reads: declared names only, recorded in the last `sinceDays`, oldest first. */
+export function recentSignals(records: SignalRecord[], config: SignalsConfig, now: number, sinceDays?: number): SignalRecord[] {
+  const from = sinceDays === undefined ? -Infinity : now - sinceDays * 24 * 3_600_000;
+  return records.filter((r) => config.has(r.name) && Date.parse(r.at) >= from).sort(written);
+}
+
+/** A name keeps the granularity of its first record: the change is only ever between like periods. */
+function granularityOfName(own: SignalRecord[]): Granularity | null {
+  return own.length ? granularityOf([...own].sort(written)[0]!.period) : null;
+}
+
+/** One name's value per period, the latest write winning, periods in order. Other granularities are left out. */
+export function latestByPeriod(records: SignalRecord[], name: string): SignalRecord[] {
+  const own = records.filter((r) => r.name === name).sort(written);
+  const granularity = granularityOfName(own);
+  const byPeriod = new Map<string, SignalRecord>();
+  for (const r of own) if (granularityOf(r.period) === granularity) byPeriod.set(r.period, r);
+  // Zero-padded and of one granularity, so text order is time order.
+  return [...byPeriod.values()].sort((a, b) => a.period.localeCompare(b.period));
+}
+
+/** A number as the report prints it: at most two decimals, no trailing zeros. */
+export const fmt = (n: number) => String(Math.round(n * 100) / 100);
+const fmtPct = (n: number) => `${(Math.round(n * 10) / 10).toFixed(1)}%`;
+/** A value with its unit: `120`, `4.5 hours`, `12%`. */
+export const withUnit = (n: number, unit?: Unit) => (unit === 'percent' ? `${fmt(n)}%` : unit && unit !== 'count' ? `${fmt(n)} ${unit}` : fmt(n));
+
+/** One name's view from its records, or null when it has none. Pure. */
+export function assessSignal(name: string, records: SignalRecord[], thresholds: SignalThresholds = {}): SignalView | null {
+  const periods = latestByPeriod(records, name);
+  const latest = periods.at(-1);
+  if (!latest) return null;
+  // Like with like: a previous period counts only when it was recorded in the same unit.
+  const before = periods.at(-2);
+  const previous = before && (before.unit ?? 'count') === (latest.unit ?? 'count') ? before : undefined;
+  const change = previous ? latest.value - previous.value : undefined;
+  const changePct = previous && previous.value > 0 ? (change! / previous.value) * 100 : undefined;
+  const flags: string[] = [];
+  const t = thresholds;
+  if (t.min !== undefined && latest.value < t.min) flags.push(`below the minimum of ${fmt(t.min)}`);
+  if (t.max !== undefined && latest.value > t.max) flags.push(`above the maximum of ${fmt(t.max)}`);
+  if (t.drop_pct !== undefined && changePct !== undefined && changePct <= -t.drop_pct) flags.push(`down ${fmtPct(-changePct)} since ${previous!.period} (limit ${fmt(t.drop_pct)}%)`);
+  if (t.rise_pct !== undefined && changePct !== undefined && changePct >= t.rise_pct) flags.push(`up ${fmtPct(changePct)} since ${previous!.period} (limit ${fmt(t.rise_pct)}%)`);
+  return {
+    name,
+    period: latest.period,
+    value: latest.value,
+    ...(latest.unit ? { unit: latest.unit } : {}),
+    at: latest.at,
+    ...(previous ? { previous: { period: previous.period, value: previous.value } } : {}),
+    ...(change !== undefined ? { change } : {}),
+    ...(changePct !== undefined ? { changePct } : {}),
+    flags,
+  };
+}
+
+/** One view per declared name that has a value: flagged ones first, then by name. Undeclared names are never shown. */
+export function assessSignals(records: SignalRecord[], config: SignalsConfig): SignalView[] {
+  const views = [...config].map(([name, t]) => assessSignal(name, records, t)).filter((v): v is SignalView => v !== null);
+  return views.sort((a, b) => Number(b.flags.length > 0) - Number(a.flags.length > 0) || a.name.localeCompare(b.name));
+}
+
+/** The title of the warning event and of the report's to-watch line: the name and numbers only. */
+export const flagTitle = (v: SignalView) => `signal ${v.name}: ${withUnit(v.value, v.unit)} for ${v.period}, ${v.flags.join('; ')}`;
+
+/** One report line: the latest value, the change since the previous period, and the flag when a threshold is crossed. */
+export function signalLine(v: SignalView): string {
+  const sign = (n: number) => (n > 0 ? '+' : '');
+  const change =
+    v.previous === undefined || v.change === undefined
+      ? 'no earlier period to compare'
+      : `${sign(v.change)}${withUnit(v.change, v.unit)}${v.changePct !== undefined ? ` (${sign(v.changePct)}${fmtPct(v.changePct)})` : ''} since ${v.previous.period}`;
+  return `${v.name}: ${withUnit(v.value, v.unit)} for ${v.period}, ${change}${v.flags.length ? ` · FLAGGED: ${v.flags.join('; ')}` : ''}`;
+}
+
+/**
+ * Keep signals on the bus, all in one transaction: every record is written or none is. Refused,
+ * with nothing written, when a name is not declared, a name and period appear twice in the batch,
+ * or a period's granularity differs from the one the name already has. A signal that turns
+ * flagged logs one warning event in the same transaction; one that was already flagged, or a
+ * correction of a period that already raised one, logs nothing more.
+ */
+export function recordSignals(
+  repo: string,
+  agent: Agent,
+  signals: Signal[],
+  config: SignalsConfig,
+  opts: { now?: number } = {},
+): { records: SignalRecord[]; warnings: OpsEvent[] } {
+  const problems: string[] = [];
+  const where = (i: number) => (signals.length > 1 ? `record ${i + 1}: ` : '');
+  const seen = new Set<string>();
+  const batchGranularity = new Map<string, Granularity>();
+  signals.forEach((s, i) => {
+    const checked = parseSignal(s);
+    if ('problems' in checked) return void problems.push(...checked.problems.map((p) => where(i) + p));
+    if (!config.has(s.name)) return void problems.push(`${where(i)}name is not declared under \`signals:\` in ${CONFIG_FILE}; declare it there in a reviewed PR first`);
+    const key = `${s.name} ${s.period}`;
+    if (seen.has(key)) problems.push(`${where(i)}repeats a name and period already in this batch`);
+    seen.add(key);
+    const g = granularityOf(s.period)!;
+    if ((batchGranularity.get(s.name) ?? g) !== g) problems.push(`${where(i)}mixes period granularities for one name; a name keeps one of day, week or month`);
+    batchGranularity.set(s.name, batchGranularity.get(s.name) ?? g);
+  });
+  if (!signals.length) problems.push('nothing to record');
+  if (problems.length) throw new SignalRefused(problems);
+
+  const at = new Date(opts.now ?? Date.now()).toISOString();
+  let records: SignalRecord[] = [];
+  let warnings: OpsEvent[] = [];
+  transact(repo, `signals: ${signals.length} recorded by ${agent.id}`, identityOf(agent), (view) => {
+    const history = listSignals(view);
+    const changes: Change[] = [];
+    const late: string[] = [];
+    records = [];
+    warnings = [];
+    signals.forEach((s, i) => {
+      const own = history.filter((r) => r.name === s.name);
+      const kept = granularityOfName(own);
+      if (kept && kept !== granularityOf(s.period)) return void late.push(`${where(i)}the name is recorded by ${kept}, and this period is not a ${kept}; a name keeps one granularity`);
+      const record: SignalRecord = { id: `${stampOf(at)}-${agent.id}-${randomBytes(2).toString('hex')}`, ...s, by: agent.id, at };
+      const thresholds = config.get(s.name);
+      const flagged = (upTo: SignalRecord[]) => (assessSignal(s.name, upTo, thresholds)?.flags.length ?? 0) > 0;
+      // Was this period already reported as flagged by an earlier write? Then this is a correction, not news.
+      const sorted = [...own].sort(written);
+      const reportedBefore = sorted.some((r, n) => r.period === s.period && flagged(sorted.slice(0, n + 1)));
+      const turned = !flagged(own) && !reportedBefore && flagged([...own, record]);
+      history.push(record);
+      records.push(record);
+      changes.push({ path: signalPath(record), content: JSON.stringify(record, null, 2) + '\n' });
+      if (!turned) return;
+      const e = newEvent(agent.id, { theater: 'business', severity: 'warning', title: flagTitle(assessSignal(s.name, history, thresholds)!).slice(0, 200) }, at);
+      warnings.push(e.event);
+      changes.push({ path: e.path, content: e.content });
+    });
+    if (late.length) throw new SignalRefused(late);
+    return changes;
+  });
+  return { records, warnings };
+}

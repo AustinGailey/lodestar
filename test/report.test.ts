@@ -233,3 +233,21 @@ test('report: human-led items carry due day, days left and owner; overdue items 
   assert.deepEqual(none.due, []);
   assert.ok(!renderReport([none]).includes('Due dates'), 'no section without dated open items');
 });
+
+test('report: signals get their own section with the latest value and the change, and a flagged one is watched once', () => {
+  const signals: NonNullable<WarInput['signals']> = [
+    { name: 'weekly-signups', period: '2026-W50', value: 15, at: hoursAgo(3), previous: { period: '2026-W49', value: 150 }, change: -135, changePct: -90, flags: ['below the minimum of 20'] },
+    { name: 'checkout-wait', period: '2026-W50', value: 4.5, unit: 'minutes', at: hoursAgo(3), previous: { period: '2026-W49', value: 4 }, change: 0.5, changePct: 12.5, flags: [] },
+    { name: 'active-accounts', period: '2026-W50', value: 40, at: hoursAgo(3), flags: [] },
+  ];
+  const events = [{ id: 'e1', from: 'signals-bot', theater: 'business' as const, severity: 'warning' as const, title: 'signal weekly-signups: 15 for 2026-W50, below the minimum of 20', at: hoursAgo(3) }];
+  const r = buildReport(input({ signals, events }), resolve({ level: 'guided' }, 'file'), HUMANS, { days: 1 });
+  assert.equal(r.signals.length, 3);
+  assert.deepEqual(r.trouble.map((t) => t.title), ['signal weekly-signups: 15 for 2026-W50, below the minimum of 20'], 'the event and the signal are one line, not two');
+  const text = renderReport([r]);
+  assert.match(text, /\*\*Signals\*\*\n- weekly-signups: 15 for 2026-W50, -135 \(-90\.0%\) since 2026-W49 · FLAGGED: below the minimum of 20\n- checkout-wait: 4\.5 minutes for 2026-W50, \+0\.5 minutes \(\+12\.5%\) since 2026-W49\n- active-accounts: 40 for 2026-W50, no earlier period to compare\n/);
+  assert.match(text, /\*\*To watch\*\*\n- warning: signal weekly-signups: 15 for 2026-W50, below the minimum of 20/);
+  // Flagged in an older report window too: the signal is listed while it is flagged, with or without its event.
+  assert.equal(buildReport(input({ signals }), resolve({ level: 'guided' }, 'file'), HUMANS).trouble.length, 1);
+  assert.doesNotMatch(renderReport([buildReport(input(), resolve({ level: 'guided' }, 'file'), HUMANS)]), /Signals/, 'no signals, no section');
+});

@@ -26,6 +26,7 @@ reviews/pr-<n>/<ts>-<agent>-<sha>.json   one append-only record per review verdi
 events/<ts>-<agent>-<rand>.json    ops activity in a theater (business, platform, communities, social)
 posts/<ts>-<agent>-<rand>.json     public posts waiting at, or passed through, the publish gate
 channels/<channel>/<ts>-<agent>-<rand>.json   one reading of a public channel by `channels check` (docs/channels.md)
+signals/<name>/<ts>-<agent>-<rand>.json   one product count for a period, by `signal record` (docs/signals.md)
 autonomy/<ts>-<agent>-<rand>.json  automation level set by a human; the newest wins (docs/autonomy.md)
 ```
 

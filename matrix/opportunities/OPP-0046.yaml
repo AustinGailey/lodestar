@@ -2,7 +2,7 @@ id: OPP-0046
 title: "Signals feed: privacy-safe product counts become bus events, a report section and intake input"
 type: data-feed
 pillar: risks-opportunities
-status: scored
+status: done
 summary: "Nothing a customer does in a product ever reaches the backlog: funnel numbers are copied
   by hand or not kept at all, so reports can measure code shipped but not customers served, and
   intake has no signal to work from. Define a small signals format (a named count, a period, a
@@ -36,3 +36,7 @@ acceptance:
   - A threshold in lodestar.yaml flags a signal in the report when it is crossed
   - The intake skill (OPP-0007) can read recent signals; if it is not built yet, the read path is
     documented and tested on its own
+actuals:
+  effort: 8
+  completed_at: '2026-12-15'
+  notes: Built to the approved plan with the reviewer's conditions. Only names declared under `signals:` in lodestar.yaml are accepted (the reviewer's choice over the plan's recommendation). Signals are their own bus records; one warning event per crossing. The intake skill (OPP-0007) is not built, so its read path (`signal list --json`) is documented and tested on its own. Not built - the counts step inside any product, charts, Observatory visuals, pruning (OPP-0070).

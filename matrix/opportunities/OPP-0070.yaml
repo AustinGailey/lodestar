@@ -1,0 +1,16 @@
+id: OPP-0070
+title: "Signals: notice a declared signal whose job has gone quiet, and archive
+  old signal records"
+type: build
+pillar: risks-opportunities
+status: candidate
+summary: A declared signal that stops being recorded keeps showing its last
+  value with no hint that it is stale, and signal records on the bus are never
+  pruned. Flag a signal with no new period for longer than its granularity
+  allows (in the report and signal list), and let lodestar reap archive records
+  older than a set age while keeping each name's latest periods.
+source:
+  - OPP-0046
+depends_on: []
+agent_mode: agent+review
+acceptance: []

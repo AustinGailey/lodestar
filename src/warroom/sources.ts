@@ -12,6 +12,8 @@ import { listEvents } from '../bus/events.ts';
 import { listPosts } from '../bus/posts.ts';
 import { channelViews, listSnapshots } from '../channels/monitor.ts';
 import { loadChannels } from '../channels/registry.ts';
+import { loadSignalsConfig, NO_SIGNALS } from '../signals/config.ts';
+import { assessSignals, listSignals } from '../signals/signals.ts';
 import { loadMatrix } from '../matrix/load.ts';
 import { listReviews, readRequest } from '../review/review.ts';
 import { openPulls } from '../review/github.ts';
@@ -194,6 +196,12 @@ export async function readLive(repo: string, me: Agent | null, { reliability = t
   }
   const registry = loadChannels(repo);
   for (const e of registry.errors) warnings.push(e);
+  let signals = NO_SIGNALS;
+  try {
+    signals = loadSignalsConfig(repo);
+  } catch (e) {
+    warnings.push((e as Error).message);
+  }
   const now = Date.now();
   const done = new Set(opportunities.filter((o) => o.status === 'done' || o.status === 'rejected').map((o) => o.id));
   return {
@@ -211,6 +219,7 @@ export async function readLive(repo: string, me: Agent | null, { reliability = t
     events: view ? listEvents(view) : [],
     posts: view ? listPosts(view) : [],
     channels: channelViews(registry.channels, view ? listSnapshots(view) : [], now),
+    signals: view && signals.size ? assessSignals(listSignals(view), signals) : [],
     prs: view ? await readPrs(repo, view, done, warnings) : [],
     apps: reliability ? await readApps(repo, warnings) : [],
     warnings,
