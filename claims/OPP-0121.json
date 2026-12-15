@@ -1,0 +1,8 @@
+{
+  "opp": "OPP-0121",
+  "agent": "builder-e5a5",
+  "branch": "opp/OPP-0121-release-gate-abort-cannot-race-mark-go",
+  "claimedAt": "2026-12-15T23:05:24.854Z",
+  "heartbeatAt": "2026-12-15T23:05:24.854Z",
+  "note": "quick: release gate: abort cannot race mark_go"
+}
