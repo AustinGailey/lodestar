@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0121",
+  "agent": "builder-e5a5",
+  "title": "release gate: abort cannot race mark_go",
+  "at": "2026-12-15T23:05:22.602Z"
+}
