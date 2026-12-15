@@ -27,7 +27,7 @@ handler is not invoked, when:
 - the input does not match the skill's schema (unknown fields are refused too).
 
 Checking the input, asking the policy, running the skill and writing the record happen in the
-dispatcher only; a driver passes each attempt in once, as the model sent it. `before` and `after` fire
+dispatcher only; a driver passes each attempt in once. `before` and `after` fire
 once per call, denied calls included, so `AuditRecorder` records every attempt. The model gets a denial as a tool result with the reason. A run that does not finish within
 `max_turns` stops with a `TurnLimitError`.
 
@@ -72,20 +72,42 @@ tools, reads no user, project or local settings from disk (the SDK still reads t
 managed-policy settings, which cannot be turned off from here), loads no MCP server or plugin but the
 runtime's own.
 
-A PreToolUse hook with no matcher sees every tool the model reaches for, before the SDK looks at the
-input, and makes the one dispatcher pass for it, on the input as the model sent it:
+Each skill is registered on the runtime's in-process MCP server with a handler that makes one call:
+the dispatcher's `dispatch`. That handler is the governance point, the same one the scripted driver
+uses: the input check, the policy, the skill and the record happen there, once, for that call, and the
+model reads the recorded outcome. Nothing is handed from one call to another.
 
-| The model reaches for | The hook calls | Hook answer | The model reads |
+A PreToolUse hook with no matcher is a second layer. It runs nothing, keeps nothing and does not ask
+the policy. It turns down, and records with the dispatcher's `refuse`, the calls that would never
+reach a handler:
+
+| The model reaches for | PreToolUse hook | Tool handler | Records |
 |---|---|---|---|
-| a manifest skill, and the pass ends `ok` | `dispatch` (schema, policy, the skill, the record) | `allow` | the result, handed back by the tool handler |
-| a manifest skill, and the pass ends denied or in an error | `dispatch` | `deny` | the recorded reason |
-| anything else (`Bash`, a bare or foreign name, an unreadable call) | `refuse` (the record; nothing runs) | `deny` | the reason |
+| a manifest skill, input that matches its schema | `allow`, no record | `dispatch`: policy, the skill, the record | 1, from the handler |
+| a manifest skill, input the dispatcher's check refuses (wrong type, missing or unknown field) | `refuse`, then `deny` with the reason | not reached | 1, from the hook |
+| anything else (`Bash`, a bare or foreign name, an unreadable call) | `refuse`, then `deny` with the reason | none exists | 1, from the hook |
 
-The SDK tool handlers run no skill: a handler only returns the result its hook pass produced, and one
-reached with nothing waiting records a refusal. So `AuditRecorder` holds exactly one entry per attempt
-on this path too, bad input and unknown fields included, under the SDK's own `tool_use_id`. A skill
-runs inside the hook, so it must finish within the host's hook timeout; a hook that fails or times
-out blocks the call.
+So `AuditRecorder` holds one entry per attempt on this path too, and `before` and `after` fire once
+per attempt. A policy denial, a failing skill and a result that could not be recorded all reach the
+model as an error result from the handler.
+
+What is and is not guaranteed, from the typings of the pinned SDK version:
+
+- **Guaranteed by this code:** no skill runs except inside a handler's `dispatch`, so never without the
+  input check, the policy and a record. Overlapping calls share no state: each gets its own result.
+- **Guaranteed by the SDK's typings:** with `onFailure: 'block'`, a call whose hook throws or returns
+  invalid output is blocked, and the session does not start on a host that does not honour that.
+- **Not stated by the typings, so not relied on:** what the host does with a call whose hook has not
+  answered within the hook timeout (set here to 60 seconds; the hook runs no skill). If the host lets
+  such a call through, it still gets the whole dispatcher pass in the handler. What is lost is the
+  hook's check of the input as the model sent it: the SDK's MCP server parses the input against the
+  skill's shape before the handler, so it would turn down a wrong type or a missing field without a
+  record, and may drop an unknown field before the dispatcher sees it. And if the hook had already
+  recorded a refusal for that call, a call the host runs anyway is recorded a second time.
+- **Ids and input on a record:** the handler is not told the host's id for the call (its second
+  argument is untyped), so a handler's record carries the driver's own id (`sdk-call-N`) and the input
+  as the SDK's server delivered it (defaults filled in). A hook refusal carries the host's
+  `tool_use_id` and the input as the model sent it.
 
 A result the SDK marks as an error (`is_error`, for instance an API error whose text arrives where the
 answer would be) makes `runBuddy` reject with `AgentSdkRunError`; it is never returned as the answer.

@@ -5,7 +5,8 @@
  * afterwards. A driver is where the model is. It gets tool descriptions and a `dispatch` function
  * (and a `refuse` to report a call that is not one of the Buddy's skills) and nothing else, so it
  * has no way to reach a skill except through governance. A driver hands every attempt to one of the
- * two, once, with the input as the model sent it, and checks nothing itself.
+ * two, once, and checks nothing itself (`inputProblem` is the dispatcher's own check, for a driver
+ * that must answer its host before the call reaches it).
  *
  * `turnDriver` is the loop for a model that answers one turn at a time:
  *   model turn -> for each tool call: dispatch (before, MCP callTool, after) -> next turn
@@ -22,6 +23,8 @@ export interface RunSession {
   tools: readonly ToolDescriptor[];
   maxTurns: number;
   dispatch(call: ToolCall): Promise<ToolOutcome>;
+  /** The dispatcher's own input check, without asking the policy, running or recording anything. */
+  inputProblem(call: Pick<ToolCall, 'tool' | 'input'>): string | undefined;
   /** Records an attempt that cannot be a skill call (a host tool, an unreadable call). Nothing runs. */
   refuse(call: ToolCall, reason: string): Promise<ToolOutcome>;
 }
@@ -95,6 +98,7 @@ export async function runBuddy(opts: RunOptions): Promise<RunResult> {
       tools: dispatcher.tools,
       maxTurns,
       dispatch: (call) => dispatcher.dispatch(call),
+      inputProblem: (call) => dispatcher.inputProblem(call),
       refuse: (call, reason) => dispatcher.refuse(call, reason),
     });
     return { final };

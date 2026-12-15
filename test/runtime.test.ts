@@ -11,13 +11,15 @@ import {
   AgentSdkMissingError,
   AgentSdkRunError,
   UNREADABLE_TOOL,
-  canonical,
+  HOOK_TIMEOUT_SECONDS,
+  buildSdkOptions,
   createAgentSdkDriver,
   preToolUseDecision,
   qualifiedToolName,
   toSdkToolResult,
   type AgentSdkModule,
   type PreToolUseInput,
+  type PreToolUseOutput,
   type SdkOptions,
   type SdkToolResult,
 } from '../src/runtime/drivers/agent-sdk.ts';
@@ -441,17 +443,17 @@ test('agent-sdk driver: tool calls go through the same dispatcher, and the sessi
   assert.equal(result.final, 'all done');
   assert.equal(seen.prompt, 'say hello');
   assert.deepEqual(log, [
-    'before toolu_1 echo {"text":"hello"}',
-    'after toolu_1 echo ok',
+    'before sdk-call-1 echo {"text":"hello"}',
+    'after sdk-call-1 echo ok',
     'before toolu_2 echo {"text":5}',
     'after toolu_2 echo denied',
     'before toolu_3 mcp__lodestar__shout {"text":"x"}',
     'after toolu_3 mcp__lodestar__shout denied',
   ]);
-  assert.equal(runs(), 1, 'the skill ran once, in the dispatcher pass the hook made');
-  assert.deepEqual(seen.hookAnswers, ['allow', 'deny', 'deny'], 'the hook allows only a call the dispatcher let through');
+  assert.equal(runs(), 1, 'the skill ran once, in the dispatcher pass the handler made');
+  assert.deepEqual(seen.hookAnswers, ['allow', 'deny', 'deny'], 'the hook turns down what would not reach a handler');
   assert.equal(other.runs(), 0);
-  assert.deepEqual(seen.results, [{ content: [{ type: 'text', text: 'hello' }] }], 'the handler hands back the result of that pass');
+  assert.deepEqual(seen.results, [{ content: [{ type: 'text', text: 'hello' }] }], 'the handler returns the outcome of its dispatcher pass');
   assert.match(seen.hookReasons[1]!, /Denied by governance: the input does not match the schema of "echo"/);
 
   const o = seen.options!;
@@ -471,6 +473,7 @@ test('agent-sdk driver: tool calls go through the same dispatcher, and the sessi
   assert.equal(o.hooks.PreToolUse.length, 1);
   assert.equal('matcher' in o.hooks.PreToolUse[0]!, false, 'no matcher: the hook covers every tool');
   assert.equal(o.hooks.PreToolUse[0]!.onFailure, 'block');
+  assert.equal(o.hooks.PreToolUse[0]!.timeout, HOOK_TIMEOUT_SECONDS, 'an explicit hook timeout, in seconds');
 });
 
 test('agent-sdk driver: with no policy every call is denied, and SDK error results become clear errors', async () => {
@@ -478,8 +481,8 @@ test('agent-sdk driver: with no policy every call is denied, and SDK error resul
   const denied = fakeSdk([{ tool: 'echo', args: { text: 'x' } }], { subtype: 'success', is_error: false, result: 'ok' });
   await runBuddy({ buddy: buddyWith(['echo']), skills: [skill], driver: await createAgentSdkDriver({ load: async () => denied.sdk }), prompt: 'go' });
   assert.equal(runs(), 0);
-  assert.deepEqual(denied.seen.results, [], 'no handler ran');
-  assert.match(denied.seen.hookReasons[0]!, /Denied by governance: no governance policy is configured/);
+  assert.deepEqual(denied.seen.hookAnswers, ['allow'], 'the hook does not ask the policy; the handler does');
+  assert.deepEqual(denied.seen.results, [{ content: [{ type: 'text', text: 'Denied by governance: no governance policy is configured' }], isError: true }]);
 
   const capped = fakeSdk([], { subtype: 'error_max_turns' });
   await assert.rejects(
@@ -519,15 +522,15 @@ test('agent-sdk driver: a call the hook denies is recorded by the dispatcher, on
       ['toolu_b', 'echo', 'denied'],
       ['toolu_c', 'mcp__lodestar__echo', 'denied'],
       ['sdk-call-1', UNREADABLE_TOOL, 'denied'],
-      ['toolu_5', 'echo', 'ok'],
+      ['sdk-call-2', 'echo', 'ok'],
     ],
-    'one record per attempt, allowed or denied, under the id the host gave the call',
+    'one record per attempt: a hook refusal under the id the host gave the call, a handler pass under the driver\'s own',
   );
   assert.deepEqual(audit.entries[0]!.call.input, { command: 'ls' }, 'with the input the model sent');
   const first = audit.entries[0]!.outcome;
   assert.ok(first.status === 'denied' && /"Bash" is not a skill in this Buddy's manifest/.test(first.reason));
 
-  // With no policy the hook still denies; when the record cannot be written the hook fails, which blocks the call.
+  // With no policy the hook still denies.
   const bare = fakeSdk([{ tool: 'Bash', args: {}, raw: hookInput({ tool_name: 'Bash' }) }], { subtype: 'success', is_error: false, result: 'done' });
   await runBuddy({ buddy: buddyWith(['echo']), skills: [skill], driver: await createAgentSdkDriver({ load: async () => bare.sdk }), prompt: 'go' });
   assert.deepEqual(bare.seen.hookAnswers, ['deny']);
@@ -595,6 +598,8 @@ interface AttemptCase {
   runs: 0 | 1;
   /** The tool name on the SDK driver's record, when it is not the skill name. */
   sdkTool?: string;
+  /** On the SDK driver the PreToolUse hook turns this one down, so no handler is reached. */
+  hook?: 'deny';
 }
 
 /** Every way one attempt can end. Each case runs on both drivers. */
@@ -603,15 +608,15 @@ const ATTEMPTS: AttemptCase[] = [
   { name: 'denied by the policy', tool: 'echo', input: { text: 'hi' }, policy: allowListPolicy([]), status: 'denied', runs: 0 },
   { name: 'no policy', tool: 'echo', input: { text: 'hi' }, policy: null, status: 'denied', runs: 0 },
   { name: 'the policy throws', tool: 'echo', input: { text: 'hi' }, policy: throwingPolicy, status: 'denied', runs: 0 },
-  { name: 'a field of the wrong type', tool: 'echo', input: { text: 123 }, status: 'denied', runs: 0 },
-  { name: 'a required field missing', tool: 'echo', input: {}, status: 'denied', runs: 0 },
-  { name: 'an unknown field', tool: 'echo', input: { text: 'hi', extra: 1 }, status: 'denied', runs: 0 },
-  { name: 'input that is not an object', tool: 'echo', input: 'hi', status: 'denied', runs: 0 },
-  { name: 'input that is a list', tool: 'echo', input: [1], status: 'denied', runs: 0 },
-  { name: 'no input', tool: 'echo', input: null, status: 'denied', runs: 0 },
-  { name: 'bad input and a policy that denies', tool: 'echo', input: { text: 1 }, policy: allowListPolicy([]), status: 'denied', runs: 0 },
-  { name: 'an unknown tool', tool: 'made_up', input: { text: 'hi' }, status: 'denied', runs: 0, sdkTool: 'mcp__lodestar__made_up' },
-  { name: 'a skill outside the manifest', tool: 'shout', input: { text: 'hi' }, status: 'denied', runs: 0, sdkTool: 'mcp__lodestar__shout' },
+  { name: 'a field of the wrong type', tool: 'echo', input: { text: 123, hook: 'deny' }, status: 'denied', runs: 0, hook: 'deny' },
+  { name: 'a required field missing', tool: 'echo', input: {}, status: 'denied', runs: 0, hook: 'deny' },
+  { name: 'an unknown field', tool: 'echo', input: { text: 'hi', extra: 1, hook: 'deny' }, status: 'denied', runs: 0, hook: 'deny' },
+  { name: 'input that is not an object', tool: 'echo', input: 'hi', status: 'denied', runs: 0, hook: 'deny' },
+  { name: 'input that is a list', tool: 'echo', input: [1], status: 'denied', runs: 0, hook: 'deny' },
+  { name: 'no input', tool: 'echo', input: null, status: 'denied', runs: 0, hook: 'deny' },
+  { name: 'bad input and a policy that denies', tool: 'echo', input: { text: 1, hook: 'deny' }, policy: allowListPolicy([]), status: 'denied', runs: 0, hook: 'deny' },
+  { name: 'an unknown tool', tool: 'made_up', input: { text: 'hi', hook: 'deny' }, status: 'denied', runs: 0, sdkTool: 'mcp__lodestar__made_up', hook: 'deny' },
+  { name: 'a skill outside the manifest', tool: 'shout', input: { text: 'hi', hook: 'deny' }, status: 'denied', runs: 0, sdkTool: 'mcp__lodestar__shout', hook: 'deny' },
   { name: 'the skill throws', tool: 'echo', input: { text: 'hi' }, failing: true, status: 'error', runs: 1 },
 ];
 
@@ -655,18 +660,19 @@ test('agent-sdk driver: every attempt, however it ends, is one dispatcher pass a
     await runBuddy({ buddy: buddyWith(['echo']), skills, governance: audit, driver: await createAgentSdkDriver({ load: async () => sdk }), prompt: 'go' });
     assert.equal(audit.entries.length, 1, `${c.name}: one record`);
     const entry = audit.entries[0]!;
-    assert.deepEqual(entry.call, { id: 'toolu_1', tool: c.sdkTool ?? c.tool, input: c.input }, `${c.name}: recorded as the model sent it`);
+    // The hook turns down, and records, a name that is not a skill and input the dispatcher refuses.
+    // Everything else reaches the handler, whose dispatcher pass decides and records.
+    const byHook = c.hook === 'deny';
+    assert.deepEqual(seen.hookAnswers, [byHook ? 'deny' : 'allow'], `${c.name}: the hook's answer`);
+    assert.deepEqual(entry.call, { id: byHook ? 'toolu_1' : 'sdk-call-1', tool: c.sdkTool ?? c.tool, input: c.input }, `${c.name}: recorded as the model sent it`);
     assert.equal(entry.outcome.status, c.status, `${c.name}: ${c.status}`);
     assert.equal(runs(), c.runs, `${c.name}: skill runs`);
-    // What the model reads is the recorded outcome: the result through the handler, anything else as the hook's reason.
-    if (entry.outcome.status === 'ok') {
-      assert.deepEqual(seen.hookAnswers, ['allow'], c.name);
-      assert.deepEqual(seen.results, [{ content: [{ type: 'text', text: entry.outcome.text }] }], c.name);
-    } else {
-      assert.deepEqual(seen.hookAnswers, ['deny'], c.name);
+    // What the model reads is the recorded outcome: through the handler, or as the hook's reason.
+    if (byHook) {
       assert.deepEqual(seen.results, [], `${c.name}: no handler ran`);
-      const why = entry.outcome.status === 'denied' ? entry.outcome.reason : entry.outcome.message;
-      assert.ok(seen.hookReasons[0]!.includes(why), `${c.name}: the model reads the recorded reason`);
+      assert.ok(entry.outcome.status === 'denied' && seen.hookReasons[0]!.includes(entry.outcome.reason), `${c.name}: the model reads the recorded reason`);
+    } else {
+      assert.deepEqual(seen.results, [toSdkToolResult(entry.outcome)], `${c.name}: the handler returns the recorded outcome`);
     }
   }
 
@@ -683,7 +689,6 @@ test('agent-sdk driver: every attempt, however it ends, is one dispatcher pass a
     },
     { name: 'an unreadable hook input', step: { tool: 'echo', args: {}, raw: null }, id: 'sdk-call-1', tool: UNREADABLE_TOOL, input: undefined },
     { name: 'a hook input with no tool name', step: { tool: 'echo', args: {}, raw: { hook_event_name: 'PreToolUse', tool_input: { a: 1 } } }, id: 'sdk-call-1', tool: UNREADABLE_TOOL, input: { a: 1 } },
-    { name: 'a handler reached without the hook', step: { tool: 'echo', args: { text: 'x' }, skipHook: true }, id: 'sdk-call-1', tool: 'echo', input: { text: 'x' } },
   ];
   for (const h of hostOnly) {
     const { skills, runs } = skillSet();
@@ -696,11 +701,22 @@ test('agent-sdk driver: every attempt, however it ends, is one dispatcher pass a
       `${h.name}: one denied record`,
     );
     assert.equal(runs(), 0, `${h.name}: nothing ran`);
-    for (const r of seen.results) assert.equal(r.isError, true, `${h.name}: no result reaches the model`);
+    assert.deepEqual(seen.results, [], `${h.name}: no handler ran`);
+  }
+
+  // A handler the host reaches without the hook is still governed: the same pass, the same record.
+  for (const c of ATTEMPTS.filter((c) => c.hook !== 'deny')) {
+    const { skills, runs } = skillSet(c.failing);
+    const audit = recorderFor(c);
+    const { sdk, seen } = fakeSdk([{ tool: c.tool, args: c.input, skipHook: true }], done);
+    await runBuddy({ buddy: buddyWith(['echo']), skills, governance: audit, driver: await createAgentSdkDriver({ load: async () => sdk }), prompt: 'go' });
+    assert.deepEqual(audit.entries.map((e) => [e.call, e.outcome.status]), [[{ id: 'sdk-call-1', tool: 'echo', input: c.input }, c.status]], `no hook, ${c.name}: one record`);
+    assert.equal(runs(), c.runs, `no hook, ${c.name}: skill runs`);
+    assert.deepEqual(seen.results, [toSdkToolResult(audit.entries[0]!.outcome)]);
   }
 });
 
-test('agent-sdk driver: many attempts in one run give as many records, and each result goes to its own call', async () => {
+test('agent-sdk driver: many attempts in one run give as many records, each with its own result', async () => {
   const { skills, runs } = skillSet();
   const audit = recorderFor({});
   const steps: FakeStep[] = [
@@ -719,42 +735,106 @@ test('agent-sdk driver: many attempts in one run give as many records, and each 
       ['toolu_1', { text: 123 }, 'denied'],
       ['toolu_2', {}, 'denied'],
       ['toolu_3', { text: 'hi', extra: 1 }, 'denied'],
-      ['toolu_4', { text: 'hi' }, 'ok'],
-      ['toolu_5', { text: 'again' }, 'ok'],
-      ['toolu_6', { text: 'hi' }, 'ok'],
+      ['sdk-call-1', { text: 'hi' }, 'ok'],
+      ['sdk-call-2', { text: 'again' }, 'ok'],
+      ['sdk-call-3', { text: 'hi' }, 'ok'],
     ],
-    'six attempts, six records, each with the input as sent: the unknown field is refused, not dropped',
+    'six attempts, six records: the unknown field is refused by the hook, not dropped',
   );
   assert.equal(runs(), 3);
   assert.deepEqual(seen.results.map((r) => r.content[0]!.text), ['hi', 'again', 'hi']);
+});
 
-  // Handlers that answer in another order than their hooks ran still get their own result.
+/** A fake SDK whose `query` is a script that drives the hook and the handlers by hand. */
+function handSdk(play: (hook: (input: unknown) => Promise<PreToolUseOutput>, handler: (name: string) => (args: Record<string, unknown>) => Promise<SdkToolResult>) => Promise<void>): AgentSdkModule {
   const kept = new Map<string, (args: Record<string, unknown>) => Promise<SdkToolResult>>();
-  const out: string[] = [];
-  const reordered: AgentSdkModule = {
+  return {
     tool(name, _d, _s, handler) {
       kept.set(name, handler);
       return { name };
     },
     createSdkMcpServer: (o) => ({ type: 'sdk', ...o }),
     async *query({ options }) {
-      const hook = options.hooks.PreToolUse[0]!.hooks[0]!;
-      await hook(hookInput({ tool_input: { text: 'one' }, tool_use_id: 'toolu_p1' }));
-      await hook(hookInput({ tool_input: { text: 'two' }, tool_use_id: 'toolu_p2' }));
-      for (const text of ['two', 'one', 'three']) out.push((await kept.get('echo')!({ text })).content[0]!.text);
+      await play(options.hooks.PreToolUse[0]!.hooks[0]!, (name) => kept.get(name)!);
       yield { type: 'result', subtype: 'success', is_error: false, result: 'done' };
     },
   };
-  const audit2 = recorderFor({});
-  const second = skillSet();
-  await runBuddy({ buddy: buddyWith(['echo']), skills: second.skills, governance: audit2, driver: await createAgentSdkDriver({ load: async () => reordered }), prompt: 'go' });
-  assert.deepEqual(out.slice(0, 2), ['two', 'one']);
-  assert.match(out[2]!, /Denied by governance: the call reached the tool handler without a result/);
-  assert.equal(second.runs(), 2, 'a handler call with nothing waiting runs nothing');
-  assert.deepEqual(audit2.entries.map((e) => [e.call.id, e.outcome.status]), [['toolu_p1', 'ok'], ['toolu_p2', 'ok'], ['sdk-call-1', 'denied']]);
+}
+
+test('agent-sdk driver: overlapping calls to one tool each get their own result and their own record', async () => {
+  // Slower for shorter text, so the calls finish in another order than they started.
+  let running = 0;
+  let most = 0;
+  const slow = defineSkill({ name: 'echo', description: 'Returns the text, after a while.' }, { text: z.string() }, async ({ text }) => {
+    most = Math.max(most, ++running);
+    await new Promise((r) => setTimeout(r, 30 - text.length * 5));
+    running--;
+    return `echo of ${text}`;
+  });
+  const texts = ['a', 'bb', 'ccc', 'dddd', 'a'];
+  const got: Array<{ text: string; result: SdkToolResult }> = [];
+  const finished: string[] = [];
+  const sdk = handSdk(async (hook, handler) => {
+    // Every hook first, then every handler at once.
+    for (const [n, text] of texts.entries()) {
+      const answer = await hook(hookInput({ tool_input: { text }, tool_use_id: `toolu_${n}` }));
+      assert.equal(answer.hookSpecificOutput.permissionDecision, 'allow');
+    }
+    await Promise.all(
+      texts.map(async (text) => {
+        const result = await handler('echo')({ text });
+        finished.push(text);
+        got.push({ text, result });
+      }),
+    );
+  });
+  const audit = recorderFor({});
+  await runBuddy({ buddy: buddyWith(['echo']), skills: [slow], governance: audit, driver: await createAgentSdkDriver({ load: async () => sdk }), prompt: 'go' });
+
+  assert.ok(most > 1, 'the calls really overlapped');
+  assert.notDeepEqual(finished, texts, 'and finished in another order than they started');
+  for (const g of got) assert.deepEqual(g.result, { content: [{ type: 'text', text: `echo of ${g.text}` }] }, `the call with "${g.text}" got its own result`);
+  assert.equal(audit.entries.length, texts.length, 'one record per call');
+  assert.deepEqual(audit.entries.map((e) => e.call.id).sort(), ['sdk-call-1', 'sdk-call-2', 'sdk-call-3', 'sdk-call-4', 'sdk-call-5'], 'each under its own id');
+  for (const e of audit.entries) {
+    assert.deepEqual(e.outcome, { status: 'ok', text: `echo of ${(e.call.input as { text: string }).text}` }, 'each record holds its own input and its own result');
+  }
 });
 
-test('agent-sdk driver: a result that could not be recorded is withheld, and the handlers never run a skill', async () => {
+test('agent-sdk driver: nothing passes from the hook to the handler, so no call can read another call\'s result', async () => {
+  // A skill whose answer changes with every run, and whose input has a default the SDK's server fills in.
+  let tickets = 0;
+  const ticket = defineSkill({ name: 'ticket', description: 'Hands out a ticket.' }, { who: z.string(), note: z.string().default('none') }, ({ who }) => `ticket ${++tickets} for ${who}`);
+  const ticketInput = (who: string, id: string) => hookInput({ tool_name: qualifiedToolName('ticket'), tool_input: { who }, tool_use_id: id });
+  const out: string[] = [];
+  const sdk = handSdk(async (hook, handler) => {
+    // The hook allows a call whose handler the host never reaches (interrupted, refused by the host).
+    assert.equal((await hook(ticketInput('alice', 'toolu_a'))).hookSpecificOutput.permissionDecision, 'allow');
+    // The next call, with the default filled in as the SDK's server does.
+    assert.equal((await hook(ticketInput('bob', 'toolu_b'))).hookSpecificOutput.permissionDecision, 'allow');
+    out.push((await handler('ticket')({ who: 'bob', note: 'none' })).content[0]!.text);
+    // Two calls with equal input, and one the hook never saw.
+    await hook(ticketInput('bob', 'toolu_c'));
+    out.push((await handler('ticket')({ who: 'bob', note: 'none' })).content[0]!.text);
+    out.push((await handler('ticket')({ who: 'carol', note: 'none' })).content[0]!.text);
+  });
+  const audit = new AuditRecorder(allowListPolicy(['ticket']));
+  await runBuddy({ buddy: buddyWith(['ticket']), skills: [ticket], governance: audit, driver: await createAgentSdkDriver({ load: async () => sdk }), prompt: 'go' });
+
+  assert.deepEqual(out, ['ticket 1 for bob', 'ticket 2 for bob', 'ticket 3 for carol'], 'alice\'s call never ran, and nobody got a ticket made for another call');
+  assert.equal(tickets, 3);
+  assert.deepEqual(
+    audit.entries.map((e) => [e.call.id, e.call.input, e.outcome]),
+    [
+      ['sdk-call-1', { who: 'bob', note: 'none' }, { status: 'ok', text: 'ticket 1 for bob' }],
+      ['sdk-call-2', { who: 'bob', note: 'none' }, { status: 'ok', text: 'ticket 2 for bob' }],
+      ['sdk-call-3', { who: 'carol', note: 'none' }, { status: 'ok', text: 'ticket 3 for carol' }],
+    ],
+    'every run of the skill has its record, with the text the model received; the call that never ran has none',
+  );
+});
+
+test('agent-sdk driver: a result that could not be recorded is withheld, and the driver keeps no state between calls', async () => {
   const { skills } = skillSet();
   const deaf: Governance = {
     before: () => ({ allow: true }),
@@ -764,15 +844,36 @@ test('agent-sdk driver: a result that could not be recorded is withheld, and the
   };
   const { sdk, seen } = fakeSdk([{ tool: 'echo', args: { text: 'secret' } }], { subtype: 'success', is_error: false, result: 'done' });
   await runBuddy({ buddy: buddyWith(['echo']), skills, governance: deaf, driver: await createAgentSdkDriver({ load: async () => sdk }), prompt: 'go' });
-  assert.deepEqual(seen.hookAnswers, ['deny']);
-  assert.match(seen.hookReasons[0]!, /withheld.*audit store unreachable/);
-  assert.deepEqual(seen.results, []);
-  assert.doesNotMatch(JSON.stringify(seen), /secret/);
+  assert.equal(seen.results.length, 1);
+  assert.equal(seen.results[0]!.isError, true);
+  assert.match(seen.results[0]!.content[0]!.text, /withheld.*audit store unreachable/);
+  assert.doesNotMatch(JSON.stringify(seen.results), /secret/);
+
+  // A dispatcher that throws (it never should) still gives the model an error, not a result.
+  const { sdk: bare } = fakeSdk([], { subtype: 'success', is_error: false, result: 'done' });
+  const kept: Array<(args: Record<string, unknown>) => Promise<SdkToolResult>> = [];
+  buildSdkOptions(
+    { ...bare, tool: (_n, _d, _s, handler) => kept.push(handler) },
+    {
+      buddy: buddyWith(['echo']),
+      prompt: 'go',
+      maxTurns: 1,
+      tools: [{ name: 'echo', description: 'd', input: { text: z.string() } }],
+      dispatch: async () => {
+        throw new Error('dispatcher gone');
+      },
+      inputProblem: () => undefined,
+      refuse: async () => ({ status: 'denied', reason: 'no' }),
+    },
+    'test-model',
+  );
+  assert.deepEqual(await kept[0]!({ text: 'x' }), { content: [{ type: 'text', text: 'The tool failed: the call could not be dispatched: dispatcher gone' }], isError: true });
 
   const source = readFileSync(new URL('../src/runtime/drivers/agent-sdk.ts', import.meta.url), 'utf8');
-  assert.equal(source.match(/session\.dispatch\(/g)?.length, 1, 'one dispatch call site in the SDK driver: the hook');
+  assert.equal(source.match(/session\.dispatch\(/g)?.length, 1, 'one dispatch call site in the SDK driver: the tool handler');
   assert.doesNotMatch(source, /safeParse|\.parse\(/, 'the SDK driver checks no input itself');
-  assert.equal(canonical({ b: 1, a: [{ d: 1, c: 2 }] }), canonical({ a: [{ c: 2, d: 1 }], b: 1 }));
+  const body = source.slice(source.indexOf('export function buildSdkOptions'), source.indexOf('// ---- Loading and running'));
+  assert.doesNotMatch(body, /new Map<[^>]*>\(\)|\.push\(|\.splice\(|\[\] *;|new Set\(\)/, 'no list or map that calls could share');
 });
 
 test('agent-sdk driver: a success result that carries an API error is an error, never the answer', async () => {

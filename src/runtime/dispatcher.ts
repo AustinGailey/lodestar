@@ -13,9 +13,11 @@
  * ran, was denied, had bad input, named an unknown tool or threw. So an audit recorder sees every
  * attempt, with the input as received.
  *
- * A driver whose host offers tools that are not skills (the Agent SDK: `Bash`, another server's
- * tool) reports such an attempt with `refuse`: the same `before` and `after`, the same record, and
- * no path to a skill. So the audit trail of every driver is written here.
+ * A driver whose host can turn a call down before it reaches the driver's tool handler (the Agent
+ * SDK: `Bash`, another server's tool, input its MCP server would reject) reports such an attempt
+ * with `refuse`: the same `before` and `after`, the same record, and no path to a skill. To know
+ * which input that is, it asks `inputProblem`, the same check `dispatch` makes; it holds no state.
+ * So the audit trail of every driver is written here.
  *
  * The MCP client lives in this module's closure and nowhere else.
  */
@@ -35,6 +37,12 @@ export interface Dispatcher {
   /** The Buddy's manifest skills, and only those. */
   tools: readonly ToolDescriptor[];
   dispatch(call: ToolCall): Promise<ToolOutcome>;
+  /**
+   * Why `dispatch` would turn this call down before it asks the policy's leave to run it: the tool
+   * is not a manifest skill, or the input does not match the skill's schema. `undefined` when
+   * neither. It asks no policy, runs nothing and records nothing; `dispatch` makes the same check.
+   */
+  inputProblem(call: Pick<ToolCall, 'tool' | 'input'>): string | undefined;
   /**
    * Records an attempt that cannot be a skill call. The policy is asked and told as for any call,
    * but its answer cannot let the call through: nothing runs, whatever the tool name.
@@ -94,19 +102,25 @@ export async function openDispatcher(opts: DispatcherOptions): Promise<Dispatche
   const schemas = new Map(exposed.map((s) => [s.manifest.name, z.object(s.input).strict()]));
   const connection = await connectSkills(exposed, `${buddy.name}-skills`);
 
+  /** The checked input, or why the call cannot run. The one place input is judged. */
+  const check = (call: Pick<ToolCall, 'tool' | 'input'>): { data: Record<string, unknown> } | { problem: string } => {
+    const schema = schemas.get(call.tool);
+    if (!schema) return { problem: `"${call.tool}" is not a skill in the manifest of Buddy "${buddy.name}"` };
+    const input = schema.safeParse(call.input ?? {});
+    if (input.success) return { data: input.data as Record<string, unknown> };
+    const why = input.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ');
+    return { problem: `the input does not match the schema of "${call.tool}" (${why})` };
+  };
+
   const run = async (call: ToolCall): Promise<ToolOutcome> => {
     // The policy is asked about every call, also one the checks below will refuse.
     const decision = await ask(governance, call);
-    const schema = schemas.get(call.tool);
-    if (!schema) return { status: 'denied', reason: `"${call.tool}" is not a skill in the manifest of Buddy "${buddy.name}"` };
+    if (!schemas.has(call.tool)) return { status: 'denied', reason: (check(call) as { problem: string }).problem };
     if (!decision.allow) return { status: 'denied', reason: decision.reason };
-    const input = schema.safeParse(call.input ?? {});
-    if (!input.success) {
-      const why = input.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ');
-      return { status: 'denied', reason: `the input does not match the schema of "${call.tool}" (${why})` };
-    }
+    const checked = check(call);
+    if ('problem' in checked) return { status: 'denied', reason: checked.problem };
     try {
-      const result = await connection.client.callTool({ name: call.tool, arguments: input.data as Record<string, unknown> });
+      const result = await connection.client.callTool({ name: call.tool, arguments: checked.data });
       const text = textOf(result.content);
       return result.isError ? { status: 'error', message: text || 'the skill failed' } : { status: 'ok', text };
     } catch (err) {
@@ -136,6 +150,10 @@ export async function openDispatcher(opts: DispatcherOptions): Promise<Dispatche
         outcome = { status: 'error', message: `the call could not be dispatched: ${message(err)}` };
       }
       return report(call, outcome);
+    },
+    inputProblem(call) {
+      const checked = check(call);
+      return 'problem' in checked ? checked.problem : undefined;
     },
     async refuse(call, reason) {
       await ask(governance, call); // asked once, like every call; the answer cannot allow this one
