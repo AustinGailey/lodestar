@@ -47,6 +47,11 @@ guided with `select: auto` to keep plan approval while the backlog feeds itself.
 - **Agents never approve their own work.** Not their own plan, PR or post.
 - **`human-led` items stay human.** `next` never offers them, the heading never selects them, and
   agents carry them only with `--for-human`.
+- **An open incident comes first.** The fix item of an open incident is offered ahead of
+  everything else, a human's `selected` items included, until the incident is closed
+  ([docs/incidents.md](incidents.md), decision 0013). The `work` check still decides whether an
+  agent may claim it, and a human's `exclude` or `status: rejected` still keeps it away. The
+  spend cap below still applies to it: first in the queue is not past the pause.
 - **A human's selection outranks the heading.** Items a human marked `selected` are offered first,
   whatever the heading says. A human can keep any item away from agents by listing it under the
   heading's `exclude`, or close it for good with `status: rejected`.
@@ -102,7 +107,8 @@ per-check modes and the hold windows, and writes the same records.
 
 Agents should never run out of work because nobody ran a selection step (decision 0009). The
 heading is the direction a human sets for the project. Where `select` is **auto**, `lodestar next`
-offers, in this order:
+offers, in this order (after the fix items of any open incidents, which come first at every
+level: [docs/incidents.md](incidents.md)):
 
 1. items a human marked `selected`, best WSJF first;
 2. the heading's `include` list, in the order written (pinned);
@@ -175,6 +181,10 @@ against it. With no `spend:` key there is no cap and nothing is ever paused.
 - `lodestar claim` refuses a new self-claim, with or without `--steal`, and `lodestar quick` refuses;
 - `lodestar autonomy check work` says WAIT with the same reason.
 
+The fix item of an open incident is no exception ([docs/incidents.md](incidents.md)): it is first
+in the queue, and the queue is paused. An incident opened during a pause tells the human so in
+its one message, with `lodestar spend resume` as the action open to them.
+
 **What it leaves alone.** Claims already held (re-claiming your own item, `heartbeat`, `release`),
 reviews, the review gate and merges all continue, so work in progress finishes. A human identity can
 still claim, and an agent can still carry a decision the human made (`claim --for-human`).
@@ -218,7 +228,7 @@ Ask before each step; the command exits 0 only when you may go ahead:
 
 ```bash
 npx lodestar autonomy check work                 # may I claim work myself?
-npx lodestar autonomy check select --opp OPP-0042 # may I pick this item (selected, pinned, or it fits the heading)?
+npx lodestar autonomy check select --opp OPP-0042 # may I pick this item (an incident's fix, selected, pinned, or it fits the heading)?
 npx lodestar autonomy check plan --opp OPP-0042  # is my plan approved (by a human, another agent, or the hold window)?
 npx lodestar autonomy check merge --pr 17        # review gate passed, and a human approved if the level needs one?
 npx lodestar autonomy check release              # may I run the release?
