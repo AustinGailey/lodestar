@@ -54,5 +54,5 @@ rationale:
 actuals:
   effort: 3
   completed_at: '2026-12-15'
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/32
   notes: "Shipped as approved (plan by builder-e1f3, ten binding conditions from reviewer-5a7d, agreed by the human on 2026-12-15 18:37Z): live passes only from the human's cron, a dry-run-only hosted workflow gated by the LODESTAR_DISPATCH variable and the new read-only `dispatch enabled`, and `--summary-line` for one sanitized line. The CLI no longer prints the launcher's error text (text or --json). Kept the hosted dry run: it previews what a live pass would start and exercises main's dispatch code against the real bus, at no cost while the variable is unset. Dispatch stays off; nothing turned on."
