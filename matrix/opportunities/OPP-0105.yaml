@@ -2,7 +2,7 @@ id: OPP-0105
 title: "Observatory: a human's quiet claim is not a stale claim"
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: From OPP-0090 (decision 0043). The Observatory model
   (src/warroom/model.ts) computes its own stale for claims, raising a
   stale-claim Oracle item and a stale crew state for a human's quiet claim,
@@ -14,3 +14,28 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 2
+  risk_reduction: 2
+  feasibility: 8
+  effort: 2
+  toil_hours_per_week: 0
+rationale:
+  value: "Stops the Observatory raising a stale-claim Oracle item, a stale crew
+    state and a lower score for a person's quiet claim, which every other reader
+    treats as never stale. Confidence high. Evidence: src/warroom/model.ts,
+    docs/decisions/0043-a-humans-claim-is-never-stale.md."
+  time_criticality: "Any human claim older than a day shows a false alarm now that
+    --for-human claims exist. Confidence medium. Evidence: OPP-0090."
+  risk_reduction: "False alarms train people to ignore real stale claims; no state
+    changes from the display. Confidence medium. Evidence:
+    src/warroom/model.ts."
+  feasibility: "The model already has input.agents with roles and isStaleFor
+    exists; its local stale helper feeds five places (unit state, Oracle,
+    prophecy, burning, score); display change no longer held for a human
+    (2026-12-15). Confidence high. Evidence: src/warroom/model.ts,
+    src/bus/claims.ts."
+  effort: "Swap the local stale for isStaleFor with the human set, check each of
+    its uses, model tests for a human's and an agent's quiet claim. Confidence
+    medium. Evidence: src/warroom/model.ts, OPP-0090."
