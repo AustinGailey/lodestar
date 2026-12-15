@@ -114,6 +114,86 @@ answer would be) makes `runBuddy` reject with `AgentSdkRunError`; it is never re
 
 This path has not been run against a real model yet: after the first smoke run, record what you saw.
 
+## The SDK contract check (typings only, in CI)
+
+The driver never imports the SDK: it writes out, as local types, the part of the SDK's surface it uses.
+`npm run check:agent-sdk` compares those local types with the published typings of the pinned version
+and fails when they no longer fit. CI runs it as the job `agent-sdk-contract`. It is not part of
+`npm run check`, which still runs with the SDK absent.
+
+```bash
+npm ci                     # the root install, as always (the check uses its `tsc`)
+npm run check:agent-sdk    # installs contract/agent-sdk, then `tsc -p contract/agent-sdk`
+```
+
+- **Its own install root.** `contract/agent-sdk/` has its own `package.json` and committed
+  `package-lock.json` with two exact pins: the SDK and its peer `@anthropic-ai/sdk`. The script installs
+  it with `npm ci --omit=optional --ignore-scripts --prefix contract/agent-sdk`. The platform binary is
+  an optional dependency of the SDK, so `--omit=optional` leaves it out: about 72 MB of JavaScript and
+  typings, a few seconds, no install script run, no key. The flag cannot be used at the repo root:
+  there it skips the SDK itself (an optional peer) and prunes the platform package `tsx` needs. The
+  script writes nothing at the root, and `contract/agent-sdk/node_modules` is ignored by git.
+- **`contract.ts`** imports the real package and the driver's local types and compares them piece by
+  piece, in the direction each value flows: the session options, the hook matcher and the hook's
+  output must be accepted by the SDK; the SDK's PreToolUse input and its messages must be readable as
+  the driver's types; `tool`, `createSdkMcpServer` and `query` must take what the driver passes. Every
+  key the driver names must also be a declared key on the SDK side, because a renamed optional key is
+  otherwise just an extra property. The tool result has an index signature on the SDK side, which would
+  make every name count as declared, so its keys are compared with the index signature taken off. Each
+  of the three calls is also checked for its length: the arguments the driver passes must be a complete
+  call, so a parameter the SDK newly requires, or one it no longer takes, fails. What the three calls
+  return, and what `query` yields, are not read off the named SDK types (`ReturnType<>` sees only a
+  function's last overload, and the exported `SDKMessage` need not be what `query` yields): the file
+  makes the driver's three calls on the real module in arrows that are never called, and compares
+  what the compiler resolves them to. So an overload added in front of the real one, a result message
+  that is no longer yielded (only returned from the generator), or a yielded result retyped while
+  `SDKMessage` stays the same all fail. The hook input is likewise the PreToolUse member of the union
+  the hook receives, not only the exported alias. Declared keys are compared with the SDK side's index
+  signatures taken off everywhere, and the named SDK types must not be `never`, so this file fails
+  itself and not only through `drift.ts`. It first asserts that none of the SDK types it uses resolved to
+  `any`, and it compiles with `skipLibCheck: false`, so an import the SDK's typings cannot resolve is
+  an error and not a silent pass. It carries no `@ts-expect-error`.
+- **`drift.ts`** is the self-test. It feeds the same comparisons deliberately wrong copies of the local
+  types (a renamed option, a renamed matcher key, a renamed or retyped hook field, a renamed tool result
+  key, a value the SDK does not take) or a changed copy of the SDK's parameter list (one more required
+  parameter, one fewer, an overload in front that captures the driver's call, a result that is no longer
+  yielded), one `@ts-expect-error` per mismatch. A comparison that stops noticing its mismatch leaves
+  an unused directive, which is a compile error, so one `tsc` run proves the check can fail.
+- **The CI job** uses the workflow's read-only token and sets no secret and no key. After the check it
+  fails if any `claude-agent-sdk-*` platform package is under the nested `node_modules`, or if the
+  SDK's `sdk.d.ts` is missing there.
+- `test/runtime.test.ts` (in `npm run check`, files only) holds the pins together: the version in
+  `contract/agent-sdk/package.json` and its lockfile must equal `AGENT_SDK_VERSION` and the root peer pin.
+
+**What it does not cover.** The check is type-level only. It catches an option, field or export that
+was renamed, removed or retyped. It cannot catch behaviour that changed behind an unchanged type, and
+it never runs the SDK. The manual smoke run above stays part of every bump.
+
+Four things the check accepts on purpose, because the driver's types are written that way: the
+driver types `mcpServers` values and the returns of `tool` and `createSdkMcpServer` as `unknown` (it
+only passes them through, so the check compares the SDK's own return with the SDK's own option); the
+tool result is compared as a plain object type (an interface is not assignable to a type with an index
+signature, which `CallToolResult` has); a tool handler whose `args` are typed more narrowly than the
+driver's `Record<string, unknown>` still passes, because the SDK types the parsed arguments loosely, so
+the check cannot tell (that would be a mistake in the driver's own type, not SDK drift); and the
+nested root has its own copies of `zod` and `@modelcontextprotocol/sdk`, compared structurally with the
+root's. If those copies drift far enough apart the check can fail for a reason that is not SDK drift:
+it fails loudly, and the fix is to refresh the nested lockfile.
+
+`skipLibCheck: false` stays. If a bump brings an error inside third-party typings, turning it on is a
+weaker check and goes through its own reviewed PR that says why (decision 0016, amendment).
+
+### Bumping the SDK version
+
+1. Change the three pins to the new exact version: `AGENT_SDK_VERSION` in
+   `src/runtime/drivers/agent-sdk.ts`, `peerDependencies` in `package.json`, `devDependencies` in
+   `contract/agent-sdk/package.json` (and the version in the install lines of this guide).
+2. Refresh the nested lockfile: `npm install --package-lock-only --ignore-scripts --prefix contract/agent-sdk`.
+3. `npm run check:agent-sdk`. Where it fails, read the new typings and change the driver's local types
+   and code to match; never silence a line.
+4. `npm run check`.
+5. The manual smoke run with a real model (above). The contract check does not replace it.
+
 ## Add a skill or a Buddy
 
 Copy `buddies/echo/`. A skill is `defineSkill(manifest, zodShape, handler)`; a Buddy lists the skills it

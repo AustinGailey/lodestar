@@ -17,6 +17,7 @@
     "validate": "tsx src/cli.ts validate",
     "check": "npm run typecheck && npm test && npm run validate",
     "check:reliability": "python3 -m unittest discover -s reliability/tests",
+    "check:agent-sdk": "npm ci --omit=optional --ignore-scripts --prefix contract/agent-sdk && tsc -p contract/agent-sdk",
     "demo:claims": "bash scripts/demo-claims.sh"
   },
   "dependencies": {
