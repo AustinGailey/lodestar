@@ -82,7 +82,7 @@ export async function discoverCommand(sub: string | undefined, flags: DiscoverFl
     const s = await recordInventory(db, inventory);
     console.log(`inventoried ${s.repos} repositories read-only: ${s.systems} systems and ${s.connections} connections written, ${s.removed} stale connections removed`);
     if (!s.partial.length) return 0;
-    const label = { languages: 'languages', files: 'files (CI and deploy configs)', codeowners: 'code owners' } as const;
+    const label = { details: 'repository details', languages: 'languages', files: 'files (CI and deploy configs)', codeowners: 'code owners' } as const;
     const counts = FACETS.map((f) => [f, s.partial.filter((p) => p.unknown.includes(f)).length] as const).filter(([, n]) => n > 0);
     console.error(`partial: ${s.partial.length} of ${s.repos} repositories were not read whole (${counts.map(([f, n]) => `${label[f]}: ${n}`).join(', ')})`);
     console.error("for those parts nothing was deleted or overwritten: what was stored before is kept. See attrs->'unknown' and attrs->'notes' on their rows in systems");

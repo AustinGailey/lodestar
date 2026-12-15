@@ -26,15 +26,26 @@ export interface VcsRepo {
   /** Unique inside the tool, `organisation/web`. */
   fullName: string;
   url?: string;
-  /** Absent for a repository with no commits. */
+  /** Absent when the tool has no default branch to name, or (with `defaultBranch` in `unread`) did not name it in a form that was understood. */
   defaultBranch?: string;
   visibility: Visibility;
-  archived: boolean;
-  fork: boolean;
+  /** Absent only when the listing did not say (then it is in `unread`). */
+  archived?: boolean;
+  /** Absent only when the listing did not say (then it is in `unread`). */
+  fork?: boolean;
   description?: string;
   /** ISO time of the last push, when the tool gives one. */
   pushedAt?: string;
+  /**
+   * The fields above (`LISTING_FIELDS`) that the listing did not give in a form that was
+   * understood. They are unknown, not "none" or "false": what was stored before for them is kept.
+   */
+  unread?: string[];
 }
+
+/** The listing fields that can be unknown for one repository, with the name each has in a stored row's attrs. */
+export const LISTING_FIELDS = { defaultBranch: 'default_branch', visibility: 'visibility', archived: 'archived', fork: 'fork', description: 'description', pushedAt: 'pushed_at' } as const;
+export type ListingField = keyof typeof LISTING_FIELDS;
 
 /** The file paths of a repository's default branch. `truncated` when the tool could not list them all. */
 export interface VcsTree {
@@ -77,7 +88,10 @@ export interface VersionControl {
    */
   /** Language name to size in bytes. Empty when the tool reports none. */
   languages(repo: VcsRepo): Promise<Record<string, number>>;
-  /** File paths on the default branch. Empty for a repository with no commits. `truncated` when the list is not whole. */
+  /**
+   * File paths on the default branch. Empty only when the tool said the repository has no commits
+   * (or no files); a repository whose default branch is not known throws. `truncated` when the list is not whole.
+   */
   tree(repo: VcsRepo): Promise<VcsTree>;
   /** A text file on the default branch, or null when the tool says it is not there. */
   readFile(repo: VcsRepo, path: string): Promise<string | null>;
@@ -113,10 +127,11 @@ export interface CodeownersFound {
 }
 
 /**
- * The parts of a repository's inventory that are read one by one after the listing. `files` is the
- * file list, which CI and deploy findings come from.
+ * The parts of a repository's inventory that can be unknown one by one. `details` is what the
+ * listing says about the repository (`LISTING_FIELDS`); the others are read after the listing.
+ * `files` is the file list, which CI and deploy findings come from.
  */
-export const FACETS = ['languages', 'files', 'codeowners'] as const;
+export const FACETS = ['details', 'languages', 'files', 'codeowners'] as const;
 export type Facet = (typeof FACETS)[number];
 
 export interface RepoInventory extends VcsRepo {

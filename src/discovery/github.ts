@@ -111,18 +111,40 @@ export function githubVcs(deps: VcsDeps & { pageSize?: number }): VersionControl
         for (const item of body) {
           const r = record(item);
           const name = text(r?.name);
-          if (!r || !name) continue;
-          repos.push({
+          // An entry without a name is a repository this run cannot place: the listing was not
+          // understood, so there is no inventory (nothing is written), never a shorter one.
+          if (!r || !name) throw new VcsError('unexpected', `GitHub listed a repository in a form that was not understood (${what})`);
+          // A field that is missing or has the wrong type is unknown, not "none" and not "false":
+          // it is named in `unread`, and what was stored before for it is kept.
+          const unread: string[] = [];
+          const field = <T>(key: string, value: T | undefined): T | undefined => {
+            if (value === undefined) unread.push(key);
+            return value;
+          };
+          const flag = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
+          /** GitHub says "none" with null; a string is the value; anything else was not understood. */
+          const optional = (key: string, v: unknown): string | undefined => {
+            if (v === null) return undefined;
+            if (typeof v === 'string') return text(v);
+            unread.push(key);
+            return undefined;
+          };
+          const visibility = visibilityOf(r);
+          if (visibility === 'unknown') unread.push('visibility');
+          const repo: VcsRepo = {
             name,
             fullName: text(r.full_name) ?? `${org}/${name}`,
             url: text(r.html_url),
-            defaultBranch: text(r.default_branch),
-            visibility: visibilityOf(r),
-            archived: r.archived === true,
-            fork: r.fork === true,
-            description: text(r.description),
-            pushedAt: text(r.pushed_at),
-          });
+            // Every GitHub repository has one, with or without commits: absent means not understood.
+            defaultBranch: field('defaultBranch', text(r.default_branch)),
+            visibility,
+            archived: field('archived', flag(r.archived)),
+            fork: field('fork', flag(r.fork)),
+            description: optional('description', r.description),
+            pushedAt: optional('pushedAt', r.pushed_at),
+          };
+          if (unread.length) repo.unread = unread;
+          repos.push(repo);
         }
         if (body.length < pageSize) return repos;
       }
@@ -135,32 +157,52 @@ export function githubVcs(deps: VcsDeps & { pageSize?: number }): VersionControl
       // Anything but an object is not an answer: unknown, never "no languages".
       if (!body) throw new VcsError('unexpected', `GitHub sent something that is not a language report (${what})`);
       const out: Record<string, number> = {};
-      for (const [name, bytes] of Object.entries(body)) if (typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0) out[name] = bytes;
+      for (const [name, bytes] of Object.entries(body)) {
+        // A size that is not a number is an answer that was not understood, not a language to drop.
+        if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) throw new VcsError('unexpected', `GitHub sent a language report that was not understood (${what})`);
+        if (bytes > 0) out[name] = bytes;
+      }
       return out;
     },
 
     async tree(repo): Promise<VcsTree> {
-      if (!repo.defaultBranch) return { paths: [], truncated: false };
       const what = 'listing files';
+      // No request can be made without the branch, so GitHub has said nothing about the files:
+      // unknown. It is never "no files" (a repository with no commits has a default branch too).
+      if (!repo.defaultBranch) throw new VcsError('unexpected', `GitHub did not name the default branch (${what})`);
       // 409: GitHub says the repository has no commits, the one answer that means "no files". A 404
       // is not allowed here: it also covers "the token cannot see this", so it throws (unknown).
       const res = await get(`${base(repo)}/git/trees/${segment(repo.defaultBranch)}?recursive=1`, what, { allow: [409] });
       if (res.status !== 200) return { paths: [], truncated: false };
       const body = record(await json(res, what));
-      if (!Array.isArray(body?.tree)) throw new VcsError('unexpected', `GitHub sent something that is not a file list (${what})`);
-      const paths = body.tree
-        .map(record)
-        .filter((e) => e?.type === 'blob')
-        .map((e) => text(e!.path))
-        .filter((p): p is string => p !== undefined);
-      return { paths, truncated: body?.truncated === true };
+      const malformed = () => new VcsError('unexpected', `GitHub sent something that is not a file list (${what})`);
+      // Whole only when GitHub says so: without a true or false, the list cannot be called complete.
+      if (!body || !Array.isArray(body.tree) || typeof body.truncated !== 'boolean') throw malformed();
+      const paths: string[] = [];
+      for (const item of body.tree) {
+        const e = record(item);
+        // An entry that cannot be read may be the file that shows a CI service: the list is not understood.
+        if (!e || typeof e.type !== 'string') throw malformed();
+        if (e.type !== 'blob') continue;
+        const path = text(e.path);
+        if (path === undefined) throw malformed();
+        paths.push(path);
+      }
+      return { paths, truncated: body.truncated };
     },
 
     async readFile(repo, path) {
-      const ref = repo.defaultBranch ? `?ref=${segment(repo.defaultBranch)}` : '';
-      const res = await get(`${base(repo)}/contents/${path.split('/').map(segment).join('/')}${ref}`, 'reading a file', { accept: RAW_TYPE, allow: [404] });
+      const what = 'reading a file';
+      // The path came from the file list of the default branch: without the branch, "not there" would answer another question.
+      if (!repo.defaultBranch) throw new VcsError('unexpected', `GitHub did not name the default branch (${what})`);
+      const res = await get(`${base(repo)}/contents/${path.split('/').map(segment).join('/')}?ref=${segment(repo.defaultBranch)}`, what, { accept: RAW_TYPE, allow: [404] });
       if (res.status === 404) return null;
-      const body = await res.text();
+      let body: string;
+      try {
+        body = await res.text();
+      } catch {
+        throw new VcsError('network', `GitHub's answer could not be read (${what})`);
+      }
       // Too large to read is not "not there": the caller must not take it for an absent file.
       if (body.length > MAX_FILE_BYTES) throw new VcsError('unexpected', 'a file on GitHub is too large to read (reading a file)');
       return body;

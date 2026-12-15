@@ -51,22 +51,24 @@ are listed at the top of `src/discovery/github.ts` (OPP-0074 is the first live r
 
 ## Unknown is not empty
 
-After the repository list, each repository is read in three parts: languages, files (CI and deploy
-configs come from the file list) and code owners. A part is **unknown** when its read failed (a
-network error, a server error, a refused read, an answer that is not understood, a renamed
-repository) or when the tool cut the file list short. An unknown part is never treated as "there is
-nothing":
+A repository's inventory has four parts: its details (what the repository list says about it), and
+three that are read after the list: languages, files (CI and deploy configs come from the file
+list) and code owners. A part is **unknown** when its read failed (a network error, a server error,
+a refused read, a renamed repository), when the answer was not understood (a field that is missing,
+`null` where a value must be, or of the wrong type) or when the tool cut the file list short. An
+unknown part is never treated as "there is nothing":
 
 ```mermaid
 flowchart TD
   R["Read one part of one repository"] --> Q{"Complete answer?"}
   Q -- "yes" --> W["Write what it says<br/>remove what it no longer shows"]
-  Q -- "no: failed or cut short" --> K["Keep the stored rows untouched<br/>add only what was positively seen"]
+  Q -- "no: failed, not understood or cut short" --> K["Keep the stored rows untouched<br/>add only what was positively seen"]
   K --> P["Report the repository<br/>exit 2"]
 ```
 
 | The part | When it is unknown, in the database |
 |---|---|
+| Details | Each field the list did not give in a form that was understood (default branch, visibility, archived, fork, description, last push) keeps its stored value. Without a default branch no file can be read, so files and code owners are unknown too |
 | Languages | The stored `languages` and `primary_language` stay (`null` if never read) |
 | Files | No connection is removed and none is rewritten. A CI service or deploy tool that was seen in a cut-short list is added. Stored `ci` and `deploy` stay, plus what was seen |
 | Code owners | The stored `codeowners` stays |
@@ -74,6 +76,13 @@ flowchart TD
 The repository's row says which parts are kept from an earlier run in `attrs->'unknown'`, with the
 reasons in `attrs->'notes'`. The command reports how many repositories were partial, per part, and
 exits `2`. A connection is removed only when the file list was read whole and no longer shows it.
+
+Only a positive, complete answer means "nothing". For GitHub those are: an empty language report
+(`{}`), a file list that says `truncated: false`, the `409` the file list answers for a repository
+with no commits, and `null` for a description or a last push. Everything else is unknown: a
+repository listed without a default branch, a file list without `truncated` or with an entry that
+cannot be read, a language size that is not a number. A list entry that has no name at all cannot
+be placed, so the list counts as failed and nothing is written.
 
 Three things stop the inventory before anything is written (exit `1`): a failed repository list, a
 refused token or a rate limit at any point, and a tool that cannot be reached for three repositories

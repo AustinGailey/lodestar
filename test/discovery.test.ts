@@ -699,3 +699,235 @@ test('discover vcs: a run with failed reads keeps the earlier rows, reports them
   assert.match(third.out, /^error: GitHub could not be reached for 3 repositories in a row/);
   assert.deepEqual(await count(), [18, { TypeScript: 182340, CSS: 20110, JavaScript: 4020 }]);
 });
+
+// ---- Unknown or empty: every answer GitHub can give in a form this connector does not expect
+
+const PAGE1 = `/orgs/${ORG}/repos?type=all&per_page=2&page=1`;
+const WEB = '/repos/acme-example/web';
+const WEB_TREE = `${WEB}/git/trees/main?recursive=1`;
+/** The listing with the `web` item changed: `undefined` takes a field away. */
+const webListed = (change: Record<string, unknown>): Record<string, Route> => {
+  const items = FIXTURE.routes[PAGE1]!.body as Record<string, unknown>[];
+  return {
+    [PAGE1]: {
+      body: items.map((item) => {
+        if (item.name !== 'web') return item;
+        const next: Record<string, unknown> = { ...item, ...change };
+        for (const [k, v] of Object.entries(change)) if (v === undefined) delete next[k];
+        return next;
+      }),
+    },
+  };
+};
+const blob = (path: unknown) => ({ path, type: 'blob' });
+
+interface ShapeCase {
+  what: string;
+  over: Record<string, Route>;
+  /** The parts of `web` that must be unknown. Empty: the answer is positive and complete. */
+  unknown: string[];
+  /** For a positive answer: what the row must say afterwards, and how many connections go. */
+  empty?: { removed: number; attrs: Record<string, unknown> };
+}
+const NO_FILES = { removed: 3, attrs: { ci: [], deploy: [], codeowners: null, tree_truncated: false } };
+const SHAPES: ShapeCase[] = [
+  // The listing item. No default branch: no file can be asked for, so GitHub said nothing about files.
+  { what: 'listing: default_branch absent', over: webListed({ default_branch: undefined }), unknown: ['details', 'files', 'codeowners'] },
+  { what: 'listing: default_branch null', over: webListed({ default_branch: null }), unknown: ['details', 'files', 'codeowners'] },
+  { what: 'listing: default_branch a number', over: webListed({ default_branch: 7 }), unknown: ['details', 'files', 'codeowners'] },
+  { what: 'listing: default_branch blank', over: webListed({ default_branch: ' ' }), unknown: ['details', 'files', 'codeowners'] },
+  { what: 'listing: archived absent', over: webListed({ archived: undefined }), unknown: ['details'] },
+  { what: 'listing: archived a string', over: webListed({ archived: 'true' }), unknown: ['details'] },
+  { what: 'listing: fork null', over: webListed({ fork: null }), unknown: ['details'] },
+  { what: 'listing: no visibility and no private', over: webListed({ visibility: undefined, private: undefined }), unknown: ['details'] },
+  { what: 'listing: visibility a word GitHub does not use, private null', over: webListed({ visibility: 'secret', private: null }), unknown: ['details'] },
+  { what: 'listing: description absent', over: webListed({ description: undefined }), unknown: ['details'] },
+  { what: 'listing: description a number', over: webListed({ description: 5 }), unknown: ['details'] },
+  { what: 'listing: pushed_at absent', over: webListed({ pushed_at: undefined }), unknown: ['details'] },
+  { what: 'listing: pushed_at a number', over: webListed({ pushed_at: 1765000000 }), unknown: ['details'] },
+  // Positive answers in the listing: null is how GitHub says "none".
+  { what: 'listing: description null', over: webListed({ description: null }), unknown: [], empty: { removed: 0, attrs: { description: null } } },
+  { what: 'listing: pushed_at null', over: webListed({ pushed_at: null }), unknown: [], empty: { removed: 0, attrs: { pushed_at: null } } },
+
+  // Languages.
+  { what: 'languages: null', over: { [`${WEB}/languages`]: { body: null } }, unknown: ['languages'] },
+  { what: 'languages: a list', over: { [`${WEB}/languages`]: { body: [] } }, unknown: ['languages'] },
+  { what: 'languages: a string', over: { [`${WEB}/languages`]: { body: 'TypeScript' } }, unknown: ['languages'] },
+  { what: 'languages: a size that is a string', over: { [`${WEB}/languages`]: { body: { TypeScript: '182340' } } }, unknown: ['languages'] },
+  { what: 'languages: a size that is null', over: { [`${WEB}/languages`]: { body: { TypeScript: 182340, CSS: null } } }, unknown: ['languages'] },
+  { what: 'languages: a negative size', over: { [`${WEB}/languages`]: { body: { TypeScript: -1 } } }, unknown: ['languages'] },
+  { what: 'languages: not JSON', over: { [`${WEB}/languages`]: { text: '<html>' } }, unknown: ['languages'] },
+  { what: 'languages: HTTP 204', over: { [`${WEB}/languages`]: { status: 204, text: '' } }, unknown: ['languages'] },
+  { what: 'languages: an empty report', over: { [`${WEB}/languages`]: { body: {} } }, unknown: [], empty: { removed: 0, attrs: { languages: {}, primary_language: null } } },
+  { what: 'languages: only a size of zero', over: { [`${WEB}/languages`]: { body: { TypeScript: 0 } } }, unknown: [], empty: { removed: 0, attrs: { languages: {}, primary_language: null } } },
+
+  // The file list.
+  { what: 'files: null', over: { [WEB_TREE]: { body: null } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: a list', over: { [WEB_TREE]: { body: [] } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: an empty object', over: { [WEB_TREE]: { body: {} } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: tree null', over: { [WEB_TREE]: { body: { truncated: false, tree: null } } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: tree an object', over: { [WEB_TREE]: { body: { truncated: false, tree: {} } } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: truncated absent', over: { [WEB_TREE]: { body: { tree: [] } } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: truncated null', over: { [WEB_TREE]: { body: { truncated: null, tree: [] } } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: truncated a string', over: { [WEB_TREE]: { body: { truncated: 'false', tree: [] } } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: an entry that is null', over: { [WEB_TREE]: { body: { truncated: false, tree: [null] } } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: an entry that is a string', over: { [WEB_TREE]: { body: { truncated: false, tree: ['Dockerfile'] } } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: an entry without a type', over: { [WEB_TREE]: { body: { truncated: false, tree: [{ path: 'Dockerfile' }] } } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: a file without a path', over: { [WEB_TREE]: { body: { truncated: false, tree: [{ type: 'blob' }] } } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: a file whose path is a number', over: { [WEB_TREE]: { body: { truncated: false, tree: [blob(5)] } } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: a file whose path is null', over: { [WEB_TREE]: { body: { truncated: false, tree: [blob(null)] } } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: not JSON', over: { [WEB_TREE]: { text: 'oops' } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: HTTP 404', over: { [WEB_TREE]: { status: 404, body: {} } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: HTTP 301', over: { [WEB_TREE]: { status: 301, body: {} } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: HTTP 204', over: { [WEB_TREE]: { status: 204, text: '' } }, unknown: ['files', 'codeowners'] },
+  { what: 'files: cut short and empty', over: { [WEB_TREE]: { body: { truncated: true, tree: [] } } }, unknown: ['files', 'codeowners'] },
+  // The positive answers: GitHub said, on a whole answer, that there are no files.
+  { what: 'files: HTTP 409, a repository with no commits', over: { [WEB_TREE]: { status: 409, body: { message: 'Git Repository is empty.' } } }, unknown: [], empty: NO_FILES },
+  { what: 'files: a whole, empty list', over: { [WEB_TREE]: { body: { truncated: false, tree: [] } } }, unknown: [], empty: NO_FILES },
+  { what: 'files: a whole list of folders only', over: { [WEB_TREE]: { body: { truncated: false, tree: [{ path: 'src', type: 'tree' }, { path: 'vendor/lib', type: 'commit' }] } } }, unknown: [], empty: NO_FILES },
+
+  // The code owners file, listed by the file list.
+  { what: 'code owners: listed, then HTTP 404', over: { [`${WEB}/contents/.github/CODEOWNERS?ref=main`]: { status: 404, body: {} } }, unknown: ['codeowners'] },
+  { what: 'code owners: HTTP 500', over: { [`${WEB}/contents/.github/CODEOWNERS?ref=main`]: { status: 500, body: {} } }, unknown: ['codeowners'] },
+  { what: 'code owners: an empty file', over: { [`${WEB}/contents/.github/CODEOWNERS?ref=main`]: { text: '' } }, unknown: [], empty: { removed: 0, attrs: { codeowners: { path: '.github/CODEOWNERS', rules: 0, owners: [] } } } },
+];
+
+test('unknown or empty: only a positive, complete answer empties or deletes; every other shape keeps what is stored and is reported', async () => {
+  const webOf = (all: Awaited<ReturnType<typeof stored>>) => ({
+    row: all.systems.find((s) => s.name === 'github:acme-example/web')!,
+    links: all.connections.filter((c) => c.system === 'github:acme-example/web'),
+  });
+  // `unknown`, `notes` and `tree_truncated` describe this run's reads, not the repository.
+  const facts = (s: SystemRow) => ({ ...s, attrs: { ...s.attrs, unknown: undefined, notes: undefined, tree_truncated: undefined } });
+  let unknowns = 0;
+  let empties = 0;
+  for (const c of SHAPES) {
+    await fresh();
+    const first = await recordInventory(db, await inventoryOrg(github(transport(WHOLE)), ORG, { now: NOW }));
+    assert.deepEqual([first.removed, first.partial], [0, []], 'a complete first run');
+    const before = await stored();
+    assert.equal(webOf(before).links.length, 4);
+
+    const inv = await inventoryOrg(github(transport({ ...WHOLE, ...c.over })), ORG, { now: NOW });
+    assert.deepEqual(inv.repos.find((r) => r.name === 'web')!.unknown, c.unknown, c.what);
+    const second = await recordInventory(db, inv);
+    const after = await stored();
+    const web = webOf(after);
+    assert.deepEqual(web.row.attrs.unknown, c.unknown, `${c.what}: the row says what is unknown`);
+
+    if (c.unknown.length) {
+      unknowns++;
+      assert.equal(second.removed, 0, `${c.what}: nothing is removed`);
+      assert.deepEqual(second.partial, [{ repo: 'acme-example/web', unknown: c.unknown }], `${c.what}: the repository is reported`);
+      assert.deepEqual(after.connections, before.connections, `${c.what}: every connection is as it was`);
+      assert.deepEqual(after.systems.map(facts), before.systems.map(facts), `${c.what}: nothing that was stored is overwritten`);
+    } else {
+      empties++;
+      assert.deepEqual(second.partial, [], `${c.what}: a positive answer is not partial`);
+      assert.equal(second.removed, c.empty!.removed, `${c.what}: removed`);
+      for (const [k, v] of Object.entries(c.empty!.attrs)) assert.deepEqual(web.row.attrs[k], v, `${c.what}: ${k}`);
+      assert.equal(web.links.length, 4 - c.empty!.removed, c.what);
+    }
+  }
+  assert.ok(unknowns >= 40 && empties >= 8, 'both kinds of answer are covered');
+});
+
+test('unknown or empty: a field the listing did not give keeps its stored value, whatever that was', async () => {
+  // docs-site is archived and public: a listing item that no longer says so must not unarchive it.
+  await fresh();
+  await recordInventory(db, await inventoryOrg(github(transport(WHOLE)), ORG, { now: NOW }));
+  const page2 = `/orgs/${ORG}/repos?type=all&per_page=2&page=2`;
+  const bare = (FIXTURE.routes[page2]!.body as Record<string, unknown>[]).map((item) => (item.name === 'docs-site' ? { name: 'docs-site' } : item));
+  const inv = await inventoryOrg(github(transport({ ...WHOLE, [page2]: { body: bare } })), ORG, { now: NOW });
+  const docs = inv.repos.find((r) => r.name === 'docs-site')!;
+  assert.deepEqual([...docs.unread!].sort(), ['archived', 'defaultBranch', 'description', 'fork', 'pushedAt', 'visibility']);
+  assert.deepEqual([docs.archived, docs.fork, docs.defaultBranch, docs.visibility], [undefined, undefined, undefined, 'unknown']);
+  assert.deepEqual(docs.unknown, ['details', 'files', 'codeowners']);
+  assert.match(docs.notes[0]!, /^not understood in the listing: /);
+  const s = await recordInventory(db, inv);
+  assert.deepEqual([s.removed, s.partial], [0, [{ repo: 'acme-example/docs-site', unknown: ['details', 'files', 'codeowners'] }]]);
+  const row = (await systems()).find((r) => r.name === 'github:acme-example/docs-site')!;
+  assert.deepEqual([row.attrs.archived, row.attrs.fork, row.attrs.visibility, row.attrs.default_branch, row.attrs.pushed_at, row.url], [true, false, 'public', 'main', '2024-03-02T12:00:00Z', 'https://github.com/acme-example/docs-site']);
+
+  // Never stored and not understood: null (unknown), never false or "none".
+  await fresh();
+  await recordInventory(db, inv);
+  const fresh1 = (await systems()).find((r) => r.name === 'github:acme-example/docs-site')!;
+  assert.deepEqual([fresh1.attrs.archived, fresh1.attrs.fork, fresh1.attrs.visibility, fresh1.attrs.default_branch, fresh1.attrs.ci, fresh1.attrs.languages], [null, null, 'unknown', null, [], { HTML: 9000 }]);
+});
+
+test('unknown or empty: a listing entry that cannot be placed fails the listing, and nothing is requested without a default branch', async () => {
+  for (const [what, entry] of [['null', null], ['a string', 'web'], ['a list', []], ['no name', { full_name: 'acme-example/web', default_branch: 'main' }], ['name null', { name: null }], ['name a number', { name: 7 }], ['name blank', { name: ' ' }]] as [string, unknown][]) {
+    const t = transport({ [PAGE1]: { body: [entry, (FIXTURE.routes[PAGE1]!.body as unknown[])[1]] } });
+    await assert.rejects(inventoryOrg(github(t), ORG), (e) => e instanceof VcsError && e.kind === 'unexpected' && /not understood/.test(e.message), what);
+    assert.ok(t.calls.every((c) => c.url.includes('/orgs/')), `${what}: no repository is read after a listing that failed`);
+  }
+
+  // Without the branch there is no question to ask: no files request and no contents request goes out.
+  const t = transport({ ...WHOLE, ...webListed({ default_branch: undefined }) });
+  const vcs = github(t);
+  const web = (await vcs.listRepos(ORG)).find((r) => r.name === 'web')!;
+  await assert.rejects(vcs.tree(web), (e) => e instanceof VcsError && e.kind === 'unexpected');
+  await assert.rejects(vcs.readFile(web, '.github/CODEOWNERS'), (e) => e instanceof VcsError && e.kind === 'unexpected');
+  assert.ok(t.calls.every((c) => !c.url.includes('/git/trees/') && !c.url.includes('/contents/')));
+});
+
+test('unknown or empty: a tool that breaks the interface (a wrong shape instead of an error) is unknown too', async () => {
+  const repo: VcsRepo = { name: 'app', fullName: 'team/app', defaultBranch: 'trunk', visibility: 'internal', archived: false, fork: false };
+  const tool = (over: Partial<VersionControl>): VersionControl => ({
+    tool: 'forge',
+    label: 'Forge',
+    codeownersPaths: ['OWNERS'],
+    listRepos: async () => [repo],
+    languages: async () => ({ Go: 10 }),
+    tree: async () => ({ paths: ['OWNERS', 'Dockerfile'], truncated: false }),
+    readFile: async () => '* @team/core\n',
+    ...over,
+  });
+  const cases: [string, Partial<VersionControl>, string[]][] = [
+    ['all as promised', {}, []],
+    ['languages undefined', { languages: (async () => undefined) as never }, ['languages']],
+    ['languages with a string size', { languages: (async () => ({ Go: '10' })) as never }, ['languages']],
+    ['tree null', { tree: (async () => null) as never }, ['files', 'codeowners']],
+    ['tree without paths', { tree: (async () => ({ truncated: false })) as never }, ['files', 'codeowners']],
+    ['tree without truncated', { tree: (async () => ({ paths: [] })) as never }, ['files', 'codeowners']],
+    ['tree with a path that is not a string', { tree: (async () => ({ paths: [null], truncated: false })) as never }, ['files', 'codeowners']],
+    ['file undefined', { readFile: (async () => undefined) as never }, ['codeowners']],
+    ['file an object', { readFile: (async () => ({})) as never }, ['codeowners']],
+    ['file null after it was listed', { readFile: async () => null }, ['codeowners']],
+    ['a listing field named as unread', { listRepos: async () => [{ ...repo, archived: undefined, unread: ['archived'] }] }, ['details']],
+  ];
+  for (const [what, over, unknown] of cases) {
+    const inv = await inventoryOrg(tool(over), 'team', { now: NOW });
+    assert.deepEqual(inv.repos[0]!.unknown, unknown, what);
+  }
+});
+
+test('discover vcs: a second run whose listing item has no default branch removes nothing, reports the repository and exits 2', async () => {
+  // The reviewer's second scenario on PR 9. Every other read is whole: without the report this run would exit 0.
+  for (const [how, change] of [['absent', { default_branch: undefined }], ['null', { default_branch: null }]] as [string, Record<string, unknown>][]) {
+    const dir = join(mkdtempSync(join(tmpdir(), 'lodestar-discovery-')), 'db');
+    const tools = { github: { make: (deps: { token: string; fetch?: typeof fetch }) => githubVcs({ ...deps, pageSize: 2 }), tokenEnv: 'GITHUB_TOKEN' } };
+    const run = (over: Record<string, Route>) => captured(() => discoverCommand('vcs', { org: ORG, embedded: true, 'data-dir': dir, 'list-partial': true }, { env: { GITHUB_TOKEN: TOKEN }, fetch: transport({ ...WHOLE, ...over }).fetch, tools, now: NOW }));
+    const webStored = async () => {
+      const kept = await openEmbedded(dir);
+      try {
+        const attrs = (await systems(kept)).find((s) => s.name === 'github:acme-example/web')!.attrs;
+        return { links: (await connections(kept)).filter((c) => c.system === 'github:acme-example/web').map((c) => c.name), ci: attrs.ci, deploy: attrs.deploy, owners: attrs.codeowners?.rules, branch: attrs.default_branch, unknown: attrs.unknown };
+      } finally {
+        await kept.close();
+      }
+    };
+    const first = await run({});
+    assert.equal(first.result, 0, first.out);
+    const whole = { links: ['built-by:ci:github-actions', 'deployed-with:deploy:docker', 'deployed-with:deploy:vercel', 'hosted-on:github:acme-example'], ci: ['github-actions'], deploy: ['docker', 'vercel'], owners: 3, branch: 'main', unknown: [] as string[] };
+    assert.deepEqual(await webStored(), whole);
+
+    const second = await run(webListed(change));
+    assert.equal(second.result, EXIT_PARTIAL, `${how}: ${second.out}`);
+    assert.match(second.out, /0 stale connections removed/, how);
+    assert.match(second.out, /partial: 1 of 5 repositories were not read whole \(repository details: 1, files \(CI and deploy configs\): 1, code owners: 1\)/, how);
+    assert.ok(second.out.includes('  acme-example/web: repository details, files (CI and deploy configs), code owners unknown'), how);
+    assert.deepEqual(await webStored(), { ...whole, unknown: ['details', 'files', 'codeowners'] }, `${how}: connections, CI, deploy, code owners and the branch are as the first run wrote them`);
+  }
+});

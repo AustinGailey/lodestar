@@ -12,10 +12,12 @@
  * repository that was not read this time (`RepoInventory.unknown`), what was stored before stays as
  * it is. Nothing of it is deleted or overwritten; only what was positively seen is added. A
  * connection is removed only when the repository's file list was read whole and no longer shows
- * it. A repository that is gone from the tool keeps its row with an old `last_seen_at`.
+ * it. The same holds for what the listing says about a repository: a field it did not give in a
+ * form that was understood (`VcsRepo.unread`) keeps its stored value. A repository that is gone
+ * from the tool keeps its row with an old `last_seen_at`.
  */
 import type { Db } from '../db/engine.ts';
-import type { ConnectionKind, Detected, Facet, OrgInventory, SystemKind } from './vcs.ts';
+import { LISTING_FIELDS, type ConnectionKind, type Detected, type Facet, type ListingField, type OrgInventory, type SystemKind } from './vcs.ts';
 
 export interface RecordSummary {
   repos: number;
@@ -103,18 +105,21 @@ export async function recordInventory(db: Db, inv: OrgInventory): Promise<Record
         const seen = repo[key].map((d) => d.id);
         return unknown.has('files') ? [...new Set([...ids(stored[key]), ...seen])] : seen;
       };
+      /** A listing field: what the listing said, or, when it was not understood, what was stored before (null when never known). */
+      const unread = new Set(repo.unread ?? []);
+      const detail = (field: ListingField, said: unknown): unknown => (unread.has(field) ? (stored[LISTING_FIELDS[field]] ?? null) : said);
       const repoId = await system({
         name,
         kind: 'repository',
         externalId: repo.fullName,
         url: repo.url,
         attrs: {
-          default_branch: repo.defaultBranch ?? null,
-          visibility: repo.visibility,
-          archived: repo.archived,
-          fork: repo.fork,
-          description: repo.description ?? null,
-          pushed_at: repo.pushedAt ?? null,
+          default_branch: detail('defaultBranch', repo.defaultBranch ?? null),
+          visibility: detail('visibility', repo.visibility) ?? 'unknown',
+          archived: detail('archived', repo.archived ?? null),
+          fork: detail('fork', repo.fork ?? null),
+          description: detail('description', repo.description ?? null),
+          pushed_at: detail('pushedAt', repo.pushedAt ?? null),
           // Never read: null (unknown), not an empty report.
           languages: unknown.has('languages') ? (stored.languages ?? null) : repo.languages,
           primary_language: unknown.has('languages') ? (stored.primary_language ?? null) : (repo.primaryLanguage ?? null),

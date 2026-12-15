@@ -6,7 +6,7 @@
  * CI and deploy configs are recognised by file path, by the rules below. Those rules name files,
  * not version control tools: a `.gitlab-ci.yml` is found in a repository hosted anywhere.
  */
-import { FACETS, VcsError, type CodeownersFound, type Detected, type Facet, type OrgInventory, type RepoInventory, type VcsErrorKind, type VcsRepo, type VersionControl } from './vcs.ts';
+import { FACETS, LISTING_FIELDS, VcsError, type CodeownersFound, type Detected, type Facet, type OrgInventory, type RepoInventory, type VcsErrorKind, type VcsRepo, type VersionControl } from './vcs.ts';
 
 /** How many of the files that show a CI service or deploy tool are kept as evidence. */
 export const MAX_EVIDENCE = 20;
@@ -105,8 +105,32 @@ async function inventoryRepo(vcs: VersionControl, repo: VcsRepo, failed: (kind: 
     }
   };
 
-  const languages = (await part('languages', 'languages', () => vcs.languages(repo)))?.value ?? {};
-  const tree = (await part('files', 'files', () => vcs.tree(repo)))?.value;
+  // What the listing did not say in a form that was understood is unknown too.
+  const unread = (repo.unread ?? []).filter((f) => Object.hasOwn(LISTING_FIELDS, f));
+  if (unread.length) {
+    unknown.add('details');
+    notes.push(`not understood in the listing: ${unread.map((f) => LISTING_FIELDS[f as keyof typeof LISTING_FIELDS]).join(', ')}`);
+  }
+
+  // Whatever the tool, an answer that does not have the promised shape is not an answer.
+  const shape = (ok: boolean, what: string): void => {
+    if (!ok) throw new VcsError('unexpected', `${vcs.label} answered in a form that was not understood (${what})`);
+  };
+  const languages =
+    (
+      await part('languages', 'languages', async () => {
+        const v: unknown = await vcs.languages(repo);
+        shape(v !== null && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0), 'languages');
+        return v as Record<string, number>;
+      })
+    )?.value ?? {};
+  const tree = (
+    await part('files', 'files', async () => {
+      const v = (await vcs.tree(repo)) as { paths?: unknown; truncated?: unknown } | null | undefined;
+      shape(!!v && Array.isArray(v.paths) && v.paths.every((p) => typeof p === 'string') && typeof v.truncated === 'boolean', 'files');
+      return v as { paths: string[]; truncated: boolean };
+    })
+  )?.value;
   const paths = tree?.paths ?? [];
   const truncated = tree?.truncated === true;
   if (truncated) {
@@ -118,7 +142,11 @@ async function inventoryRepo(vcs: VersionControl, repo: VcsRepo, failed: (kind: 
   const ownersPath = vcs.codeownersPaths.find((p) => has.has(p));
   let codeowners: CodeownersFound | null = null;
   if (ownersPath) {
-    const body = await part('codeowners', 'code owners', () => vcs.readFile(repo, ownersPath));
+    const body = await part('codeowners', 'code owners', async () => {
+      const v: unknown = await vcs.readFile(repo, ownersPath);
+      shape(v === null || typeof v === 'string', 'code owners');
+      return v as string | null;
+    });
     // Read: counted. Not read, or listed and then "not there" (the two answers disagree): unknown,
     // and nothing is claimed about it.
     if (body && body.value !== null) codeowners = parseCodeowners(ownersPath, body.value);
