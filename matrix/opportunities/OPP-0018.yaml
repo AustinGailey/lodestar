@@ -3,7 +3,7 @@ title: "Discovery: version-control read-only connector (GitHub first)"
 type: data-feed
 pillar: existing-systems
 milestone: P1
-status: scored
+status: done
 summary: "First Discovery feed: repos, languages, CI, CODEOWNERS, deploy configs into the SoT. GitHub first,
   behind an interface any version control tool can implement (decision 0004)."
 source:
@@ -23,3 +23,14 @@ acceptance:
   - inventories an org read-only
   - writes Systems and Connections records
   - GitHub sits behind a version-control interface; adding another tool needs no Discovery changes
+actuals:
+  effort: 5
+  completed_at: 2026-12-15
+  pr: https://github.com/AustinGailey/lodestar/pull/9
+  notes: "src/discovery: a VersionControl interface, a GitHub connector that only sends GET, a tool-neutral inventory
+    (languages, CI, code owners, deploy configs by file path) and a writer for Systems and Connections (migration
+    0003, decision 0017). `lodestar discover vcs` writes to the local embedded database and prints counts only.
+    Tests use a synthetic fixture through an injected transport and a second, made-up tool. Not run against a real
+    organisation, and GitHub's documentation could not be reached from the build session: the unchecked API
+    assumptions are listed in src/discovery/github.ts. Follow-up: OPP-0074. After review: a read that fails or is
+    cut short is unknown, never empty; stored rows for that part are kept, the run reports it and exits 2."

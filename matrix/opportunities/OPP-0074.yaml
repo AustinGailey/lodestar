@@ -1,0 +1,22 @@
+id: OPP-0074
+title: "Discovery version-control feed: first live read-only run and check of
+  the GitHub assumptions"
+type: build
+pillar: existing-systems
+status: candidate
+summary: The GitHub connector was built on synthetic fixtures only and GitHub's
+  documentation could not be reached from the build session. A human supplies a
+  read-only token; run it once against an organisation they choose, into the
+  local embedded database, and correct the assumptions listed at the top of
+  src/discovery/github.ts (trees endpoint with a branch name, 409 for an empty
+  repository, the raw media type, rate-limit statuses, code owners locations)
+  against the official documentation.
+source:
+  - OPP-0018
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - one read-only run against an organisation a human chose completes into the local embedded database, exit 0 or 2
+  - each assumption listed at the top of src/discovery/github.ts is confirmed against the official documentation or corrected, with a test
+  - a repository with no commits and a renamed repository are read as GitHub really answers them (empty, and unknown)
+  - nothing about the organisation is written to the repo, the bus or the PR
