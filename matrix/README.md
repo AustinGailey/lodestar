@@ -136,14 +136,20 @@ How it is calculated:
   estimate was used.
 - Items already `selected` come first, marked `committed`, and use capacity first. If they cost
   more than the estimated capacity, the file says so and nothing new is proposed.
-- Then ready `scored` items in WSJF order, each taken when its cost fits what is left. Only ready
-  items are proposed: every dependency `done`, `feasibility` at or over the floor, acceptance
-  criteria written.
+- Then `scored` items in WSJF order, each taken when its cost fits what is left. An item is
+  proposed when `feasibility` is at or over the floor, acceptance criteria are written, and every
+  dependency is `done` or already in this proposal's `items` (decision 0029).
+- **Chains.** An item whose open dependencies are all local `scored` or `selected` items is held
+  back until every one of them is taken, then placed right after the last one, and records them in
+  `after: [ids]`. It pays its own cost, so it never takes capacity when its blocker was not taken.
+  Chains can be any depth; items that wait on each other are never proposed. Items with no
+  in-proposal blocker, and committed items, have no `after` key. `--dry-run` and the printed
+  summary show each chain as `OPP-B after OPP-A`.
 - **Objectives** are calculated, not written: one per pillar, naming its items, their points and
   their summed cost of delay, highest first.
-- `not_fitting` lists up to 10 ranked items that were left out, each with a reason: `capacity`,
-  `dependency` (with the ids it waits on, also when the blocker is itself proposed, and always for
-  a dependency in another project), `feasibility`, `acceptance` (no acceptance criteria) or
+- `not_fitting` lists up to 10 ranked items that were left out, in WSJF order, each with a reason:
+  `capacity`, `dependency` (with every id it waits on: a blocker that was not taken, that cannot be
+  proposed, or that is in another project, which is never resolved here), `feasibility`, `acceptance` (no acceptance criteria) or
   `human-led`. Human-led items are never proposed and never count against capacity.
   `not_fitting_omitted` counts the rest.
 
@@ -158,13 +164,14 @@ drops what is off course when selecting.
 
 Both are refused unless the caller is a human registered on the bus, and refused when the bus
 cannot be read. They refuse a PI that is not `proposed`, an id that is not in the proposal's
-`items`, and a chosen item that is no longer `scored`, has no acceptance criteria or is
-`human-led`. The note is stored as one line. The files reach `main` through a PR and the review
+`items`, a chosen item that is no longer `scored`, has no acceptance criteria or is
+`human-led`, and a chosen item whose `after` names an item left out (`--only`, `--drop`) unless
+that item is `done` or `selected` in the matrix by now: keep the blocker, or drop its dependent too. The note is stored as one line. The files reach `main` through a PR and the review
 gate like any matrix change.
 
 `lodestar validate` checks structure only: the file is named after its id, no id is used twice,
-status and decision block agree, and objectives and the decision name only items of the proposal
-that exist in the matrix. It cannot prove who decided: a decision block is text in a file.
+status and decision block agree, objectives and the decision name only items of the proposal
+that exist in the matrix, and every `after` names an item earlier in `items`, never the item itself. It cannot prove who decided: a decision block is text in a file.
 Authority is checked in review. An agent's PR that adds or changes a PI decision block, sets a PI
 to `selected` or `rejected`, or flips an item to `selected` is blocking unless the PR body
 quotes the human's decision and where it was made, `by` is that human, and the diff does exactly

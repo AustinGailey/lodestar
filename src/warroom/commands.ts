@@ -18,7 +18,7 @@ import { decidePost } from '../bus/posts.ts';
 import { CommandLauncher, DISPATCH_CMD_ENV } from '../dispatch/launcher.ts';
 import { api } from '../github.ts';
 import { loadMatrix } from '../matrix/load.ts';
-import { authorsOf, evaluate, listReviews, prHead, readRequest } from '../review/review.ts';
+import { gateOf, prHead } from '../review/review.ts';
 import { appConfig, githubSlug, invalidateApps, reliabilityDir } from './sources.ts';
 import { COMMANDS, type CommandName } from './types.ts';
 
@@ -230,8 +230,7 @@ export class LiveCommander implements Commander {
     if (!token || !slug) throw new CommandError('merging needs GITHUB_TOKEN and a GitHub origin (or GITHUB_REPOSITORY)');
     const head = prHead(repo, pr);
     const view = fetchBus(repo);
-    const request = readRequest(view, pr);
-    const gate = evaluate(request, listReviews(view, pr), head, authorsOf(view, request));
+    const { request, gate } = gateOf(view, pr, head);
     if (gate.state !== 'success') throw new CommandError(`review gate is ${gate.state.toUpperCase()}: ${gate.description}`);
     const holderAtGate = request?.opp ? view.readJson<Claim>(claimPath(request.opp))?.agent : undefined;
 

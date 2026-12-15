@@ -9,6 +9,7 @@ import { BusConflict, transact, type BusView } from '../bus/bus.ts';
 import { identityOf, type Agent } from '../bus/agents.ts';
 import { post } from '../bus/messages.ts';
 import { claimPath, type Claim } from '../bus/claims.ts';
+import { missingString, parseJson, readRecords, type Skipped } from '../bus/malformed.ts';
 
 export const VERDICTS = ['approve', 'request-changes', 'comment'] as const;
 export type Verdict = (typeof VERDICTS)[number];
@@ -48,16 +49,51 @@ export function prHead(repo: string, pr: number): string {
   return sha;
 }
 
-export function readRequest(view: BusView, pr: number): ReviewRequest | null {
-  return view.readJson<ReviewRequest>(requestPath(pr));
+/** The PR's review request; a malformed one is skipped and reported, and reads as no request. */
+export function readRequest(view: BusView, pr: number, skipped?: Skipped[]): ReviewRequest | null {
+  // Only a listed request is read, so an absent one is no request and an unreadable one is skipped.
+  const listed = view.list(dir(pr)).filter((p) => p === requestPath(pr));
+  return readRecords<ReviewRequest>(view, listed, parseJson, (r) => missingString(r, ['author', 'branch', 'at']), skipped)[0] ?? null;
 }
 
-export function listReviews(view: BusView, pr: number): Review[] {
-  return view
-    .list(dir(pr))
-    .filter((p) => !p.endsWith('/request.json'))
-    .map((p) => view.readJson<Review>(p)!)
-    .sort((a, b) => a.at.localeCompare(b.at));
+/** Every readable verdict on the PR, oldest first; a malformed file is skipped and reported. */
+export function listReviews(view: BusView, pr: number, skipped?: Skipped[]): Review[] {
+  return readRecords<Review>(
+    view,
+    view.list(dir(pr)).filter((p) => !p.endsWith('/request.json')),
+    parseJson,
+    (r) => missingString(r, ['sha', 'reviewer', 'at']) ?? (VERDICTS.includes(r.verdict) ? null : '"verdict" is not a known verdict'),
+    skipped,
+  ).sort((a, b) => a.at.localeCompare(b.at));
+}
+
+export interface PrGate {
+  request: ReviewRequest | null;
+  reviews: Review[];
+  gate: Gate;
+  /** Review records of this PR that could not be read. */
+  skipped: Skipped[];
+}
+
+/**
+ * The gate for one PR at `sha`, read from the bus. Malformed records elsewhere on the bus no longer
+ * stop it, but a review record of this PR that cannot be read might be a `request-changes` on this
+ * head, and nothing in a damaged record (its `sha`, its file name) is taken on its word to say
+ * otherwise. So any skipped record under the PR's directory keeps the gate from success: it stays
+ * pending, naming the file, until a human repairs or removes it. A new push does not clear it.
+ */
+export function gateOf(view: BusView, pr: number, sha: string): PrGate {
+  const skipped: Skipped[] = [];
+  const request = readRequest(view, pr, skipped);
+  const reviews = listReviews(view, pr, skipped);
+  let gate = evaluate(request, reviews, sha, authorsOf(view, request));
+  const unread = skipped.filter((s) => !s.path.endsWith('/request.json'));
+  if (gate.state === 'success' && unread.length) {
+    gate = { state: 'pending', description: `${unread.length} unreadable review record(s) of PR #${pr}: ${unread.map((s) => s.path).join(', ')}; a human must repair or remove them on the bus` };
+  } else if (!request && skipped.some((s) => s.path.endsWith('/request.json'))) {
+    gate = { state: 'pending', description: `The review request is unreadable (${requestPath(pr)}); a human must repair or remove it on the bus` };
+  }
+  return { request, reviews, gate, skipped };
 }
 
 /**
@@ -98,7 +134,12 @@ export function requestReview(
 ): ReviewRequest {
   let record!: ReviewRequest;
   transact(repo, `review request: PR #${req.pr} by ${agent.id}`, identityOf(agent), (view) => {
-    const existing = readRequest(view, req.pr);
+    const unreadable: Skipped[] = [];
+    const existing = readRequest(view, req.pr, unreadable);
+    // Its author cannot be read, so writing over it could hand the request to someone else.
+    if (unreadable.length) {
+      throw new BusConflict(`the review request for PR #${req.pr} is unreadable (${requestPath(req.pr)}); a human must repair or remove it on the bus before review is requested again`);
+    }
     if (existing && existing.author !== agent.id) {
       throw new BusConflict(`PR #${req.pr} review was requested by ${existing.author}; only the author re-requests`);
     }

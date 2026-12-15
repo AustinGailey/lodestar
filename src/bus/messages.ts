@@ -4,6 +4,7 @@ import { transact, type BusView } from './bus.ts';
 import { git } from '../git.ts';
 import { agentPath, identityOf, type Agent, type AgentRecord } from './agents.ts';
 import { listClaims } from './claims.ts';
+import { isStr, missingString, readRecords, type Skipped } from './malformed.ts';
 
 /** Commits are immutable, so this is a pure function and safe inside a change function. */
 function isAncestor(repo: string, a: string, b: string): boolean {
@@ -43,11 +44,15 @@ export function parseMessage(path: string, text: string): Message {
   return { ...front, id, body: match[2]!.trim() };
 }
 
-export function listMessages(view: BusView): Message[] {
-  return view
-    .list('messages')
-    .map((p) => parseMessage(p, view.read(p)!))
-    .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+/** Every readable message, oldest first; a malformed file is skipped and reported (src/bus/malformed.ts). */
+export function listMessages(view: BusView, skipped?: Skipped[]): Message[] {
+  return readRecords(
+    view,
+    view.list('messages'),
+    parseMessage,
+    (m) => missingString(m, ['from', 'kind', 'at']) ?? (Array.isArray(m.to) && m.to.every(isStr) ? null : '"to" is not a list of names'),
+    skipped,
+  ).sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
 }
 
 /** A new message as a bus change, for callers that write it inside their own transaction. */

@@ -82,14 +82,17 @@ const slugOf = (check: string) =>
     .slice(0, 30)
     .replace(/-$/, '') || 'check';
 
-export function listIncidents(view: BusView): Incident[] {
+export function listIncidents(view: BusView, skipped?: string[]): Incident[] {
   const out: Incident[] = [];
   for (const p of view.list('incidents')) {
     try {
       const i = view.readJson<Incident>(p);
       if (i && typeof i.id === 'string' && typeof i.check === 'string' && typeof i.openedAt === 'string' && (i.state === 'open' || i.state === 'closed') && OPP_ID.test(i.item?.id ?? '')) out.push(i);
+      else if (i) skipped?.push(p);
     } catch {
-      // a malformed record must not take `next` or the report down
+      // a malformed record must not take `next` or the report down; a caller that must not widen
+      // anything because of it asks for the paths
+      skipped?.push(p);
     }
   }
   return out.sort((a, b) => a.openedAt.localeCompare(b.openedAt) || a.id.localeCompare(b.id));

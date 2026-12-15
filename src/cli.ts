@@ -6,9 +6,9 @@ import { parseArgs } from 'node:util';
 import YAML from 'yaml';
 import { git, repoRoot } from './git.ts';
 import { BUS_BRANCH, BusConflict, fetchBus, transact, type BusView } from './bus/bus.ts';
-import { agentPath, ensureRegistered, hello, identityOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
-import { branchFor, claim, claimRefusal, heartbeat, isStale, listClaims, release, type Claim } from './bus/claims.ts';
-import { inbox, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
+import { agentPath, ensureRegistered, hello, humansOf, identityOf, reviewersOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
+import { branchFor, claim, claimPath, claimRefusal, claimsHeld, heartbeat, unnamedClaimRefusal, isStale, listClaims, release, type Claim } from './bus/claims.ts';
+import { inbox, listMessages, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
 import { crossCheckExternal, loadMatrix, MATRIX_DIR } from './matrix/load.ts';
@@ -35,7 +35,9 @@ import { HistoryError, SPRINT_DIR, SPRINT_ID, buildBurndown, checkSprints, loadS
 import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, matrixOnMain, statusOnMain } from './matrix/durable.ts';
-import { authorsOf, evaluate, listReviews, prHead, readRequest, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
+import { gateOf, prHead, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
+import { skippedRecords, type Skipped } from './bus/malformed.ts';
+import { checkBus } from './bus/check.ts';
 import { openPulls, setStatus } from './review/github.ts';
 import { githubIssues } from './sync/github-issues.ts';
 import { applySync, duplicates, planSync } from './sync/tracker.ts';
@@ -68,7 +70,9 @@ import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeV
 const HELP = `lodestar — Opportunity Matrix + agent coordination
 
 Matrix (reads matrix/opportunities on your current checkout)
-  validate                         Schema + dependency checks (CI runs this)
+  validate [--bus]                 Schema + dependency checks (CI runs this). --bus: also fail on malformed
+                                   claims, presence, messages and review records on the bus. Other commands
+                                   skip such a record and name it in a warning on stderr
   rank [--all]                     Open opportunities by WSJF, with readiness and claims
                                    A dependency on another project's item (\`project/OPP-0001\`, docs/portfolio.md) is
                                    looked up through the portfolio index: --index FILE, else ${INDEX_ENV}, else
@@ -333,9 +337,7 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const sha = prHead(repo, pr);
       if (flags.sha && flags.sha !== sha) fail(`PR #${pr} head is ${sha.slice(0, 7)}, not ${String(flags.sha).slice(0, 7)}: the gate only judges the current head`);
       const view = fetchBus(repo);
-      const reviews = listReviews(view, pr);
-      const request = readRequest(view, pr);
-      const gate = evaluate(request, reviews, sha, authorsOf(view, request));
+      const { reviews, gate } = gateOf(view, pr, sha);
       for (const r of reviews) {
         console.log(`  ${r.at}  ${r.reviewer.padEnd(16)} ${r.verdict.padEnd(16)} @ ${r.sha.slice(0, 7)}${r.sha === sha ? '' : ' (outdated)'}`);
       }
@@ -348,8 +350,7 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const slug = process.env.GITHUB_REPOSITORY ?? fail('GITHUB_REPOSITORY is required');
       const view = fetchBus(repo);
       for (const p of await openPulls(token, slug)) {
-        const request = readRequest(view, p.number);
-        const gate = evaluate(request, listReviews(view, p.number), p.sha, authorsOf(view, request));
+        const { gate } = gateOf(view, p.number, p.sha);
         await setStatus(token, slug, p.sha, gate, `https://github.com/${slug}/tree/${BUS_BRANCH}/reviews/pr-${p.number}`);
         console.log(`#${p.number} @ ${p.sha.slice(0, 7)}: ${gate.state} (${gate.description})`);
       }
@@ -376,18 +377,6 @@ function parseHoldHours(raw: string): number | Partial<Record<HoldableCheck, num
     out[c as HoldableCheck] = positive(v ?? '');
   }
   return out;
-}
-
-function humansOf(view: BusView | null): Set<string> {
-  const agents = view ? listAgents(view) : [];
-  const out = new Set(agents.filter((a) => a.role === 'human').map((a) => a.id));
-  // The bare id "human" counts too, unless something registered under it with another role.
-  if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.add('human');
-  return out;
-}
-
-function reviewersOf(view: BusView): Set<string> {
-  return new Set(listAgents(view).filter((a) => a.role === 'reviewer').map((a) => a.id));
 }
 
 function policyOf(repo: string, view: BusView | null): Policy {
@@ -448,15 +437,21 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
         case 'plan': {
           const opp = (flags.opp as string) ?? fail('autonomy check plan needs --opp');
           v = planVerdict(policy, thread(view, opp), opp, agent.id, humans, Date.now(), reviewersOf(view));
+          // A skipped message might be a human's "Not yet", or a newer plan: it never lets a plan pass.
+          const unread: Skipped[] = [];
+          listMessages(view, unread);
+          if (v.ok && unread.length) {
+            v = { ok: false, reason: `unreadable message(s) on the bus might be a decision on this plan: ${unread.map((s) => s.path).join(', ')}. A human must repair or remove them (\`lodestar validate --bus\` lists every one)` };
+          }
           break;
         }
         case 'merge': {
           const pr = Number(flags.pr);
           if (!Number.isInteger(pr)) fail('autonomy check merge needs --pr');
           const sha = prHead(repo, pr);
-          const request = readRequest(view, pr);
-          const reviews = listReviews(view, pr).filter((r) => r.sha === sha && r.verdict !== 'comment');
-          const gate = evaluate(request, listReviews(view, pr), sha, authorsOf(view, request));
+          const judged = gateOf(view, pr, sha);
+          const { request, gate } = judged;
+          const reviews = judged.reviews.filter((r) => r.sha === sha && r.verdict !== 'comment');
           // Each human's newest verdict on this head counts; a later approval lifts their own objection.
           const humanLatest = new Map(reviews.filter((r) => humans.has(r.reviewer)).map((r) => [r.reviewer, r.verdict]));
           v = mergeVerdict(policy, {
@@ -787,8 +782,15 @@ async function main(argv: string[]) {
           errors.push((e as Error).message);
         }
       }
+      // --bus: also read the coordination branch (needs the remote, so CI's plain `validate` stays offline).
+      let busLine = '';
+      if (flags.bus) {
+        const bad = checkBus(fetchBus(repo));
+        for (const s of bad) errors.push(`bus: ${s.path} is malformed (${s.why})`);
+        if (!bad.length) busLine = '; no malformed bus records';
+      }
       if (errors.length) fail(`${errors.length} problem(s):\n  ${errors.join('\n  ')}`);
-      return console.log(`ok: ${opportunities.length} opportunities valid`);
+      return console.log(`ok: ${opportunities.length} opportunities valid${busLine}`);
     }
 
     case 'due': {
@@ -892,7 +894,10 @@ async function main(argv: string[]) {
       if (!pickup.ok) return console.log(`PAUSED: ${pickup.reason}`);
       if (spend.paused) console.log(`PAUSED for agents: ${spend.reason}`);
       const opps = matrixOrDie(repo);
-      const ready = nextReady(opps, listClaims(view), { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index) });
+      const held = claimsHeld(view);
+      const unnamed = unnamedClaimRefusal(held.unnamed);
+      if (unnamed) return console.log(`HELD: nothing is offered. ${unnamed}.`);
+      const ready = nextReady(opps, held.claims, { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index) });
       if (selectAuto) console.log(describeHeading(current));
       if (!ready.length) {
         if (flags.any) return console.log('Nothing ready and unclaimed.');
@@ -1141,12 +1146,19 @@ async function main(argv: string[]) {
       const view = fetchBus(repo);
       const humans = humansOf(view);
       const claims = listClaims(view);
+      // Read by path, not from the list: a holder whose claim the list would skip still holds the item.
+      let claimedBy: string | undefined;
+      try {
+        claimedBy = view.readJson<Claim>(claimPath(id))?.agent;
+      } catch {
+        fail(`the claim on ${id} is unreadable (${claimPath(id)}), so nobody can tell whether you hold it; a human must repair or remove it on the bus`);
+      }
       // An identity that declares the human role without being registered as one is treated as an agent.
       const human = isHumanActor(agent, humans);
       const actor: Agent = human || agent.role !== 'human' ? agent : { ...agent, role: 'builder' };
       const refusal = scoreRefusal(opp, { id: agent.id, human }, {
         reservedBy: view.readJson<{ agent?: string }>(`ids/${id}`)?.agent,
-        claimedBy: claims.find((c) => c.opp === id && c.agent === agent.id)?.agent,
+        claimedBy,
         work: workVerdict(currentPolicy(repo, view, humans), actor, { humans }),
       });
       if (refusal) fail(refusal);
@@ -1273,7 +1285,10 @@ async function main(argv: string[]) {
       const slug = process.env.GITHUB_REPOSITORY || fail('GITHUB_REPOSITORY is required (owner/repo)');
       const dryRun = flags['dry-run'] ?? false;
       // No tryBus here: without the bus we cannot see claims, so nothing may be deleted.
-      const claimed = listClaims(fetchBus(repo)).map((c) => c.branch);
+      const unreadable: Skipped[] = [];
+      const claimed = listClaims(fetchBus(repo), unreadable).map((c) => c.branch);
+      // A claim that cannot be read hides the branch it protects.
+      if (unreadable.length) fail(`unreadable claim record(s) on the bus: ${unreadable.map((s) => s.path).join(', ')}. Their branches cannot be told from merged ones, so nothing is deleted until a human repairs or removes them`);
       const result = await prune(githubBranches(token, slug), { busBranch: BUS_BRANCH, claimed, dryRun });
       for (const k of result.keep) console.log(`keep    ${k.branch} (PR #${k.pr} merged, but ${k.reason})`);
       for (const d of result.delete) console.log(`${dryRun ? 'would delete' : 'deleted'}  ${d.branch} (PR #${d.pr} merged)`);
@@ -1422,8 +1437,14 @@ async function main(argv: string[]) {
       messages.forEach(printMessage);
       // Only write when there's something to mark: the old cursor stays correct otherwise.
       if (flags['mark-read'] && view.commit && messages.length) {
-        markRead(repo, agent, view.commit);
-        console.log(`marked ${messages.length} read`);
+        // A skipped message might be addressed to this agent: moving past it would hide it for good once repaired.
+        const unread: Skipped[] = [];
+        listMessages(view, unread);
+        if (unread.length) console.log(`not marked read: ${unread.length} message(s) on the bus are unreadable and may be for you; these show again until a human repairs or removes them`);
+        else {
+          markRead(repo, agent, view.commit);
+          console.log(`marked ${messages.length} read`);
+        }
       }
       return;
     }
@@ -1470,7 +1491,8 @@ async function main(argv: string[]) {
       for (const c of plan.warn) console.log(`${verb}warn ${c.agent}: claim on ${c.opp} is stale (heartbeat ${ago(c.heartbeatAt)})`);
       for (const r of plan.release) console.log(`${verb}release ${r.claim.opp} from ${r.claim.agent} (warned ${ago(r.warnedAt)})`);
       for (const c of plan.keptForHuman) console.log(`kept ${c.opp} (${c.agent}): it carries a human decision`);
-      console.log(`${verb}archive ${plan.archive.length} old message(s)`);
+      if (plan.archiveHeldBy) console.log(`${verb}archive no message: unreadable message record(s) ${plan.archiveHeldBy.join(', ')} could belong to any conversation; a human repairs or removes them`);
+      else console.log(`${verb}archive ${plan.archive.length} old message(s)`);
       if (plan.signalsError) fail(`the signal archive step failed, nothing of it was written; the steps above are done: ${plan.signalsError}`);
       console.log(`${verb}archive ${plan.signals.length} old signal record(s)`);
       return;
@@ -1865,6 +1887,15 @@ async function main(argv: string[]) {
       fail(`unknown command "${command}"\n\n${HELP}`);
   }
 }
+
+// Bus records the list functions skipped (src/bus/malformed.ts). On exit, so that it is said however
+// the command ends; `validate --bus` reports them as its own errors.
+process.on('exit', () => {
+  const skipped = skippedRecords();
+  if (!skipped.length || (process.argv[2] === 'validate' && process.argv.includes('--bus'))) return;
+  for (const s of skipped) process.stderr.write(`warning: skipped malformed bus record ${s.path} (${s.why})\n`);
+  process.stderr.write('  repair or remove it on the bus; `lodestar validate --bus` lists every one\n');
+});
 
 try {
   await main(process.argv.slice(2));

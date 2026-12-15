@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { transact, type BusView, type Identity } from './bus.ts';
+import { BusConflict, transact, type BusView, type Identity } from './bus.ts';
+import { missingString, parseJson, readRecords, type Skipped } from './malformed.ts';
 
 export const ROLES = ['buddy', 'builder', 'reviewer', 'human'] as const;
 export type Role = (typeof ROLES)[number];
@@ -105,9 +106,56 @@ export function ensureRegistered(repo: string, view: BusView | null): { agent: A
   return { agent: existing, registered: true };
 }
 
-export function listAgents(view: BusView): AgentRecord[] {
-  return view
-    .list('agents')
-    .map((p) => view.readJson<AgentRecord>(p))
-    .filter((a): a is AgentRecord => a !== null);
+/** Every readable presence record; a malformed file is skipped and reported (src/bus/malformed.ts). */
+export function listAgents(view: BusView, skipped?: Skipped[]): AgentRecord[] {
+  return readRecords<AgentRecord>(
+    view,
+    view.list('agents'),
+    parseJson,
+    (a) => missingString(a, ['id', 'startedAt', 'lastSeenAt']) ?? (ROLES.includes(a.role) ? null : '"role" is not a known role'),
+    skipped,
+  );
+}
+
+/**
+ * Who holds which role: id and role of every presence record. Every check that asks "is this a
+ * human?" or "is this a reviewer?" reads this one list, so a skipped presence record must never
+ * change it. A skipped record that still shows a string `id` and a known `role` keeps them; one
+ * that does not (it does not parse, or the role is unreadable) could be a human whose settings
+ * would stop counting, a reviewer whose "no" on a plan would vanish, or another role sitting on the
+ * id "human": this refuses, naming the file, instead of answering without it.
+ */
+export function rolesOf(view: BusView | null): Agent[] {
+  const skipped: Skipped[] = [];
+  const agents: Agent[] = view ? listAgents(view, skipped).map(({ id, role }) => ({ id, role })) : [];
+  const unknown: string[] = [];
+  for (const { path, value } of skipped) {
+    const { id, role } = (value !== null && typeof value === 'object' ? value : {}) as Partial<Agent>;
+    if (typeof id === 'string' && ROLES.includes(role as Role)) agents.push({ id, role: role as Role });
+    else unknown.push(path);
+  }
+  if (unknown.length) {
+    throw new BusConflict(
+      `cannot tell who is a human or a reviewer: unreadable presence record(s) on the bus: ${unknown.join(', ')}. ` +
+        'Nothing that depends on a role or on the automation level is answered until a human repairs or removes them (`lodestar validate --bus` lists every malformed record).',
+    );
+  }
+  return agents;
+}
+
+/**
+ * Who counts as a human: every identity registered with the role, plus the bare id "human" unless
+ * something registered under it with another role. The automation level, the spend cap, the
+ * heading, plan approvals, orders and the publish and legal checks all read this set.
+ */
+export function humansOf(view: BusView | null): Set<string> {
+  const agents = rolesOf(view);
+  const out = new Set(agents.filter((a) => a.role === 'human').map((a) => a.id));
+  if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.add('human');
+  return out;
+}
+
+/** Who counts as a reviewer (their newest decision settles a plan where the plan check is auto). */
+export function reviewersOf(view: BusView | null): Set<string> {
+  return new Set(rolesOf(view).filter((a) => a.role === 'reviewer').map((a) => a.id));
 }
