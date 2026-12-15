@@ -11,6 +11,7 @@ import type { SpendRecord } from '../bus/spend.ts';
 import type { ChannelView } from '../channels/types.ts';
 import type { SignalView } from '../signals/signals.ts';
 import type { Review, ReviewRequest, GateState } from '../review/review.ts';
+import type { PublishConfig } from '../publish/config.ts';
 import type { Portfolio, ProjectConfig, SkyProject, StarState } from './project.ts';
 
 export type Mode = 'live' | 'demo' | 'snapshot';
@@ -68,6 +69,19 @@ export interface WarInput {
   projectName?: string;
   /** Sibling projects for the sky, from a portfolio file. */
   portfolio?: Portfolio | null;
+  /**
+   * `publish:` from lodestar.yaml, for each post's legal state. Absent means the defaults (legal gate
+   * off). When it could not be read, `publishError` says why and the legal state shows as unknown.
+   */
+  publish?: PublishConfig;
+  publishError?: string;
+  /**
+   * The registered human identities (`humansOf` on the bus), so the page can say when its identity
+   * may not decide a post. Absent means not checked. When they could not be read, `humansError`
+   * says why and the publish actions are disabled. The server checks again on every command.
+   */
+  humans?: string[];
+  humansError?: string;
 }
 
 export interface Action {
@@ -136,6 +150,21 @@ export interface Unit {
   sent24h: number;
 }
 
+/** Where a post stands at the legal gate, as the page shows it. `unknown`: the publish settings could not be read. */
+export type PostLegal = 'off' | 'pending' | 'pass' | 'fail' | 'unknown';
+
+/** What the publish gate shows about one post. Every string here is agent-written text made one bounded line. */
+export interface PostGateInfo {
+  kind: string;
+  legal: PostLegal;
+  /** Does the recorded verdict clear the legal gate (a pass by someone allowed to give it)? */
+  cleared: boolean;
+  legalBy: string | null;
+  legalNote: string | null;
+  /** One line under the post: what holds it at the legal gate. Null when nothing does. */
+  note: string | null;
+}
+
 export type GateId = 'plan' | 'review' | 'release' | 'publish';
 
 export interface GateEntry {
@@ -148,6 +177,8 @@ export interface GateEntry {
   since: string | null;
   state: 'waiting' | 'blocked' | 'clear' | 'refused';
   actions: Action[];
+  /** Publish gate only: the post's kind and legal state. */
+  post?: PostGateInfo;
 }
 
 export interface Gate {

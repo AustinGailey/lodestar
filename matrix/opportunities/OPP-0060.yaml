@@ -2,7 +2,7 @@ id: OPP-0060
 title: "War Table: show the legal gate and post kinds at the publish gate"
 type: build
 pillar: golden-path
-status: scored
+status: done
 summary: The War Table lists queued posts but shows neither their kind nor where
   they stand at the legal gate (pending, pass, fail), and its approve button
   does not explain a legal block. Show both, and hold its human actions to
@@ -11,7 +11,12 @@ source:
   - OPP-0042
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "Each queued or approved post on the publish gate shows its kind and, with the legal gate on, its legal state (pending/pass/fail, with who and the note for pass/fail)."
+  - "Approve/Reject from the page are refused on the server unless the page's identity is a registered human (same rule as `posts approve`); when refused, the page disables them and shows why as visible text."
+  - "Agent-written fields are shown as one bounded line with control characters stripped; nothing paste-able is built from post data."
+  - "The send path and the gate rings are unchanged; docs/observatory.md publish-gate section updated."
+  - "Tests for the above, plus the phone and desktop browser check."
 scores:
   value: 5
   time_criticality: 3
@@ -39,3 +44,8 @@ rationale:
     suite; like OPP-0062, a panel-sized change. Confidence medium. Evidence:
     src/warroom/model.ts, src/warroom/page.html, src/warroom/commands.ts,
     test/warroom.test.ts, OPP-0062."
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/33
+  notes: "Publish gate on the Observatory: kind and legal chips (PENDING amber, PASS green, FAIL red, UNKNOWN when the publish settings can't be read) on each post's heading line, a line on what holds the post at the legal gate, and Approve kept on while legal fails, as in the CLI (the human's design choice on 2026-12-15). LiveCommander approve-post and reject-post now follow `posts approve|reject` case for case: a fresh bus read, `humansOf` as it is, `approveVerdict` as `allow` inside the transaction, refusal on unreadable presence records or (for approve) unreadable publish settings. The page shows disabled buttons with the reason as text. No change to src/publish, src/bus/posts.ts or src/cli.ts. Follow-up for the other page commands: OPP-0100. Sized as scored: model, page, commander and tests each changed."

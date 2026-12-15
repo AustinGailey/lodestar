@@ -1,0 +1,18 @@
+id: OPP-0100
+title: "Observatory: hold every page command to a registered human identity"
+type: build
+pillar: golden-path
+status: candidate
+summary: OPP-0060 holds the Observatory's approve-post and reject-post to a
+  registered human identity, the same rule as `posts approve|reject` in the CLI.
+  Its other commands (merge, dispatch, assign, release-claim, decide, message)
+  still accept any identity that declares the human role, so `observatory --as
+  <unregistered-id>` can merge, dispatch and answer plans. Apply the same fresh
+  `humansOf` check in LiveCommander to each, show the disabled state with the
+  reason as text on the page, and test each against a real bus remote. Agreed
+  as a follow-up in the OPP-0060 plan review (open question 1).
+source:
+  - OPP-0060
+depends_on: []
+agent_mode: agent+review
+acceptance: []
