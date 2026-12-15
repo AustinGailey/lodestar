@@ -1,7 +1,7 @@
 /**
  * The Claude Agent SDK driver: a real model behind the same dispatcher as the scripted driver.
  *
- * The SDK is an optional peer dependency (decision 0013). Nothing here imports it statically:
+ * The SDK is an optional peer dependency (decision 0014). Nothing here imports it statically:
  * `createAgentSdkDriver` loads it with a dynamic import and fails with the install command when it
  * is absent, so `npm ci && npm run check` work without it. The types below are the small part of
  * the SDK's surface this file uses, written out locally and checked against the published typings
@@ -13,6 +13,10 @@
  *  2. The session is locked down: no built-in tools, no settings from disk, no MCP server or
  *     plugin but ours, and a PreToolUse hook on every tool that denies any name outside the
  *     manifest. The hook never answers 'ask', and its 'allow' skips no check: layer 1 still runs.
+ *
+ * Every attempt reaches the one dispatcher exactly once: a call the hook allows through its handler
+ * (`session.dispatch`), a call the hook denies through `session.refuse`, which records it and runs
+ * nothing. So governance and the audit record see what the model reached for, `Bash` included.
  */
 import type { z } from 'zod';
 import type { ToolOutcome } from '../governance.ts';
@@ -26,6 +30,9 @@ export const AGENT_SDK_INSTALL = `npm install --no-save ${AGENT_SDK_PACKAGE}@${A
 export const DEFAULT_MODEL = 'claude-opus-5-5';
 /** The key of our in-process MCP server. The model sees each skill as `mcp__lodestar__<skill>`. */
 export const SDK_SERVER_NAME = 'lodestar';
+
+/** The tool name recorded for a hook call whose input names no tool. */
+export const UNREADABLE_TOOL = '(unreadable tool call)';
 
 export const qualifiedToolName = (skill: string) => `mcp__${SDK_SERVER_NAME}__${skill}`;
 
@@ -76,6 +83,8 @@ export interface SdkOptions {
 export interface SdkMessage {
   type: string;
   subtype?: string;
+  /** On a `success` result: true when `result` holds an API error's text, not an answer. */
+  is_error?: unknown;
   result?: unknown;
   errors?: unknown;
 }
@@ -122,12 +131,23 @@ export function toSdkToolResult(outcome: ToolOutcome): SdkToolResult {
 /** The locked-down session options for one run. Every skill handler goes through `session.dispatch`. */
 export function buildSdkOptions(sdk: AgentSdkModule, session: RunSession, model: string): SdkOptions {
   let calls = 0;
+  const nextId = () => `sdk-call-${++calls}`;
   const tools = session.tools.map((t) =>
     sdk.tool(t.name, t.description, t.input, async (args) =>
-      toSdkToolResult(await session.dispatch({ id: `sdk-call-${++calls}`, tool: t.name, input: args })),
+      toSdkToolResult(await session.dispatch({ id: nextId(), tool: t.name, input: args })),
     ),
   );
   const allowed = new Set(session.tools.map((t) => qualifiedToolName(t.name)));
+  const preToolUse = async (input: unknown): Promise<PreToolUseOutput> => {
+    const answer = preToolUseDecision(input, allowed);
+    if (answer.hookSpecificOutput.permissionDecision === 'allow') return answer; // its handler dispatches it
+    // Denied here, so no handler will run: the dispatcher records the attempt. The call stays denied
+    // whatever happens there, and a failure to record blocks it too (`onFailure: 'block'`).
+    const i = (input && typeof input === 'object' ? input : {}) as Partial<PreToolUseInput>;
+    const tool = typeof i.tool_name === 'string' && i.tool_name ? i.tool_name : UNREADABLE_TOOL;
+    await session.refuse({ id: nextId(), tool, input: i.tool_input }, answer.hookSpecificOutput.permissionDecisionReason);
+    return answer;
+  };
   return {
     model,
     systemPrompt: session.buddy.system_prompt,
@@ -143,7 +163,7 @@ export function buildSdkOptions(sdk: AgentSdkModule, session: RunSession, model:
     persistSession: false,
     hooks: {
       // No matcher: the hook sees every tool. If it fails, the call is blocked.
-      PreToolUse: [{ hooks: [async (input) => preToolUseDecision(input, allowed)], onFailure: 'block' }],
+      PreToolUse: [{ hooks: [preToolUse], onFailure: 'block' }],
     },
   };
 }
@@ -153,10 +173,18 @@ export function buildSdkOptions(sdk: AgentSdkModule, session: RunSession, model:
 export class AgentSdkMissingError extends Error {
   constructor(detail: string) {
     super(
-      `The Claude Agent SDK driver needs ${AGENT_SDK_PACKAGE}@${AGENT_SDK_VERSION}, an optional dependency that is not installed (${detail}). ` +
+      `The Claude Agent SDK driver needs ${AGENT_SDK_PACKAGE}@${AGENT_SDK_VERSION}, an optional dependency that is not installed or could not be loaded (${detail}). ` +
         `Install it with: ${AGENT_SDK_INSTALL}`,
     );
     this.name = 'AgentSdkMissingError';
+  }
+}
+
+/** The run ended without an answer: an API error, an SDK error result, or no result at all. */
+export class AgentSdkRunError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AgentSdkRunError';
   }
 }
 
@@ -191,12 +219,18 @@ export async function createAgentSdkDriver(opts: AgentSdkDriverOptions = {}): Pr
     async run(session: RunSession): Promise<string> {
       for await (const msg of sdk.query({ prompt: session.prompt, options: buildSdkOptions(sdk, session, model) })) {
         if (msg.type !== 'result') continue;
-        if (msg.subtype === 'success' && typeof msg.result === 'string') return msg.result;
+        if (msg.subtype === 'success') {
+          // `success` with `is_error: true` carries an API error's text in `result`. Only a result
+          // that plainly says it is not an error is an answer.
+          if (msg.is_error === false && typeof msg.result === 'string') return msg.result;
+          const detail = typeof msg.result === 'string' && msg.result ? `: ${msg.result}` : '';
+          throw new AgentSdkRunError(`the Agent SDK run of Buddy "${session.buddy.name}" ended on an error, not an answer${detail}`);
+        }
         if (msg.subtype === 'error_max_turns') throw new TurnLimitError(session.buddy.name, session.maxTurns);
         const errors = Array.isArray(msg.errors) ? msg.errors.filter((e) => typeof e === 'string').join('; ') : '';
-        throw new Error(`the Agent SDK run of Buddy "${session.buddy.name}" ended with ${msg.subtype ?? 'no result'}${errors ? `: ${errors}` : ''}`);
+        throw new AgentSdkRunError(`the Agent SDK run of Buddy "${session.buddy.name}" ended with ${msg.subtype ?? 'no result'}${errors ? `: ${errors}` : ''}`);
       }
-      throw new Error(`the Agent SDK run of Buddy "${session.buddy.name}" ended without a result`);
+      throw new AgentSdkRunError(`the Agent SDK run of Buddy "${session.buddy.name}" ended without a result`);
     },
   };
 }

@@ -9,6 +9,8 @@ import {
   AGENT_SDK_PACKAGE,
   AGENT_SDK_VERSION,
   AgentSdkMissingError,
+  AgentSdkRunError,
+  UNREADABLE_TOOL,
   createAgentSdkDriver,
   preToolUseDecision,
   qualifiedToolName,
@@ -363,7 +365,10 @@ test('agent-sdk driver: package.json pins the SDK as an optional peer, at the ve
 });
 
 /** Stands in for the SDK: keeps what it was given, then plays a model that calls each scripted tool. */
-function fakeSdk(script: Array<{ tool: string; args: Record<string, unknown> }>, end: { subtype: string; result?: string; errors?: string[] }) {
+function fakeSdk(
+  script: Array<{ tool: string; args: Record<string, unknown>; raw?: unknown }>,
+  end: { subtype: string; is_error?: boolean; result?: string; errors?: string[] },
+) {
   const handlers = new Map<string, (args: Record<string, unknown>) => Promise<SdkToolResult>>();
   const seen: { options?: SdkOptions; prompt?: string; results: SdkToolResult[]; hookAnswers: string[] } = { results: [], hookAnswers: [] };
   const sdk: AgentSdkModule = {
@@ -377,7 +382,8 @@ function fakeSdk(script: Array<{ tool: string; args: Record<string, unknown> }>,
       seen.prompt = prompt;
       const hook = options.hooks.PreToolUse[0]!.hooks[0]!;
       for (const step of script) {
-        const answer = await hook(hookInput({ tool_name: qualifiedToolName(step.tool), tool_input: step.args }));
+        // `raw` is the hook input as given: a tool name the SDK did not qualify, or no readable input at all.
+        const answer = await hook('raw' in step ? step.raw : hookInput({ tool_name: qualifiedToolName(step.tool), tool_input: step.args }));
         seen.hookAnswers.push(answer.hookSpecificOutput.permissionDecision);
         const handler = handlers.get(step.tool);
         if (answer.hookSpecificOutput.permissionDecision === 'allow' && handler) seen.results.push(await handler(step.args));
@@ -399,7 +405,7 @@ test('agent-sdk driver: tool handlers go through the same dispatcher, and the se
       { tool: 'echo', args: { text: 5 } },
       { tool: 'shout', args: { text: 'x' } },
     ],
-    { subtype: 'success', result: 'all done' },
+    { subtype: 'success', is_error: false, result: 'all done' },
   );
   const driver = await createAgentSdkDriver({ load: async () => sdk, model: 'test-model' });
   const result = await runBuddy({ buddy: buddyWith(['echo']), skills: [skill, other.skill], governance, driver, prompt: 'say hello', maxTurns: 5 });
@@ -411,6 +417,8 @@ test('agent-sdk driver: tool handlers go through the same dispatcher, and the se
     'after sdk-call-1 echo ok',
     'before sdk-call-2 echo {"text":5}',
     'after sdk-call-2 echo denied',
+    'before sdk-call-3 mcp__lodestar__shout {"text":"x"}',
+    'after sdk-call-3 mcp__lodestar__shout denied',
   ]);
   assert.equal(runs(), 1, 'the handler ran once: the hook allowing a call skips no governance check');
   assert.deepEqual(seen.hookAnswers, ['allow', 'allow', 'deny']);
@@ -439,7 +447,7 @@ test('agent-sdk driver: tool handlers go through the same dispatcher, and the se
 
 test('agent-sdk driver: with no policy the handler denies, and SDK error results become clear errors', async () => {
   const { skill, runs } = counted();
-  const denied = fakeSdk([{ tool: 'echo', args: { text: 'x' } }], { subtype: 'success', result: 'ok' });
+  const denied = fakeSdk([{ tool: 'echo', args: { text: 'x' } }], { subtype: 'success', is_error: false, result: 'ok' });
   await runBuddy({ buddy: buddyWith(['echo']), skills: [skill], driver: await createAgentSdkDriver({ load: async () => denied.sdk }), prompt: 'go' });
   assert.equal(runs(), 0);
   assert.match(denied.seen.results[0]!.content[0]!.text, /Denied by governance: no governance policy is configured/);
@@ -454,6 +462,88 @@ test('agent-sdk driver: with no policy the handler denies, and SDK error results
     runBuddy({ buddy: buddyWith(['echo']), skills: [skill], driver: await createAgentSdkDriver({ load: async () => broken.sdk }), prompt: 'go' }),
     /ended with error_during_execution: no credentials/,
   );
+});
+
+test('agent-sdk driver: a call the hook denies is recorded by the dispatcher, once, and runs nothing', async () => {
+  const { skill, runs } = counted();
+  // A policy that would allow anything: a refused call still cannot run.
+  const audit = new AuditRecorder({ before: () => ({ allow: true }), after: () => {} });
+  const { sdk, seen } = fakeSdk(
+    [
+      { tool: 'Bash', args: {}, raw: hookInput({ tool_name: 'Bash', tool_input: { command: 'ls' } }) },
+      { tool: 'echo', args: {}, raw: hookInput({ tool_name: 'echo', tool_input: { text: 'bare name' } }) },
+      { tool: 'echo', args: {}, raw: hookInput({ tool_input: { text: 'x' }, mcp_server: { name: 'other', source: 'project' } }) },
+      { tool: 'echo', args: {}, raw: null },
+      { tool: 'echo', args: { text: 'hello' } },
+    ],
+    { subtype: 'success', is_error: false, result: 'done' },
+  );
+  const driver = await createAgentSdkDriver({ load: async () => sdk });
+  await runBuddy({ buddy: buddyWith(['echo']), skills: [skill], governance: audit, driver, prompt: 'go' });
+
+  assert.deepEqual(seen.hookAnswers, ['deny', 'deny', 'deny', 'deny', 'allow']);
+  assert.equal(runs(), 1, 'only the allowed call ran; the bare name "echo" did not reach the skill');
+  assert.deepEqual(
+    audit.entries.map((e) => [e.call.id, e.call.tool, e.outcome.status]),
+    [
+      ['sdk-call-1', 'Bash', 'denied'],
+      ['sdk-call-2', 'echo', 'denied'],
+      ['sdk-call-3', 'mcp__lodestar__echo', 'denied'],
+      ['sdk-call-4', UNREADABLE_TOOL, 'denied'],
+      ['sdk-call-5', 'echo', 'ok'],
+    ],
+    'one record per attempt, allowed or denied',
+  );
+  assert.deepEqual(audit.entries[0]!.call.input, { command: 'ls' }, 'with the input the model sent');
+  const first = audit.entries[0]!.outcome;
+  assert.ok(first.status === 'denied' && /"Bash" is not a skill in this Buddy's manifest/.test(first.reason));
+
+  // With no policy the hook still denies; when the record cannot be written the hook fails, which blocks the call.
+  const bare = fakeSdk([{ tool: 'Bash', args: {}, raw: hookInput({ tool_name: 'Bash' }) }], { subtype: 'success', is_error: false, result: 'done' });
+  await runBuddy({ buddy: buddyWith(['echo']), skills: [skill], driver: await createAgentSdkDriver({ load: async () => bare.sdk }), prompt: 'go' });
+  assert.deepEqual(bare.seen.hookAnswers, ['deny']);
+});
+
+test('dispatcher: refuse asks and tells the policy once and never runs the skill', async () => {
+  const { skill, runs } = counted();
+  const { governance, log } = spy(['echo']);
+  const dispatcher = await openDispatcher({ buddy: buddyWith(['echo']), skills: [skill], governance });
+  try {
+    const outcome = await dispatcher.refuse({ id: 'r1', tool: 'echo', input: { text: 'hi' } }, 'turned down by the host');
+    assert.deepEqual(outcome, { status: 'denied', reason: 'turned down by the host' });
+    assert.deepEqual(log, ['before r1 echo {"text":"hi"}', 'after r1 echo denied']);
+    assert.equal(runs(), 0, 'the policy allows "echo", and it still did not run');
+  } finally {
+    await dispatcher.close();
+  }
+  const failing = await openDispatcher({
+    buddy: buddyWith(['echo']),
+    skills: [skill],
+    governance: { before: () => { throw new Error('down'); }, after: () => { throw new Error('disk full'); } },
+  });
+  try {
+    const outcome = await failing.refuse({ id: 'r2', tool: 'Bash', input: {} }, 'no');
+    assert.equal(outcome.status, 'error', 'a refusal that could not be recorded says so');
+    assert.equal(runs(), 0);
+  } finally {
+    await failing.close();
+  }
+});
+
+test('agent-sdk driver: a success result that carries an API error is an error, never the answer', async () => {
+  const { skill } = counted();
+  const run = async (end: Parameters<typeof fakeSdk>[1]) => {
+    const { sdk } = fakeSdk([], end);
+    return runBuddy({ buddy: buddyWith(['echo']), skills: [skill], driver: await createAgentSdkDriver({ load: async () => sdk }), prompt: 'go' });
+  };
+  await assert.rejects(run({ subtype: 'success', is_error: true, result: 'API Error: 401 invalid credentials' }), (err: unknown) => {
+    assert.ok(err instanceof AgentSdkRunError);
+    assert.match(err.message, /ended on an error, not an answer: API Error: 401/);
+    return true;
+  });
+  await assert.rejects(run({ subtype: 'success', result: 'looks fine' }), AgentSdkRunError, 'a result that does not say is_error: false is not trusted');
+  await assert.rejects(run({ subtype: 'success', is_error: false }), AgentSdkRunError, 'no result text');
+  assert.equal((await run({ subtype: 'success', is_error: false, result: 'fine' })).final, 'fine');
 });
 
 test('runtime: only the dispatcher holds the MCP client', () => {

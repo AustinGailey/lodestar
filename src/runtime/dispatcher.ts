@@ -8,6 +8,10 @@
  * Buddy's manifest, or the input does not match the skill's schema. `before` and `after` each fire
  * exactly once per call, denied calls included, so an audit recorder sees every attempt.
  *
+ * A driver whose host turns a call down before any handler runs (the Agent SDK's PreToolUse hook)
+ * reports that attempt with `refuse`: the same `before` and `after`, the same record, and no path to
+ * a skill. So the audit trail of every driver is written here.
+ *
  * The MCP client lives in this module's closure and nowhere else.
  */
 import { z } from 'zod';
@@ -26,6 +30,11 @@ export interface Dispatcher {
   /** The Buddy's manifest skills, and only those. */
   tools: readonly ToolDescriptor[];
   dispatch(call: ToolCall): Promise<ToolOutcome>;
+  /**
+   * Records an attempt the driver's host has already turned down. The policy is asked and told as
+   * for any call, but its answer cannot let the call through: nothing runs, whatever the tool name.
+   */
+  refuse(call: ToolCall, reason: string): Promise<ToolOutcome>;
   close(): Promise<void>;
 }
 
@@ -100,19 +109,23 @@ export async function openDispatcher(opts: DispatcherOptions): Promise<Dispatche
     }
   };
 
+  const report = async (call: ToolCall, outcome: ToolOutcome): Promise<ToolOutcome> => {
+    if (!governance) return outcome;
+    try {
+      await governance.after(call, outcome);
+      return outcome;
+    } catch (err) {
+      // Unrecorded results do not reach the model.
+      return { status: 'error', message: `the result was withheld: the governance after-hook failed (${message(err)})` };
+    }
+  };
+
   return {
     tools: exposed.map((s) => ({ name: s.manifest.name, description: s.manifest.description, input: s.input })),
-    async dispatch(call) {
-      let outcome = await run(call);
-      if (governance) {
-        try {
-          await governance.after(call, outcome);
-        } catch (err) {
-          // Unrecorded results do not reach the model.
-          outcome = { status: 'error', message: `the result was withheld: the governance after-hook failed (${message(err)})` };
-        }
-      }
-      return outcome;
+    dispatch: async (call) => report(call, await run(call)),
+    async refuse(call, reason) {
+      await ask(governance, call); // asked once, like every call; the answer cannot allow this one
+      return report(call, { status: 'denied', reason });
     },
     close: () => connection.close(),
   };

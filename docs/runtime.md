@@ -67,9 +67,15 @@ const driver = await createAgentSdkDriver(); // fails here, with the install com
 ```
 
 The model defaults to `claude-opus-5-5`; pass `{ model }` for another. The session has no built-in
-tools, reads no settings from disk, loads no MCP server or plugin but the runtime's own, and a
-PreToolUse hook denies every tool that is not one of the Buddy's skills. Each skill's handler calls the
-dispatcher, so the policy decides exactly as in the scripted path.
+tools, reads no user, project or local settings from disk (the SDK still reads the machine's
+managed-policy settings, which cannot be turned off from here), loads no MCP server or plugin but the
+runtime's own, and a PreToolUse hook denies every tool that is not one of the Buddy's skills. Each
+skill's handler calls the dispatcher, so the policy decides exactly as in the scripted path. A call the
+hook denies (`Bash`, a skill outside the manifest) is reported to the same dispatcher, which asks and
+tells the policy and runs nothing: `AuditRecorder` holds one entry per attempt on this path too.
+
+A result the SDK marks as an error (`is_error`, for instance an API error whose text arrives where the
+answer would be) makes `runBuddy` reject with `AgentSdkRunError`; it is never returned as the answer.
 
 This path has not been run against a real model yet: after the first smoke run, record what you saw.
 

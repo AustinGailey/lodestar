@@ -41,6 +41,14 @@ log are a separate item (OPP-0016), so this item also had to define the seam the
   outside the manifest and blocks the call if the hook itself fails. The hook never answers `ask`, and
   its `allow` skips nothing because the handler still asks the policy. PostToolUse is not used: `after`
   already fires in the dispatcher, and a second call from a hook would report each call twice.
+- **A call the SDK hook denies is still the dispatcher's to record.** No handler runs for it, so the
+  hook reports it with the dispatcher's `refuse`: `before` and `after` fire once, the outcome is a
+  denial, and nothing can run whatever the policy answers or the tool is called. Every attempt of
+  both drivers therefore reaches one dispatcher exactly once, and the audit record is written in one
+  place. If the report fails, the hook fails and the SDK blocks the call.
+- **An SDK result is an answer only when it says it is not an error.** The SDK can end a turn with
+  `subtype: 'success'` and `is_error: true`, the API error's text in `result`. The driver returns
+  `result` only when `is_error` is exactly `false`; anything else is an `AgentSdkRunError`.
 - **`@modelcontextprotocol/sdk` is a regular dependency** (`^1.32.2`, caret like the others). It brings
   94 packages, about 20 MB on disk (`node_modules` goes from 71 MB to 91 MB), most of it the HTTP server
   side that the in-memory transport does not use.

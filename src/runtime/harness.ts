@@ -3,7 +3,8 @@
  *
  * `runBuddy` opens the dispatcher for the Buddy's skills, hands a driver a session and closes up
  * afterwards. A driver is where the model is. It gets tool descriptions and a `dispatch` function
- * and nothing else, so it has no way to reach a skill except through governance.
+ * (and a `refuse` to report a call its host turned down) and nothing else, so it has no way to
+ * reach a skill except through governance.
  *
  * `turnDriver` is the loop for a model that answers one turn at a time:
  *   model turn -> for each tool call: dispatch (before, MCP callTool, after) -> next turn
@@ -20,6 +21,8 @@ export interface RunSession {
   tools: readonly ToolDescriptor[];
   maxTurns: number;
   dispatch(call: ToolCall): Promise<ToolOutcome>;
+  /** Reports a call the driver's host turned down before any handler ran. Nothing runs. */
+  refuse(call: ToolCall, reason: string): Promise<ToolOutcome>;
 }
 
 export interface ModelDriver {
@@ -86,6 +89,7 @@ export async function runBuddy(opts: RunOptions): Promise<RunResult> {
       tools: dispatcher.tools,
       maxTurns,
       dispatch: (call) => dispatcher.dispatch(call),
+      refuse: (call, reason) => dispatcher.refuse(call, reason),
     });
     return { final };
   } finally {

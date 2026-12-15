@@ -1,5 +1,5 @@
 /**
- * Manifests for the agent runtime (docs/runtime.md, decision 0013).
+ * Manifests for the agent runtime (docs/runtime.md, decision 0014).
  *
  * A Buddy is a manifest (name, system prompt, the skills it may call) plus those skills. A skill is
  * one MCP tool plus a manifest entry. The manifests are data, so a catalog of skills can be listed,
