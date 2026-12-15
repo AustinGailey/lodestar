@@ -89,4 +89,14 @@ actuals:
     when it holds none of | < > & or a line break, and escaped text otherwise.
     About 135k generated pages, a table in 15 containers preceded and followed
     by 56 constructs: 0 failures in all three renderers (the previous head:
-    about 3.3k with live markup in marked, 3k in markdown-it)."
+    about 3.3k with live markup in marked, 3k in markdown-it). Round 7: no
+    tight join is left (a nested list is a blank line below its item's text),
+    an empty list item or task is dropped rather than written as a bare marker,
+    and every page's markdown is checked against a fence invariant in code
+    (each fence opens after a blank line or first in its container, keeps its
+    prefix and closes; no empty item, unseparated list or lazy line): a page
+    that fails it is unreadable, never stored. About 1.68M generated pages,
+    every nesting of ul, ol, quote, panel and task to depth 4 with empty,
+    whitespace and dropped-macro items and code in every position: 0 failures
+    and 0 unreadable in all three renderers (the previous head: about 7.9k with
+    live script or img tags in each)."

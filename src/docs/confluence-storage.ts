@@ -23,6 +23,11 @@
  * (`&lt;script&gt;`, `[x](javascript:...)`, `<javascript:...>`, `[x][1]`, `~~~`, `# x`, a bare URL)
  * stays literal text: the only links, fences and HTML-looking markup in the output are the ones this
  * converter writes itself.
+ *
+ * Structure: every two blocks are a blank line apart in every container, and nothing empty is
+ * written (an empty list item or task is dropped; see `list`). The finished markdown is then checked
+ * against an output invariant (`fenceProblem`: every converter fence really opens and closes in its
+ * container), and a page that fails it is unreadable rather than stored (fail closed).
  */
 import { DocsSourceError } from './types.ts';
 
@@ -199,8 +204,6 @@ function parse(xml: string, state: { partial: boolean }): El {
   return root;
 }
 
-/** Blocks that are lists: the only block a list item puts right under its text, with no blank line. */
-const LIST_TAGS = new Set(['ul', 'ol', 'ac:task-list']);
 /**
  * True when markdown ends with a table row. Only the converter's tables start a line with `|`, once
  * indentation and quote markers are set aside (`escapeLineStart` writes a page's leading `|` as a reference).
@@ -368,6 +371,95 @@ export function safeHref(href: string | undefined): string | undefined {
     .replaceAll('`', '%60');
 }
 
+/** A container open at some line of the converter's output: a quote, or a list item with its content indent. */
+type Container = { quote: true } | { quote: false; width: number; ordered: boolean };
+
+/**
+ * The output invariant, checked on every page's finished markdown (`storageToMarkdown`): every
+ * converter fence really opens and really closes. Returns a short reason when it does not, or
+ * undefined. It reads the markdown the way a CommonMark parser tracks containers, but only for the
+ * shapes this converter writes (`> ` quotes, `- ` and `N. ` list items, fences of three or more
+ * backticks), and it is strict: anything outside those shapes is a failure, never a guess.
+ *
+ * - A line that opens a fence (after its container prefix is set aside) is the first content of a
+ *   container opened on that line, or follows a blank line in the same container. So no paragraph
+ *   can take the fence in as text.
+ * - Every line up to the closer carries the fence's full container prefix (a quote's `>`, an item's
+ *   indent, or a blank line inside an item), and the closer (a backtick run at least as long, on its
+ *   own) exists at that prefix before the end. So the code can never spill out of its container.
+ * - A list that is not a sibling item of the list just above it starts after a blank line or as the
+ *   first content of a container opened on the same line, and no item is empty. So a list cannot be
+ *   left as paragraph text (CommonMark: an ordered list may interrupt a paragraph only when it starts
+ *   at 1 with a non-empty item), which is how a fence below it would stop being a fence.
+ * - No line is a lazy continuation (a non-blank line that leaves a container without a blank line
+ *   or a new container), and no content line starts with a space or tab once its prefix is set aside.
+ */
+export function fenceProblem(markdown: string): string | undefined {
+  const lines = markdown.split('\n');
+  let stack: Container[] = [];
+  let prevBlank = true;
+  let open: { depth: number; run: number } | undefined;
+  for (let n = 0; n < lines.length; n++) {
+    const at = `line ${n + 1}`;
+    let rest = lines[n]!;
+    const limit = open ? open.depth : stack.length;
+    let matched = 0;
+    for (; matched < limit; matched++) {
+      const box = stack[matched]!;
+      if (box.quote) {
+        if (rest[0] !== '>') break;
+        rest = rest.slice(rest[1] === ' ' ? 2 : 1);
+      } else if (!rest.trim()) rest = '';
+      else if (rest.startsWith(' '.repeat(box.width))) rest = rest.slice(box.width);
+      else break;
+    }
+    if (open) {
+      if (matched < open.depth) return `${at}: code leaves its container before the fence closes`;
+      const run = /^(`+)[ \t]*$/.exec(rest)?.[1];
+      if (run && run.length >= open.run) {
+        open = undefined;
+        prevBlank = false;
+      }
+      continue;
+    }
+    if (!rest.trim()) {
+      stack = stack.slice(0, matched);
+      prevBlank = true;
+      continue;
+    }
+    const closed = stack.slice(matched);
+    stack = stack.slice(0, matched);
+    let opened = 0;
+    for (;;) {
+      if (rest[0] === '>') {
+        stack.push({ quote: true });
+        rest = rest.slice(rest[1] === ' ' ? 2 : 1);
+        opened++;
+        continue;
+      }
+      const m = /^(-|[0-9]{1,9}\.)(?: |$)/.exec(rest);
+      if (!m) break;
+      if (!rest.slice(m[0].length).trim()) return `${at}: an empty list item`;
+      const ordered = m[1] !== '-';
+      const first = closed[0];
+      const sibling = opened === 0 && first !== undefined && !first.quote && first.ordered === ordered;
+      if (!(opened > 0 || prevBlank || sibling)) return `${at}: a list that does not follow a blank line`;
+      stack.push({ quote: false, width: m[0].length, ordered });
+      rest = rest.slice(m[0].length);
+      opened++;
+    }
+    if (opened === 0 && closed.length && !prevBlank) return `${at}: a lazy continuation line`;
+    if (rest[0] === ' ' || rest[0] === '\t') return `${at}: content indented past its container`;
+    const fenceRun = /^(`{3,})[^`]*$/.exec(rest)?.[1];
+    if (fenceRun) {
+      if (!(opened > 0 || prevBlank)) return `${at}: a fence that does not follow a blank line`;
+      open = { depth: stack.length, run: fenceRun.length };
+    }
+    prevBlank = false;
+  }
+  return open ? 'a fence that never closes' : undefined;
+}
+
 class Renderer {
   partial = false;
   /** More than zero while rendering a link's text: no code span and no link goes inside a link. */
@@ -501,34 +593,32 @@ class Renderer {
   }
 
   /**
-   * A run of nodes as markdown blocks: inline pieces between blocks become paragraphs. Blocks are
-   * separated by a blank line. `tight` (a list item) allows one exception, the common nested list:
-   * text, then a list, on the next line. That join is safe because a list item marker starts a new
-   * block wherever it stands. Every other pair gets a blank line, so no block whose extent is "until
-   * a blank line" (a table, a paragraph that a setext underline or a table row could extend) can
-   * reach into the block after it, in any container.
+   * A run of nodes as markdown blocks: inline pieces between blocks become paragraphs. Every two
+   * blocks are separated by a blank line, in every container, with no exception: a list item's text
+   * and the list nested under it too (that list is then loose, which only changes spacing). A block
+   * whose extent is "until a blank line" (a paragraph, a table) therefore never reaches into the
+   * block after it, and a nested list never depends on CommonMark's rules for when a list may
+   * interrupt a paragraph (an ordered list may not unless it starts at 1 with a non-empty item).
    */
-  blocks(nodes: Node[], tight = false): string {
+  blocks(nodes: Node[]): string {
     let joined = '';
-    let prevEndsTable = false;
     let count = 0;
     let run: Node[] = [];
-    const push = (text: string, isList: boolean) => {
-      joined += count === 0 ? text : `${tight && isList && !prevEndsTable ? '\n' : '\n\n'}${text}`;
+    const push = (text: string) => {
+      joined += count === 0 ? text : `\n\n${text}`;
       bounded(joined);
-      prevEndsTable = endsWithTableRow(text);
       count++;
     };
     const flush = () => {
       const text = this.inline(run).split('\n').map((l) => escapeLineStart(l.trim())).join('\n').trim();
-      if (text) push(text, false);
+      if (text) push(text);
       run = [];
     };
     for (const node of nodes) {
       if (isEl(node) && (BLOCK_TAGS.has(node.tag) || /^h[1-6]$/.test(node.tag))) {
         flush();
         const b = this.block(node);
-        if (b.trim()) push(b, LIST_TAGS.has(node.tag));
+        if (b.trim()) push(b);
       } else run.push(node);
     }
     flush();
@@ -579,10 +669,14 @@ class Renderer {
         continue;
       }
       if (child.tag !== 'li') this.partial = true;
+      const body = this.blocks(child.children);
+      // An item with nothing to show (empty, only whitespace or `<br/>`, only a dropped macro) is
+      // dropped, never written as a bare marker: an empty item changes how the lines after it parse.
+      // It held no text, so the page is still whole. Numbering counts the items that are written.
+      if (!body.trim()) continue;
       k++;
       const marker = ordered ? `${k}. ` : '- ';
-      const body = this.blocks(child.children, true);
-      items.push(indent(body || '', marker, ' '.repeat(marker.length)));
+      items.push(indent(body, marker, ' '.repeat(marker.length)));
     }
     // An item that ends with a table is followed by a blank line, like a table anywhere else.
     let out = '';
@@ -617,7 +711,7 @@ class Renderer {
         // Every `|` as a reference, not `\|`: with no code kept raw in a cell (`inCell`), no page
         // backslash can sit before it, and a reference has no backslash for a renderer to pair up.
         this.inCell++;
-        const text = oneLine(this.blocks(cell.children, true));
+        const text = oneLine(this.blocks(cell.children));
         this.inCell--;
         cells.push(text.replaceAll('|', '&#124;'));
       }
@@ -645,9 +739,11 @@ class Renderer {
       const body = firstEl(child, 'ac:task-body');
       // A task is one line: its body is flattened, so its code is inline code, never a fence.
       this.inFlat++;
-      const text = body ? oneLine(this.blocks(body.children, true)) : '';
+      const text = body ? oneLine(this.blocks(body.children)) : '';
       this.inFlat--;
-      items.push(`- [${done === 'complete' ? 'x' : ' '}] ${text}`.trimEnd());
+      // A task with no text is dropped, like an empty list item: no bare `- [ ]` line is written.
+      if (!text) continue;
+      items.push(`- [${done === 'complete' ? 'x' : ' '}] ${text}`);
     }
     return bounded(items.join('\n'));
   }
@@ -687,5 +783,9 @@ export function storageToMarkdown(xhtml: string): StorageMarkdown {
   const r = new Renderer();
   const markdown = r.blocks(tree.children).trim();
   if (markdown.length > MAX_MARKDOWN_CHARS) malformed();
+  // Fail closed: a page whose output breaks the fence invariant is unreadable, never stored.
+  if (fenceProblem(markdown) !== undefined) {
+    throw new DocsSourceError('Confluence read failed: a page body could not be converted safely', 'doc');
+  }
   return { markdown, partial: state.partial || r.partial };
 }

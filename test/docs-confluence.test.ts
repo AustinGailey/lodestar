@@ -8,7 +8,7 @@ import { openEmbedded, type Db } from '../src/db/engine.ts';
 import { migrate } from '../src/db/migrate.ts';
 import { docsCommand } from '../src/docs/cli.ts';
 import { CONFLUENCE_TOKEN_ENV, ENV_NAME_REFUSED, PAGE_LIMIT, REQUESTS, assertAllowedRequest, confluencePageId, confluenceSite, confluenceSource, isSpaceKey } from '../src/docs/confluence.ts';
-import { DROPPED_MACROS, MAX_MARKDOWN_CHARS, MAX_STORAGE_CHARS, MAX_STORAGE_DEPTH, beforeLink, escapeLineStart, escapeText, safeHref, storageToMarkdown } from '../src/docs/confluence-storage.ts';
+import { DROPPED_MACROS, MAX_MARKDOWN_CHARS, MAX_STORAGE_CHARS, MAX_STORAGE_DEPTH, beforeLink, escapeLineStart, escapeText, fenceProblem, safeHref, storageToMarkdown } from '../src/docs/confluence-storage.ts';
 import { EXIT_PARTIAL, importDocs, isPartial } from '../src/docs/import.ts';
 import { DocsSourceError } from '../src/docs/types.ts';
 
@@ -424,7 +424,7 @@ test('storage: every supported element converts, and the page counts as whole', 
       'Hello **bold**, **b**, _it_, _i_, ~~gone~~, ~~d~~, under, span, `a_b` and [a link](https://e.example/a%28b%29)',
       'next line &lt;tag&gt; © ☺  x',
       '',
-      '- one\n  - nested\n- two',
+      '- one\n\n  - nested\n- two',
       '',
       '1. first\n2. second',
       '',
@@ -755,8 +755,8 @@ test('storage: a table is always followed and preceded by a blank line, in every
     [`<ul><li><blockquote>${T}</blockquote>tail</li></ul>`, '- > | a | b |\n  > | --- | --- |\n\n  tail'],
     // Text, then a table, in an item: a blank line before the table too.
     [`<ul><li>intro${T}</li></ul>`, '- intro\n\n  | a | b |\n  | --- | --- |'],
-    // The common nested list stays tight.
-    ['<ul><li><p>x</p><ul><li>y</li></ul></li></ul>', '- x\n  - y'],
+    // A nested list is a blank line away from the item's text too (seventh review).
+    ['<ul><li><p>x</p><ul><li>y</li></ul></li></ul>', '- x\n\n  - y'],
   ];
   for (const [x, want] of exact) {
     const r = storageToMarkdown(x);
@@ -919,6 +919,134 @@ test('storage: the output bound is checked while rendering, not only at the end'
   // Below the bound the same shape converts.
   assert.ok(storageToMarkdown(`${'<blockquote>'.repeat(3)}${'a<br/>'.repeat(10)}${'</blockquote>'.repeat(3)}`).markdown.startsWith('> > > a'));
   assert.ok(MAX_MARKDOWN_CHARS > 0);
+});
+
+/**
+ * The lines of converted markdown that are outside every converter fence, container prefixes (quote
+ * markers, list and task markers, indentation) set aside. Raw code text is allowed only inside a fence.
+ */
+function outsideFences(md: string): string[] {
+  const strip = (l: string) => l.replace(/^(?:[ >]+|(?:-|\d{1,9}\.)(?: +|$)(?:\[[ x]\] +)?)*/, '');
+  const out: string[] = [];
+  let fence = '';
+  for (const line of md.split('\n')) {
+    const s = strip(line);
+    const f = /^`{3,}/.exec(s)?.[0];
+    if (fence) {
+      if (f && f.length >= fence.length && s.trim() === f) fence = '';
+      continue;
+    }
+    if (f && !s.slice(f.length).includes('`')) {
+      fence = f;
+      continue;
+    }
+    out.push(s);
+  }
+  return out;
+}
+
+const SCRIPT_PRE = '<pre>&lt;script&gt;alert(1)&lt;/script&gt;</pre>';
+const IMG_CODE = '<ac:structured-macro ac:name="code"><ac:plain-text-body><![CDATA[<img src=x onerror=alert(1)>]]></ac:plain-text-body></ac:structured-macro>';
+const TOC = '<ac:structured-macro ac:name="toc" />';
+const INFO = (x: string) => `<ac:structured-macro ac:name="info"><ac:rich-text-body>${x}</ac:rich-text-body></ac:structured-macro>`;
+
+test('storage: an empty list item is dropped, so a nested list after text cannot leave a fence as paragraph text (seventh review)', () => {
+  const exact: [string, string][] = [
+    // The seventh review's input and its three variants: the empty first item is gone, the list is a blank line below the text.
+    [`<ul><li>Steps<ol><li></li><li>${SCRIPT_PRE}</li></ol></li></ul>`, '- Steps\n\n  1. ```\n     <script>alert(1)</script>\n     ```'],
+    [`<ul><li>Steps<ol><li><br/></li><li>${IMG_CODE}</li></ol></li></ul>`, '- Steps\n\n  1. ```\n     <img src=x onerror=alert(1)>\n     ```'],
+    [`<ol><li>See<ol><li>${TOC}</li><li>${SCRIPT_PRE}</li></ol></li></ol>`, '1. See\n\n   1. ```\n      <script>alert(1)</script>\n      ```'],
+    [INFO(`<ul><li>x<ol><li></li><li>${SCRIPT_PRE}</li></ol></li></ul>`), '> **Info**\n>\n> - x\n>\n>   1. ```\n>      <script>alert(1)</script>\n>      ```'],
+    // The unordered variant (an empty `- ` under text was a setext underline): the same.
+    [`<ul><li>x|y<ul><li></li><li>${SCRIPT_PRE}</li></ul></li></ul>`, '- x|y\n\n  - ```\n    <script>alert(1)</script>\n    ```'],
+    // Whitespace, an empty paragraph, a lone `&nbsp;`: nothing to show, so no item. Numbering counts what is written.
+    ['<ol><li> </li><li><p></p></li><li>&nbsp;</li><li>a</li><li></li><li>b</li></ol>', '1. a\n2. b'],
+    // A list of nothing but empty items is no block at all; neither is a task list of empty tasks.
+    ['<p>a</p><ul><li></li><li><br/></li></ul><p>b</p>', 'a\n\nb'],
+    ['<p>a</p><ac:task-list><ac:task><ac:task-status>incomplete</ac:task-status><ac:task-body> </ac:task-body></ac:task><ac:task><ac:task-status>complete</ac:task-status><ac:task-body>t</ac:task-body></ac:task></ac:task-list>', 'a\n\n- [x] t'],
+    // An empty panel keeps its label, an empty quote is dropped.
+    [`${INFO('')}<blockquote><p></p></blockquote><p>z</p>`, '> **Info**\n\nz'],
+  ];
+  for (const [x, want] of exact) {
+    const r = storageToMarkdown(x);
+    assert.equal(r.markdown, want, x);
+    assert.equal(r.partial, false, x);
+    assert.equal(fenceProblem(r.markdown), undefined, x);
+    for (const line of outsideFences(r.markdown)) assert.doesNotMatch(line, /</, `${x}\n${r.markdown}`);
+  }
+});
+
+test('storage: the fence invariant fails closed on hand-built bad output, and accepts the converter\'s shapes (seventh review)', () => {
+  const bad: [string, string][] = [
+    // The seventh review's output at the old head: an empty first item, so the "fence" is paragraph text.
+    ['- Steps\n  1. \n  2. ```\n     <script>alert(1)</script>\n     ```', 'empty list item'],
+    // A fence right under paragraph text, at the top and in every container.
+    ['text\n```\n<b>\n```', 'fence that does not follow'],
+    ['- text\n  ```\n  <b>\n  ```', 'fence that does not follow'],
+    ['> text\n> ```\n> <b>\n> ```', 'fence that does not follow'],
+    // A nested list right under text (no blank line), even with a first item that has content.
+    ['- Steps\n  1. a\n  2. ```\n     x\n     ```', 'list that does not follow'],
+    // A fence whose code leaves its container, or that never closes, or whose closer has the wrong prefix.
+    ['- ```\n  a\nb\n  ```', 'leaves its container'],
+    ['> ```\n> a\n\n> ```', 'leaves its container'],
+    ['```\na', 'never closes'],
+    ['- ```\n  a\n```', 'leaves its container'],
+    ['````\na\n```', 'never closes'],
+    // A lazy continuation line, an indented content line, an empty bullet item.
+    ['> a\nb', 'lazy continuation'],
+    ['- a\n\n     ```\n     x\n     ```', 'indented past'],
+    ['a\n\n- \n- b', 'empty list item'],
+  ];
+  for (const [md, reason] of bad) assert.match(fenceProblem(md) ?? 'none', new RegExp(reason), md);
+  const good = [
+    '```\n<b>\n```',
+    'a\n\n```\nx\n```\n\nb',
+    '- ```\n  x\n\n  y\n  ```\n- b',
+    '- a\n\n  1. ```\n     x\n     ```\n  2. b\n- c',
+    '> **Info**\n>\n> - x\n>\n>   1. ```\n>      x\n>      ```',
+    '- > ```\n  > x\n  > ```\n\n  tail',
+    '````\n```\n````',
+    '1. a\n2. b\n3. c\n4. d\n5. e\n6. f\n7. g\n8. h\n9. i\n10. ```\n    x\n    ```',
+    '- [ ] a\n- [x] b',
+    '| a | b |\n| --- | --- |\n\n```\nx\n```',
+  ];
+  for (const md of good) assert.equal(fenceProblem(md), undefined, md);
+  // Wired in: storageToMarkdown runs the check on every page and throws a `doc`-scope error when it fails.
+  const src = readFileSync(join(REPO, 'src', 'docs', 'confluence-storage.ts'), 'utf8');
+  assert.match(src, /if \(fenceProblem\(markdown\) !== undefined\) \{\n\s*throw new DocsSourceError\([^)]*'doc'\);/);
+});
+
+test('storage: every nesting of list, ordered list, quote, panel and task up to depth 4, with empty items and code in every position, keeps code in a fence (seventh review)', () => {
+  const leads = ['', ' ', '<br/>', '<p></p>', TOC, 'text', '<p>text</p>'];
+  const codes = [SCRIPT_PRE, IMG_CODE];
+  type Wrap = (x: string, lead: string) => string;
+  const containers: Record<string, Wrap> = {
+    ul: (x, lead) => `<ul><li>${lead}</li><li>${lead}${x}</li></ul>`,
+    ol: (x, lead) => `<ol><li>${lead}</li><li>${lead}${x}</li></ol>`,
+    quote: (x, lead) => `<blockquote>${lead}${x}</blockquote>`,
+    panel: (x, lead) => INFO(`${lead}${x}`),
+    task: (x, lead) => `<ac:task-list><ac:task><ac:task-status>incomplete</ac:task-status><ac:task-body>${lead}</ac:task-body></ac:task><ac:task><ac:task-status>complete</ac:task-status><ac:task-body>${lead}${x}</ac:task-body></ac:task></ac:task-list>`,
+  };
+  const names = Object.keys(containers);
+  const positions = (c: string) => [c, `text${c}`, `${c}text`, `${c}${c}`];
+  let count = 0;
+  const visit = (path: string[]) => {
+    if (path.length) {
+      for (let p = 0; p < 4; p++) {
+        // Leads and code rotate with the shape, so every lead meets every depth and container.
+        let x = positions(codes[(count + p) % codes.length]!)[p]!;
+        for (let d = path.length - 1; d >= 0; d--) x = containers[path[d]!]!(x, leads[(count + d + p) % leads.length]!);
+        const r = storageToMarkdown(x);
+        assert.equal(r.partial, false, x);
+        assert.equal(fenceProblem(r.markdown), undefined, x);
+        for (const line of outsideFences(r.markdown)) assert.doesNotMatch(line, /</, `${x}\n${r.markdown}`);
+        count++;
+      }
+    }
+    if (path.length < 4) for (const n of names) visit([...path, n]);
+  };
+  visit([]);
+  assert.equal(count, 4 * (5 + 25 + 125 + 625));
 });
 
 test('storage: malformed markup, too much input or too deep nesting makes that page unreadable, not empty', () => {

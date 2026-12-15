@@ -55,8 +55,16 @@ documentation was not reachable from the session that built this.
   fenced code block on its own lines; inline code (a `code` element, or a `pre` or code macro
   flattened onto one line) is a code span only when it holds none of `|`, `<`, `>`, `&` or a line
   break, and is escaped plain text otherwise. Blocks are separated by a blank line in every
-  container, so a table (which runs on until a blank line) never takes the next line as a row; the
-  one exception is text followed by a nested list in a list item. NUL and other C0 control characters
+  container with no exception (a list item's text and the list nested under it too, so such a list
+  is loose), so a table or paragraph (which runs on until a blank line) never takes in the next
+  block. Nothing empty is written: a list item or task with no text (empty, whitespace, `<br/>`, only
+  a dropped macro) is dropped rather than written as a bare marker, which would change how the lines
+  after it parse; an empty quote is dropped, and a panel always has its label. The page stays whole,
+  since no text was lost. Last, an output invariant is checked on every page's markdown
+  (`fenceProblem`): every fence the converter wrote opens after a blank line or as the first content
+  of its container, keeps its container prefix on every line, and closes; no list that is not a
+  sibling item follows text without a blank line, no item is empty, and no line is a lazy
+  continuation. A page that fails it is unreadable (scope `doc`, fail closed), never stored. NUL and other C0 control characters
   (all but tab and line feed) are dropped from decoded text and CDATA.
   Storage format is used rather than `view` (which expands includes from other spaces) or the
   Atlassian document format (which would need a second converter of the same size), and because it
