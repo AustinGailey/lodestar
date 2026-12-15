@@ -469,3 +469,11 @@ test('model: items carry due, owner and days left; overdue and undated human-led
   const undated = s.oracle.needsYou.filter((n) => n.kind === 'undated');
   assert.deepEqual(undated.map((n) => [n.title, n.severity, n.actions.length]), [['OPP-0005 has no due date', 'info', 0]]);
 });
+
+test('gate rule lines are true at every automation level (OPP-0064)', () => {
+  const rules = Object.fromEntries(buildSnapshot(input({ opportunities: [opp('OPP-0001')] })).gates.map((g) => [g.id, g.rule]));
+  assert.equal(rules.plan, 'plans sent to the human stay here until a human answers; at hold or auto the plan check may clear the agent sooner');
+  assert.equal(rules.publish, 'nothing goes out until approved; the publish check says who may approve, never the author');
+  assert.equal(rules.review, 'a different agent must approve the exact head commit before merge');
+  assert.equal(rules.release, 'release-critical journeys must be green on the real path');
+});

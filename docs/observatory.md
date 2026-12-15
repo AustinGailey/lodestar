@@ -146,7 +146,7 @@ releases, and the command reference.
 The plan gate lists a request until a human answers it, at every automation level. Where the `plan`
 check is `auto` or `hold` ([autonomy.md](autonomy.md)) the plan may already have passed for the
 agent (`npx lodestar autonomy check plan --opp OPP-XXXX`) while it is still listed here. In the same
-way the rule lines the page prints on the plan and publish gates describe the `human` mode; under
+way the rule lines the page prints on the plan and publish gates name the check that decides them; under
 `hold` and `auto` an agent may pass them as the automation level allows.
 
 ## Giving commands
@@ -218,10 +218,27 @@ At every mode:
   check's own window (above 0 an agent waits that long even under `auto`; `0` means no wait under
   `hold`). Neither opens a check that is `human`.
 
-The Observatory always acts as a human identity, so **Approve** and **Reject** there are a human's
-decision at every mode. They are offered on queued posts only. Approving a post there does not
-stand in for its legal pass: with a legal gate on, the post still isn't sent until the pass is
-recorded. Agents decide from the CLI:
+The Observatory acts as a human identity, so **Approve** and **Reject** there are a human's decision
+at every mode, held to the same rule as `posts approve` and `posts reject`: the page's identity
+must be **registered as a human** on the bus (`lodestar hello --role human`; the bare default id
+`human` counts unless something else is registered under it). The server checks this against a
+fresh read of the bus on every approve or reject, whether it comes from a button, the command bar
+(`approve 2`) or a direct request, and on approve it asks `approveVerdict` inside the bus
+transaction, so the author is refused too. `observatory --as <unregistered-id>` still starts, but it
+can no longer decide posts: the page shows Approve and Reject switched off with the reason as text
+under them. The author sees Approve switched off on its own post, and may still reject it. If the
+presence records can't be read, both are off and refused; if the `publish:` settings can't be
+read, approve is refused.
+
+They are offered on queued posts only. Each post on the publish ring, in the Publish queue tab and
+in the Oracle shows its **kind** and, with a legal gate on, its **legal state** as a chip on its
+heading line: PENDING (amber), PASS (green, with who passed it), FAIL (red, with who failed it and
+why). When the legal gate holds a post, a line under it says so. Approving a post there does not
+stand in for its legal pass: Approve stays on while legal is pending or has failed, as in the CLI,
+and the line reads "Approving records your OK; it is not sent until legal passes." If the
+`publish:` settings in `lodestar.yaml` can't be read, the legal state shows as UNKNOWN with a
+warning, never as off. Kinds, names and notes come from records agents write, so the page shows
+each as one short line with control characters removed. Agents decide from the CLI:
 
 ```bash
 npx lodestar autonomy check publish --post ID   # may I approve this post now? (legal, hold and level)
