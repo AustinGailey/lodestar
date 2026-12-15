@@ -56,6 +56,9 @@ guided with `select: auto` to keep plan approval while the backlog feeds itself.
   heading's `exclude`, or close it for good with `status: rejected`.
 - **Scoring and readiness.** The heading only picks `scored` items whose dependencies are done and
   whose feasibility is at least 5. It never picks a `candidate`.
+- **The spend cap is the human's.** Where a weekly cap is set and reached, agents pick up no new
+  work at any level, and only a human raises the cap or lifts the pause
+  ([Spend and the weekly cap](#spend-and-the-weekly-cap)).
 - **Agents never reject a post on a human's behalf.** They may approve when the level allows;
   stopping a post is a human's call.
 
@@ -144,6 +147,75 @@ one line saying so and how to set one.
 
 The [Course panel](course-panel.md) in the dashboard edits the heading too, with a live preview of
 what agents would pick next.
+
+## Spend and the weekly cap
+
+Agent runs cost money, and on autopilot nobody is watching each one. Two things make the cost
+visible and bounded: every run reports what it cost, and an optional weekly cap pauses pickup.
+
+**Recording.** A session, or whatever dispatches it, logs a run's cost when it ends:
+
+```bash
+npx lodestar spend record --amount 3.20 --unit usd --opp OPP-0042   # or --unit tokens; --opp and --note are optional
+npx lodestar spend                                                  # this week's spend, the cap, paused or not
+```
+
+Each report is one immutable record on the bus (`spend/`). The amount is self-reported, on trust:
+it is a brake and a line in the report, not an invoice.
+
+**The cap.** `lodestar.yaml` takes an optional `spend:` key:
+
+```yaml
+spend:
+  weekly_cap: 150      # above 0
+  unit: usd            # or tokens; default usd
+```
+
+The week is the ISO week in UTC: Monday 00:00 UTC to the next. Only records in the cap's unit count
+against it. With no `spend:` key there is no cap and nothing is ever paused.
+
+**What the pause stops.** When the week's spend reaches the cap, agents pick up no new work:
+
+- `lodestar next` prints that pickup is paused, why, and how it ends, and offers nothing;
+- `lodestar claim` refuses a new self-claim, with or without `--steal`, and `lodestar quick` refuses;
+- `lodestar autonomy check work` says WAIT with the same reason.
+
+**What it leaves alone.** Claims already held (re-claiming your own item, `heartbeat`, `release`),
+reviews, the review gate and merges all continue, so work in progress finishes. A human identity can
+still claim, and an agent can still carry a decision the human made (`claim --for-human`).
+
+**A human `order` does not lift the pause.** Where `work` is human, an order is how an agent is
+handed work, but while pickup is paused the claim it would allow is still refused. The cap is the
+human's own brake, so ending it is one explicit step (below) and an order written before the cap
+was reached can never spend past it. An assignment from the Observatory is the human writing the
+claim themselves, so it stands like any held claim.
+
+**Lifting it is a human's call.** The pause ends when the next week starts, or when a human acts:
+
+```bash
+npx lodestar spend resume            # human only: lift the pause for the rest of this week
+npx lodestar spend cap 250           # human only: set the cap on the bus (overrides lodestar.yaml)
+npx lodestar spend cap --clear       # human only: back to lodestar.yaml's cap
+```
+
+These write spend-control records (`spend-control/`), and only records from a human identity count,
+the same rule as the heading and the automation level. No agent command raises the cap, removes it
+or lifts the pause. The other way to change the cap is the `spend:` key itself, in a PR, and that
+is a human's decision too: **a reviewer does not approve an agent's PR that raises or removes the
+cap unless the PR quotes the human's decision and says where it was made.**
+
+**It fails closed.** A `spend:` key that does not parse (also a `lodestar validate` error), a bus
+that cannot be read, a spend record from this week that cannot be read while a cap is set, and a
+spend-control record that cannot be read (it may have set a cap) each pause pickup. None of them is
+read as "no cap". A human lift covers unreadable records for the rest of the week, and a newer cap
+decision from a human replaces an unreadable control record for good; an invalid `spend:` key has
+to be fixed in the file.
+
+**In the report.** `lodestar report` has a Spend section per project: what was spent in the period,
+the cost per shipped item (period spend divided by the items shipped in it), this week against the
+cap, and, when pickup is paused, a "Pickup is PAUSED" line plus an entry at the top of Needs you.
+When a human lifted a pause this week it says who, when, and how much has been spent since.
+`--json` carries the same under `spend`.
 
 ## Using it as an agent
 
