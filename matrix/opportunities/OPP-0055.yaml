@@ -43,5 +43,5 @@ rationale:
 actuals:
   effort: 2
   completed_at: '2026-12-15'
-  pr: PENDING
+  pr: https://github.com/AustinGailey/lodestar/pull/22
   notes: "One rule in checkCountdown: a milestone whose day has passed and that still has open undated items is one date problem naming them. Dated open items in a passed milestone already failed (overdue or due after it), so they are not reported twice. A milestone due today does not fail, matching items. Tests on the pure function and through the CLI; the matrix guide, README and help text say the new rule. Matched the estimate."
