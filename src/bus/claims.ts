@@ -27,6 +27,21 @@ export function isStale(claim: Claim, now = Date.now()): boolean {
   return now - Date.parse(claim.heartbeatAt) > CLAIM_TTL_HOURS * 3600_000;
 }
 
+/**
+ * Whether a claim counts as stale, the one rule every reader uses (decision 0043). A claim held by
+ * a human identity (`humans`, from `humansOf`) is never stale: people do not heartbeat, so a
+ * person's claim holds its item until they release it. An agent's claim is stale once its last
+ * heartbeat is older than the TTL. `humans` is required so that no reader can forget it.
+ */
+export function isStaleFor(claim: Claim, humans: ReadonlySet<string>, now = Date.now()): boolean {
+  return !humans.has(claim.agent) && isStale(claim, now);
+}
+
+/** Why a claim held by a person cannot be taken, with or without `--steal` (decision 0043). */
+export function humanClaimRefusal(held: Claim): string {
+  return `${held.opp} is claimed by ${held.agent}, a person (last heartbeat ${held.heartbeatAt}). Claims held by people never go stale; ask them, or another human, to release it.`;
+}
+
 const CLAIM_FIELDS = ['opp', 'agent', 'branch', 'claimedAt', 'heartbeatAt'] as const;
 
 /** What is wrong with a claim's shape, or null. The one check for claims: list, single and Observatory reads. */
@@ -165,7 +180,8 @@ export function claimRefusal(
 
 /**
  * Claim an opportunity. Succeeds only if nobody holds a live claim; a stale
- * claim can be taken over with `steal`. Re-claiming your own is a heartbeat.
+ * claim can be taken over with `steal`. A claim held by a person is never stale (decision 0043),
+ * so it is never taken, with or without `steal`. Re-claiming your own is a heartbeat.
  */
 export function claim(
   repo: string,
@@ -180,7 +196,10 @@ export function claim(
     // A malformed claim refuses, --steal or not: nobody can tell who holds it or how fresh it is.
     const held = readClaim(view, opp);
     if (held && held.agent !== agent.id) {
-      if (!isStale(held)) {
+      // Who is a person is read from the same bus state this transaction writes to.
+      const humans = humansOf(view);
+      if (humans.has(held.agent)) throw new BusConflict(humanClaimRefusal(held));
+      if (!isStaleFor(held, humans)) {
         throw new BusConflict(`${opp} is claimed by ${held.agent} (last heartbeat ${held.heartbeatAt})`);
       }
       if (!steal) {

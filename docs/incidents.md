@@ -163,7 +163,7 @@ those are what `lodestar autonomy check` reads. When `main` cannot be read, none
 
 `lodestar report` lists every open incident once under **To watch**, first, with how long it has
 been open and who holds the fix. It says "held by" only while the claim is live or a human holds
-it. A stale agent claim is reported as stale, with the command that takes it over (`lodestar
+it (a human's claim is never stale, decision 0043). A stale agent claim is reported as stale, with the command that takes it over (`lodestar
 claim OPP-XXXX --steal`); one that carries a human decision is shown as held for that decision,
 with how long it has had no heartbeat. It reads the incident records, so nobody posts an event by
 hand, and an incident stays on the log for as long as it is open, however old.

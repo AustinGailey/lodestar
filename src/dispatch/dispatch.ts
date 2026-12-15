@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BusConflict, fetchBus, transact, type BusView, type Change } from '../bus/bus.ts';
 import { identityOf, listAgents, type Agent } from '../bus/agents.ts';
-import { claimsHeld, isStale, UNREADABLE_HOLDER } from '../bus/claims.ts';
+import { claimsHeld, isStaleFor, UNREADABLE_HOLDER } from '../bus/claims.ts';
 import { listEvents, newEvent } from '../bus/events.ts';
 import { listMessages, newMessage } from '../bus/messages.ts';
 import { spendStatus } from '../bus/spend.ts';
@@ -126,7 +126,8 @@ function sweep(ctx: Context): PassResult['freed'] {
     const { claims: held, unnamed } = claimsHeld(view, ctx.now);
     // A claim file that names no item may be the claim of any slot's session: no slot is judged.
     if (unnamed.length) return [];
-    const claimed = new Set(held.filter((c) => !isStale(c, ctx.now)).map((c) => c.opp));
+    const humans = humansOf(view);
+    const claimed = new Set(held.filter((c) => !isStaleFor(c, humans, ctx.now)).map((c) => c.opp));
     // An unreadable claim says neither that the session claimed the item nor that it failed to: its slot waits.
     const unknown = new Set(held.filter((c) => c.agent === UNREADABLE_HOLDER).map((c) => c.opp));
     const changes: Change[] = [];
