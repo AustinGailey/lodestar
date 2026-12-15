@@ -2,9 +2,9 @@ import { randomBytes } from 'node:crypto';
 import YAML from 'yaml';
 import { transact, type BusView } from './bus.ts';
 import { git } from '../git.ts';
-import { agentPath, identityOf, type Agent, type AgentRecord } from './agents.ts';
+import { agentPath, identityOf, readAgent, type Agent, type AgentRecord } from './agents.ts';
 import { listClaims } from './claims.ts';
-import { isStr, missingString, readRecords, type Skipped } from './malformed.ts';
+import { isStr, MalformedRecord, missingString, readRecords, type Skipped } from './malformed.ts';
 
 /** Commits are immutable, so this is a pure function and safe inside a change function. */
 function isAncestor(repo: string, a: string, b: string): boolean {
@@ -100,9 +100,19 @@ export function post(
   return message;
 }
 
-/** Messages addressed to this agent: by id, by role, to "all", or about an opportunity it holds. */
-export function inbox(view: BusView, agent: Agent, { unreadOnly = true } = {}): Message[] {
-  const record = view.readJson<AgentRecord>(agentPath(agent.id));
+/**
+ * Messages addressed to this agent: by id, by role, to "all", or about an opportunity it holds.
+ * Its own presence record holds the read cursor; when that record is malformed there is no cursor,
+ * so every addressed message counts as unread and `warn` hears which file to repair (read-only).
+ */
+export function inbox(view: BusView, agent: Agent, { unreadOnly = true, warn }: { unreadOnly?: boolean; warn?: (line: string) => void } = {}): Message[] {
+  let record: AgentRecord | null = null;
+  try {
+    record = readAgent(view, agent.id);
+  } catch (e) {
+    if (!(e instanceof MalformedRecord)) throw e;
+    warn?.(`your presence record ${e.path} is unreadable (${e.why}), so every message addressed to you shows as unread; \`lodestar hello\` rewrites it`);
+  }
   const held = new Set(listClaims(view).filter((c) => c.agent === agent.id).map((c) => c.opp));
   const addressed = new Set([agent.id, agent.role, 'all']);
   const fresh = unreadOnly && record?.readCursor ? view.addedSince(record.readCursor, 'messages') : null;
@@ -117,7 +127,8 @@ export function inbox(view: BusView, agent: Agent, { unreadOnly = true } = {}): 
 /** Mark everything visible at bus commit `readAt` (the view you displayed) as read. */
 export function markRead(repo: string, agent: Agent, readAt: string): void {
   transact(repo, `read: ${agent.id}`, identityOf(agent), (view) => {
-    const record = view.readJson<AgentRecord>(agentPath(agent.id));
+    // A malformed record of its own refuses, naming the file: rewriting it would lose what it holds.
+    const record = readAgent(view, agent.id);
     if (!record || record.readCursor === readAt) return [];
     // Never move the cursor backwards (e.g. two inbox sessions for the same agent).
     if (record.readCursor && isAncestor(repo, readAt, record.readCursor)) return [];

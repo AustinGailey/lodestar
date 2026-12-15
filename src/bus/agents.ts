@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { BusConflict, transact, type BusView, type Identity } from './bus.ts';
-import { missingString, parseJson, readRecords, type Skipped } from './malformed.ts';
+import { MalformedRecord, missingString, parseJson, readOne, readRecords, type Skipped } from './malformed.ts';
 
 export const ROLES = ['buddy', 'builder', 'reviewer', 'human'] as const;
 export type Role = (typeof ROLES)[number];
@@ -57,8 +57,11 @@ export function agentPath(id: string) {
   return `agents/${id}.json`;
 }
 
+/** What `hello` wrote, and the path of an unreadable presence record of its own that it replaced. */
+export type HelloRecord = AgentRecord & { replaced?: string };
+
 /** Register (or re-register) this session on the bus and remember the identity locally. */
-export function hello(repo: string, role: Role, id?: string, note?: string): AgentRecord {
+export function hello(repo: string, role: Role, id?: string, note?: string): HelloRecord {
   if (!ROLES.includes(role)) throw new Error(`role must be one of: ${ROLES.join(', ')}`);
   const existing = currentAgent(repo);
   const agentId = id ?? (existing?.role === role ? existing.id : `${role}-${randomBytes(2).toString('hex')}`);
@@ -70,12 +73,26 @@ export function hello(repo: string, role: Role, id?: string, note?: string): Age
   return register(repo, agent, note);
 }
 
-function register(repo: string, agent: Agent, note?: string): AgentRecord {
+/**
+ * Write this session's presence record. Its own record that cannot be read is replaced with a
+ * fresh one (started now, nothing read yet), and the result names it. Only its own: `hello` can
+ * already write any id with any role (decision 0002), so this adds no power.
+ */
+function register(repo: string, agent: Agent, note?: string): HelloRecord {
   const { id: agentId, role } = agent;
   const now = new Date().toISOString();
   let record!: AgentRecord;
+  let replaced: string | undefined;
   transact(repo, `hello: ${agentId} (${role})`, identityOf(agent), (view) => {
-    const prev = view.readJson<AgentRecord>(agentPath(agentId));
+    replaced = undefined;
+    let prev: AgentRecord | null;
+    try {
+      prev = readAgent(view, agentId);
+    } catch (e) {
+      if (!(e instanceof MalformedRecord)) throw e;
+      prev = null;
+      replaced = e.path;
+    }
     record = {
       id: agentId,
       role,
@@ -86,7 +103,7 @@ function register(repo: string, agent: Agent, note?: string): AgentRecord {
     };
     return [{ path: agentPath(agentId), content: JSON.stringify(record, null, 2) + '\n' }];
   });
-  return record;
+  return replaced ? { ...record, replaced } : record;
 }
 
 /**
@@ -101,20 +118,27 @@ export function ensureRegistered(repo: string, view: BusView | null): { agent: A
     const record = hello(repo, 'builder');
     return { agent: { id: record.id, role: record.role }, registered: true };
   }
-  if (view?.readJson<AgentRecord>(agentPath(existing.id))) return { agent: existing, registered: false };
+  // A malformed record of its own refuses, naming the file: `hello` rewrites it.
+  if (view && readAgent(view, existing.id)) return { agent: existing, registered: false };
   register(repo, existing);
   return { agent: existing, registered: true };
 }
 
+/** What is wrong with a presence record's shape, or null. The one check for presence records. */
+export const agentProblem = (a: AgentRecord): string | null =>
+  missingString(a, ['id', 'startedAt', 'lastSeenAt']) ?? (ROLES.includes(a.role) ? null : '"role" is not a known role');
+
 /** Every readable presence record; a malformed file is skipped and reported (src/bus/malformed.ts). */
 export function listAgents(view: BusView, skipped?: Skipped[]): AgentRecord[] {
-  return readRecords<AgentRecord>(
-    view,
-    view.list('agents'),
-    parseJson,
-    (a) => missingString(a, ['id', 'startedAt', 'lastSeenAt']) ?? (ROLES.includes(a.role) ? null : '"role" is not a known role'),
-    skipped,
-  );
+  return readRecords<AgentRecord>(view, view.list('agents'), parseJson, agentProblem, skipped);
+}
+
+/**
+ * The presence record of `id`, read by path: null when there is none. One that does not parse or
+ * has the wrong shape throws `MalformedRecord`, naming the file and the repair.
+ */
+export function readAgent(view: BusView, id: string): AgentRecord | null {
+  return readOne<AgentRecord>(view, agentPath(id), parseJson, agentProblem);
 }
 
 /**

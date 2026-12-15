@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fetchBus } from '../bus/bus.ts';
 import { humansOf, type Agent } from '../bus/agents.ts';
-import { assign, branchFor, claimPath, recall, type Claim } from '../bus/claims.ts';
+import { assign, branchFor, readClaim, recall, UNREADABLE_HOLDER } from '../bus/claims.ts';
 import { post, KINDS, type Kind } from '../bus/messages.ts';
 import { decidePost, type QueuedPost } from '../bus/posts.ts';
 import { currentPolicy } from '../autonomy/policy.ts';
@@ -191,6 +191,10 @@ export class LiveCommander implements Commander {
         const opp = need(args, 'opp', OPP);
         const held = recall(repo, me, opp, optional(args, 'holder', AGENT));
         if (!held) return { ok: true, message: `${opp} was not claimed` };
+        if (held.agent === UNREADABLE_HOLDER) {
+          post(repo, me, { to: [opp], kind: 'fyi', opp, body: `${me.id} removed the unreadable claim on ${opp} (${held.note}) from the Observatory.${args.note ? `\n\n${args.note}` : ''}` });
+          return { ok: true, message: `released ${opp} (the claim was unreadable: ${held.note})` };
+        }
         post(repo, me, { to: [held.agent], kind: 'fyi', opp, body: `${me.id} released your claim on ${opp} from the Observatory.${args.note ? `\n\n${args.note}` : ''}` });
         return { ok: true, message: `released ${opp} (was ${held.agent})` };
       }
@@ -253,7 +257,7 @@ export class LiveCommander implements Commander {
     const view = fetchBus(repo);
     const { request, gate } = gateOf(view, pr, head);
     if (gate.state !== 'success') throw new CommandError(`review gate is ${gate.state.toUpperCase()}: ${gate.description}`);
-    const holderAtGate = request?.opp ? view.readJson<Claim>(claimPath(request.opp))?.agent : undefined;
+    const holderAtGate = request?.opp ? readClaim(view, request.opp)?.agent : undefined;
 
     const pull = (await api(token, `/repos/${slug}/pulls/${pr}`)) as {
       state: string;

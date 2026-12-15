@@ -6,8 +6,8 @@ import { parseArgs } from 'node:util';
 import YAML from 'yaml';
 import { git, repoRoot } from './git.ts';
 import { BUS_BRANCH, BusConflict, fetchBus, transact, type BusView } from './bus/bus.ts';
-import { agentPath, ensureRegistered, hello, humansOf, identityOf, reviewersOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
-import { branchFor, claim, claimPath, claimRefusal, claimsHeld, heartbeat, unnamedClaimRefusal, isStale, listClaims, release, type Claim } from './bus/claims.ts';
+import { ensureRegistered, readAgent, hello, humansOf, identityOf, reviewersOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
+import { branchFor, claim, claimRefusal, readClaim, claimsHeld, heartbeat, unnamedClaimRefusal, isStale, listClaims, release, type Claim } from './bus/claims.ts';
 import { inbox, listMessages, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
@@ -36,7 +36,7 @@ import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, next
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, matrixOnMain, statusOnMain } from './matrix/durable.ts';
 import { gateOf, prHead, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
-import { skippedRecords, type Skipped } from './bus/malformed.ts';
+import { MalformedRecord, skippedRecords, type Skipped } from './bus/malformed.ts';
 import { checkBus } from './bus/check.ts';
 import { openPulls, setStatus } from './review/github.ts';
 import { githubIssues } from './sync/github-issues.ts';
@@ -1153,9 +1153,10 @@ async function main(argv: string[]) {
       // Read by path, not from the list: a holder whose claim the list would skip still holds the item.
       let claimedBy: string | undefined;
       try {
-        claimedBy = view.readJson<Claim>(claimPath(id))?.agent;
-      } catch {
-        fail(`the claim on ${id} is unreadable (${claimPath(id)}), so nobody can tell whether you hold it; a human must repair or remove it on the bus`);
+        claimedBy = readClaim(view, id)?.agent;
+      } catch (e) {
+        if (!(e instanceof MalformedRecord)) throw e;
+        fail(`${e.message}. Nobody can tell whether you hold ${id}, so it is not scored`);
       }
       // An identity that declares the human role without being registered as one is treated as an agent.
       const human = isHumanActor(agent, humans);
@@ -1306,6 +1307,7 @@ async function main(argv: string[]) {
     case 'hello': {
       if (!flags.role) fail(`hello requires --role (${ROLES.join(', ')})`);
       const record = hello(repo, flags.role as Role, flags.id, flags.note);
+      if (record.replaced) console.log(`replaced your unreadable presence record ${record.replaced} with a fresh one (nothing marked read yet)`);
       console.log(`hello ${record.id} (${record.role}). Identity saved to .lodestar/agent.json.`);
       console.log('Next: `lodestar inbox`, then `lodestar next`.');
       return;
@@ -1432,8 +1434,8 @@ async function main(argv: string[]) {
       const oppId = positionals[0] ?? fail('release requires an opportunity id');
       // A claim is on an item of this repo. Another project's item is claimed and released on that project's bus.
       if (isQualified(oppId)) fail(`release takes an item of this repo (OPP-NNNN). ${oppId} is an item in another project: release it in that project's checkout`);
-      release(repo, requireAgent(repo), oppId, { force: flags.force });
-      return console.log(`released ${oppId}`);
+      const { malformed } = release(repo, requireAgent(repo), oppId, { force: flags.force });
+      return console.log(malformed ? `released ${oppId}: removed the unreadable claim ${malformed}` : `released ${oppId}`);
     }
 
     case 'post': {
@@ -1454,7 +1456,7 @@ async function main(argv: string[]) {
     case 'inbox': {
       const agent = requireAgent(repo);
       const view = fetchBus(repo);
-      const messages = inbox(view, agent, { unreadOnly: !flags.all });
+      const messages = inbox(view, agent, { unreadOnly: !flags.all, warn: (line) => console.log(`warning: ${line}`) });
       if (!messages.length) console.log(flags.all ? 'No messages.' : 'No unread messages.');
       messages.forEach(printMessage);
       // Only write when there's something to mark: the old cursor stays correct otherwise.
@@ -1668,7 +1670,7 @@ async function main(argv: string[]) {
           // It registers builders only: a command meant for CI is no way to put a human or a
           // reviewer on the bus. Those register themselves with `lodestar hello`.
           const me = currentAgent(repo);
-          if (me && me.role !== 'builder' && !view.readJson(agentPath(me.id))) {
+          if (me && me.role !== 'builder' && !readAgent(view, me.id)) {
             fail(`refused: ${me.id} is not registered, and \`incident open\` registers builders only (LODESTAR_ROLE is ${me.role}). Run it as a builder, or register first with \`lodestar hello --role ${me.role} --id ${me.id}\``);
           }
           const { agent, registered } = ensureRegistered(repo, view);
