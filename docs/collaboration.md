@@ -120,7 +120,9 @@ it would do and changes nothing.
 ### Malformed records
 
 Only the CLI writes to the bus, but a hand edit or a bad merge can leave a file that does not parse
-or has the wrong shape. The list functions for claims, presence, messages and review records
+or has the wrong shape, or an entry git lists but cannot open (a gitlink with no object; reported
+as `cannot be read`). File names are listed NUL-separated, so a name with a non-ASCII byte, a quote,
+a tab or a newline is read like any other. The list functions for claims, presence, messages and review records
 (`src/bus/malformed.ts`) skip such a file instead of throwing. Every command that skipped one says
 so on stderr (`warning: skipped malformed bus record <path> (<why>)`), and `lodestar validate --bus`
 reads the whole bus and fails with the list. Plain `validate` stays offline.

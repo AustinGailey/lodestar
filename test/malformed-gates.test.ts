@@ -469,3 +469,121 @@ test('report: an unreadable claim on an incident\'s fix is not called free, and 
   assert.doesNotMatch(r.trouble[0]!.title, /unclaimed|--steal/);
   assert.deepEqual(r.nextUp, [], 'as `next` sees it: held');
 });
+
+/**
+ * Names git C-quotes without `-z` (a non-ASCII byte, `"`, tab, newline) are listed as they are and
+ * read; a listed entry that cannot be read (a gitlink whose object is missing) is skipped and
+ * reported, never dropped as if absent. The fourth review of OPP-0025 found both dropped.
+ */
+const ODD_NAMES = ['é', '"q"', 'tab\there', 'new\nline'];
+
+/** Put a gitlink at `path` on the bus: an entry `ls-tree` lists and `cat-file` cannot open. */
+function plantGitlink(repo: string, path: string): void {
+  const bus = fetchBus(repo).commit!;
+  const env = { GIT_INDEX_FILE: join(repo, '.git', `gitlink-index-${process.hrtime.bigint()}`) };
+  git(repo, ['read-tree', bus], { env });
+  git(repo, ['update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},${path}`], { env });
+  const tree = git(repo, ['write-tree'], { env });
+  const commit = git(repo, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit-tree', tree, '-p', bus, '-m', 'gitlink']);
+  git(repo, ['push', '-q', 'origin', `${commit}:refs/heads/lodestar-bus`]);
+}
+
+test('bus list and addedSince return names git would quote as they are, so each reads back', () => {
+  const { clones: [a] } = makeRemote(1);
+  register(a!, alice);
+  const before = fetchBus(a!).commit!;
+  const paths = ODD_NAMES.map((n) => `messages/x-${n}.md`);
+  plant(a!, Object.fromEntries(paths.map((p) => [p, p])));
+  const view = fetchBus(a!);
+  assert.deepEqual(view.list('messages'), [...paths].sort());
+  for (const p of paths) assert.equal(view.read(p), p);
+  assert.deepEqual([...view.addedSince(before, 'messages')!].sort(), [...paths].sort());
+});
+
+test('review gate and validate --bus: a request-changes under a name git quotes is read; a gitlink is skipped and named', () => {
+  for (const name of [...ODD_NAMES.map((n) => `20270101T000000000Z-reviewer-s-${n}.json`), 'gitlink']) {
+    const { repo, head } = approvedPr();
+    register(repo, alice, rita);
+    const path = `reviews/pr-7/${name}`;
+    if (name === 'gitlink') plantGitlink(repo, path);
+    else plant(repo, { [path]: JSON.stringify({ pr: 7, sha: head, reviewer: 'reviewer-s', verdict: 'request-changes', blocking: 1, body: 'x', at: '2027-01-01T00:00:00Z' }) });
+
+    const { gate, skipped } = gateOf(fetchBus(repo), 7, head);
+    assert.notEqual(gate.state, 'success', name);
+    const status = run(repo, AS_ALICE, 'review', 'status', '--pr', '7');
+    assert.notEqual(status.status, 0, name);
+    assert.doesNotMatch(status.stdout, /SUCCESS/, name);
+    const merge = run(repo, AS_ALICE, 'autonomy', 'check', 'merge', '--pr', '7');
+    assert.notEqual(merge.status, 0, name);
+    assert.doesNotMatch(merge.stdout, /^GO /m, name);
+    const validate = run(repo, AS_ALICE, 'validate', '--bus');
+    if (name === 'gitlink') {
+      assert.deepEqual(skipped.map((s) => [s.path, s.why]), [[path, 'cannot be read']]);
+      assert.match(status.stdout + status.stderr, /zz|gitlink/);
+      assert.equal(validate.status, 1);
+      assert.ok(validate.stderr.includes(`bus: ${path} is malformed (cannot be read)`), validate.stderr);
+    } else {
+      assert.deepEqual(skipped, [], name);
+      assert.match(status.stdout, /reviewer-s/, name);
+      assert.equal(validate.status, 0, validate.stderr);
+    }
+  }
+});
+
+test('review request: a gitlink at request.json is unreadable, not absent', () => {
+  const { repo, head } = approvedPr();
+  register(repo, alice, rita);
+  transact(repo, 'drop request', identityOf(alice), () => [{ path: 'reviews/pr-7/request.json', delete: true }]);
+  plantGitlink(repo, 'reviews/pr-7/request.json');
+  assert.notEqual(gateOf(fetchBus(repo), 7, head).gate.state, 'success');
+  assert.throws(() => requestReview(repo, alice, { pr: 7, branch: 'opp/OPP-0001-x', opp: 'OPP-0001' }), BusConflict);
+  const validate = run(repo, AS_ALICE, 'validate', '--bus');
+  assert.equal(validate.status, 1);
+  assert.ok(validate.stderr.includes('bus: reviews/pr-7/request.json is malformed (cannot be read)'), validate.stderr);
+});
+
+test('plan check: a human\'s "Not yet" under a name git quotes stands; as a gitlink it refuses', () => {
+  for (const name of [...ODD_NAMES, 'gitlink']) {
+    const { clones: [a] } = makeRemote(1);
+    register(a!, alice, rita, hank);
+    const ask = post(a!, alice, { to: ['human'], kind: 'decision-request', opp: 'OPP-0001', body: 'the plan' });
+    post(a!, hank, { to: ['builder-a'], kind: 'decision', opp: 'OPP-0001', replyTo: ask.id, body: 'Approved' });
+    const check = () => run(a!, AS_ALICE, 'autonomy', 'check', 'plan', '--opp', 'OPP-0001');
+    assert.match(check().stdout, /^GO .*approved by hank/, name);
+
+    const path = `messages/20990101T000000000Z-hank-${name}.md`;
+    if (name === 'gitlink') plantGitlink(a!, path);
+    else plant(a!, { [path]: `---\nfrom: hank\nto:\n  - builder-a\nkind: decision\nopp: OPP-0001\nreplyTo: ${ask.id}\nat: "2099-01-01T00:00:00.000Z"\n---\n\nNot yet\n` });
+    const r = check();
+    assert.equal(r.status, 1, name);
+    assert.doesNotMatch(r.stdout, /^GO /m, name);
+    if (name === 'gitlink') assert.match(r.stdout, /unreadable message/);
+    const validate = run(a!, AS_ALICE, 'validate', '--bus');
+    assert.equal(validate.status, name === 'gitlink' ? 1 : 0, validate.stderr);
+  }
+});
+
+test('reap: a message gitlink holds the archive; a message under a name git quotes is archived whole', () => {
+  for (const name of ['gitlink', ...ODD_NAMES]) {
+    const s = falseAlarm();
+    const opts = { closed: new Set<string>(), humans: new Set(['human']), onMain: s.onMain, now: s.later };
+    const path = `messages/20200101T000000000Z-ci-${name}.md`;
+    const content = `---\nfrom: ci\nto:\n  - all\nkind: info\nopp: ${s.fix}\nat: "2020-01-01T00:00:00.000Z"\n---\n\nodd name\n`;
+    if (name === 'gitlink') plantGitlink(s.repo, path);
+    else plant(s.repo, { [path]: content });
+    const dry = reap(s.repo, rita, { ...opts, dryRun: true });
+    if (name === 'gitlink') {
+      assert.deepEqual(dry.archive, []);
+      assert.deepEqual(dry.archiveHeldBy, [path]);
+      assert.deepEqual(reap(s.repo, rita, opts).archive, []);
+    } else {
+      assert.equal(dry.archiveHeldBy, undefined, name);
+      const real = reap(s.repo, rita, opts);
+      assert.ok(dry.archive.includes(`20200101T000000000Z-ci-${name}`), name);
+      assert.deepEqual(real.archive, dry.archive, name);
+      const view = fetchBus(s.repo);
+      assert.equal(view.read(path), null, name);
+      assert.equal(view.read(`archive/${path}`), content, name);
+    }
+  }
+});

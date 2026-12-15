@@ -53,20 +53,24 @@ export class BusView {
   addedSince(since: string, dir: string): Set<string> | null {
     if (!this.commit) return new Set();
     try {
-      const out = git(this.repo, ['diff', '--name-only', '--diff-filter=A', since, this.commit, '--', `${dir}/`]);
-      return new Set(out ? out.split('\n') : []);
+      return new Set(names(git(this.repo, ['diff', '-z', '--name-only', '--diff-filter=A', since, this.commit, '--', `${dir}/`], { raw: true })));
     } catch {
       return null; // unknown commit: caller treats everything as new
     }
   }
 
-  /** Paths of all files under `dir`, sorted. */
+  /**
+   * Paths of all files under `dir`, sorted. NUL-separated (`-z`), so a name git would otherwise
+   * C-quote (non-ASCII bytes, `"`, tab, newline) comes back as it is and `read` can open it.
+   */
   list(dir: string): string[] {
     if (!this.commit) return [];
-    const out = git(this.repo, ['ls-tree', '-r', '--name-only', this.commit, '--', `${dir}/`]);
-    return out ? out.split('\n').sort() : [];
+    return names(git(this.repo, ['ls-tree', '-r', '-z', '--name-only', this.commit, '--', `${dir}/`], { raw: true })).sort();
   }
 }
+
+/** The paths in git's `-z` output: NUL-terminated and never quoted. */
+const names = (out: string) => out.split('\0').filter(Boolean);
 
 export interface Identity {
   name: string;

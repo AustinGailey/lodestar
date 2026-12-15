@@ -51,7 +51,9 @@ export function prHead(repo: string, pr: number): string {
 
 /** The PR's review request; a malformed one is skipped and reported, and reads as no request. */
 export function readRequest(view: BusView, pr: number, skipped?: Skipped[]): ReviewRequest | null {
-  return readRecords<ReviewRequest>(view, [requestPath(pr)], parseJson, (r) => missingString(r, ['author', 'branch', 'at']), skipped)[0] ?? null;
+  // Only a listed request is read, so an absent one is no request and an unreadable one is skipped.
+  const listed = view.list(dir(pr)).filter((p) => p === requestPath(pr));
+  return readRecords<ReviewRequest>(view, listed, parseJson, (r) => missingString(r, ['author', 'branch', 'at']), skipped)[0] ?? null;
 }
 
 /** Every readable verdict on the PR, oldest first; a malformed file is skipped and reported. */

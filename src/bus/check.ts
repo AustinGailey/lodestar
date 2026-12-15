@@ -16,7 +16,7 @@ export function checkBus(view: BusView): Skipped[] {
   listMessages(view, skipped);
   const prs = new Set(view.list('reviews').map((p) => Number(/^reviews\/pr-(\d+)\//.exec(p)?.[1])).filter(Number.isInteger));
   for (const pr of [...prs].sort((a, b) => a - b)) {
-    if (view.exists(`reviews/pr-${pr}/request.json`)) readRequest(view, pr, skipped);
+    readRequest(view, pr, skipped);
     listReviews(view, pr, skipped);
   }
   return skipped;

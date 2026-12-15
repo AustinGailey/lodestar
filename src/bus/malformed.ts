@@ -47,7 +47,10 @@ export function readRecords<T>(
     let value: unknown;
     try {
       const text = view.read(path);
-      if (text === null) continue; // gone between listing and reading: absent, not malformed
+      // The view's commit is fixed, so a listed path was not "gone" when it reads null: git cannot
+      // open it (a gitlink whose object is missing, say). It may hold any record, so it is skipped
+      // and reported like a damaged one, and every rule that refuses on a skipped record applies.
+      if (text === null) throw new Error('cannot be read');
       const record = parse(path, text);
       value = record;
       why = record !== null && typeof record === 'object' && !Array.isArray(record) ? problem(record) : 'not an object';
