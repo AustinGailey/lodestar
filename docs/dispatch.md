@@ -121,11 +121,14 @@ The session gets `LODESTAR_AGENT` (a new `reviewer-xxxx` id), `LODESTAR_ROLE=rev
 `lodestar-review` skill, or that one plan. The prompt holds ids only: no title, no plan text.
 
 **A live issuance** is a record for the request as it stands now whose reviewer has answered (a
-review of the PR, a decision on the plan) or is still inside `start_minutes`. A request with a
-live issuance gets no second reviewer. A re-request after a push and a revised plan are new
+review of the PR, a decision on the plan) or is still inside `start_minutes`. A reviewer that has
+registered on the bus is at work rather than starting, and has four such windows (2 hours by
+default) to answer. A request with a live issuance gets no second reviewer. A re-request after a push and a revised plan are new
 requests: the old record no longer applies and the next pass issues a new reviewer. A reviewer
 that could not be started, or did not answer inside the window, is a failed start. After 2 for one
 request dispatch stops and sends the human one `blocker`; a new request starts the count again.
+A review request made by someone other than the item's claim holder gets no reviewer: under
+`issued` it waits for a human.
 
 ### Which reviewers count: `any` or `issued`
 
@@ -136,8 +139,18 @@ request dispatch stops and sends the human one `blocker`; a new request starts t
 | `any` (the default, and what a missing key means) | any identity other than the author, as before. An author-launched reviewer works, with or without a dispatcher |
 | `issued` | an agent only when a valid issuance record stands behind it, for this PR or plan and its current request. Humans count as before |
 
-`issued` only narrows. A human's review or decision counts in both modes, a human veto wins in
-both, and a `request-changes` from anyone blocks in both. To see which mode a repo is in:
+`issued` only narrows, and what it narrows is whose **approval** counts, never whose
+**objection** does. A human's review or decision counts in both modes and a human veto wins in
+both. A `request-changes` from anyone blocks the gate in both, and a reviewer's decision that
+does not start with "Approved" blocks the plan in both, whether that reviewer was issued or
+declared itself. The rule the code keeps, and a test checks over generated histories: a PR or plan
+that passes under `issued` would also pass under `any`.
+
+The mode is the stricter of this checkout's `lodestar.yaml` and `main`'s. If `main` can be
+neither fetched nor found from an earlier fetch, that comparison cannot be made and the check
+fails closed: it reads as `issued` with nobody able to issue, so no agent approval counts until
+`main` can be read again or a human approves. Only a remote that answers that it has no `main`
+leaves the checkout to speak alone. To see which mode a repo is in:
 `npx lodestar autonomy` prints a `reviewers:` line, and under `issued` so do `lodestar status`
 and `lodestar review status`.
 

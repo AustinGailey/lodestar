@@ -54,6 +54,9 @@ export interface ReviewerPlan {
   blocked?: string;
 }
 
+/** How many start windows a reviewer that registered on the bus has to answer (2 hours at the default 30 minutes). */
+export const REVIEW_WINDOWS = 4;
+
 export interface ReviewerResult {
   plan: ReviewerPlan;
   launched: { target: string; agentId: string; sessionRef: string }[];
@@ -74,6 +77,7 @@ export function openTargets(view: BusView, messages: Message[], ctx: ReviewerCon
       continue; // an unreadable request starts nothing
     }
     // A merged PR's claim was released: only a request whose author still holds the item is open.
+    // (A request by someone other than the claim holder gets no reviewer: under `issued` it waits for a human.)
     if (!request || request.pr !== pr || !request.opp || holder.get(request.opp) !== request.author) continue;
     out.push(prTarget(view, request));
   }
@@ -116,7 +120,10 @@ export function planReviewers(view: BusView, ctx: ReviewerContext): ReviewerPlan
   const seen: Seen = { messages, events, humans, reviewers: new Set(listAgents(view).filter((a) => a.role === 'reviewer').map((a) => a.id)) };
   const index = issueIndex(view, messages);
   const failedIds = new Set(events.filter((e) => e.kind === REVIEWER_FAILED_EVENT && e.detail).map((e) => e.detail!));
-  const starting = (i: Issuance) => !failedIds.has(i.reviewer) && now - Date.parse(i.at) < config.startMinutes * 60_000;
+  // A reviewer that registered is at work, not failing to start: it has `REVIEW_WINDOWS` start
+  // windows to answer before the request is tried again (a review runs the whole check first).
+  const registered = new Set(listAgents(view).map((a) => a.id));
+  const starting = (i: Issuance) => !failedIds.has(i.reviewer) && now - Date.parse(i.at) < config.startMinutes * 60_000 * (registered.has(i.reviewer) ? REVIEW_WINDOWS : 1);
   const targets = openTargets(view, messages, ctx, currentPolicy(ctx.repo, view, humans).checks.plan === 'auto');
 
   const launchedToday = launchesInLastDay(events, now);
@@ -137,7 +144,7 @@ export function planReviewers(view: BusView, ctx: ReviewerContext): ReviewerPlan
     const live = records.find(starting);
     const failures = records.filter((r) => !starting(r)).length;
     if (t.authors.includes(ctx.by.id)) wait(`${ctx.by.id} is an author of ${targetLabel(t)} and cannot issue its reviewer`);
-    else if (live) wait(`a reviewer (${live.reviewer}) is already starting on it`);
+    else if (live) wait(`a reviewer (${live.reviewer}) is already ${registered.has(live.reviewer) ? 'working' : 'starting'} on it`);
     else if (failures >= MAX_FAILED_STARTS) {
       plan.stopped.push(t);
       wait(`${MAX_FAILED_STARTS} reviewers did not answer: a human looks at it, or the author asks again`);

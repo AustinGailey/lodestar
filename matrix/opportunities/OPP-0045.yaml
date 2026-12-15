@@ -44,5 +44,7 @@ actuals:
     on the bus (`issued/`); `review.reviewers: issued` makes the gate and the plan check count only
     those, plus humans (docs/dispatch.md, decision 0018). Ships off: no `review:` key, no issuers,
     max_reviewers 0, max_agents 0. Bigger than scored: ten reviewer conditions, mostly the
-    fail-closed and stricter-of-main rules. Follow-ups: OPP-0078 (dashboard and report show the
+    fail-closed and stricter-of-main rules. After review: `issued` narrows whose approval counts
+    and never whose objection counts (both checks must also pass as `any` judges them, with a
+    property test), and a `main` that cannot be fetched or found reads as closed. Follow-ups: OPP-0078 (dashboard and report show the
     issued gate), OPP-0079 (operating manual line, left for the human)."

@@ -11,13 +11,15 @@
  * The mode is never taken from one checkout alone. A branch under review could say `any`, so the
  * effective settings are the stricter of the working tree and the remote `main`: `issued` if
  * either says so, only issuers both list, the lower reviewer cap. Anything that can't be read is
- * `issued` with nobody able to issue (fail closed), never `any`.
+ * `issued` with nobody able to issue (fail closed), never `any`: that includes a `main` that can
+ * be neither fetched nor found from an earlier fetch. Only a remote that answers "there is no
+ * main" leaves the working tree to speak alone.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
-import { git } from '../git.ts';
+import { GitError, git } from '../git.ts';
 import { CONFIG_FILE } from '../autonomy/policy.ts';
 
 export const REVIEWER_MODES = ['any', 'issued'] as const;
@@ -89,25 +91,41 @@ export function loadReviewConfig(repo: string): ReviewSettings {
 const REMOTE = process.env.LODESTAR_REMOTE ?? 'origin';
 const MAIN_REF = 'refs/lodestar/main';
 
+/** Thrown when `main` can be neither fetched nor read from an earlier fetch: nothing to compare with. */
+class NoComparison extends Error {}
+
 /**
  * lodestar.yaml on the remote `main`: its text, null when main has no such file, or undefined
- * when there is no `main` to read at all (a repo with no remote main yet).
+ * when the remote answered that it has no `main` at all (a repo with no remote main yet) and
+ * none was ever fetched. Any other failure to fetch (offline, no such remote, no access) falls
+ * back to the last `main` this checkout fetched; with none cached it throws `NoComparison`, so
+ * the caller fails closed instead of trusting the checkout alone.
  */
 function mainConfigText(repo: string): string | null | undefined {
+  let unreachable: string | null = null;
   try {
     git(repo, ['fetch', '--quiet', REMOTE, `+refs/heads/main:${MAIN_REF}`]);
-  } catch {
-    // offline, or no main on the remote: fall back to the last main this checkout fetched, if any
+  } catch (e) {
+    // Only the remote saying "no such ref" means there is no main. Anything else is "could not ask".
+    const noMain = e instanceof GitError && /couldn't find remote ref/i.test(e.stderr);
+    // The git message is not kept: it can carry the remote's address, and this text reaches a public status.
+    if (!noMain) unreachable = 'git fetch failed';
   }
   try {
     git(repo, ['rev-parse', '--verify', '--quiet', `${MAIN_REF}^{commit}`]);
   } catch {
+    if (unreachable !== null) throw new NoComparison(unreachable);
     return undefined;
   }
   const names = git(repo, ['ls-tree', '--name-only', MAIN_REF, '--', CONFIG_FILE]);
   if (!names) return null;
   return git(repo, ['cat-file', '-p', `${MAIN_REF}:${CONFIG_FILE}`], { raw: true });
 }
+
+/** Named when `main` cannot be compared with: the cause, and that only a human's word passes meanwhile. */
+export const NO_MAIN_PROBLEM =
+  'main could not be fetched and no earlier copy is cached, so this checkout cannot be compared with main and is not trusted on its own: ' +
+  'no agent approval counts until main can be read again (restore access to the remote and rerun), or a human approves';
 
 /** The stricter of two sources, key by key. */
 export function stricter(a: ReviewSettings, b: ReviewSettings): ReviewSettings {
@@ -125,7 +143,7 @@ export function stricter(a: ReviewSettings, b: ReviewSettings): ReviewSettings {
  * lodestar.yaml and the one on the remote `main`. So a pull request that loosens `review.reviewers`,
  * `dispatch.issuers` or `dispatch.max_reviewers` is itself judged under what `main` says, and one
  * that tightens them is judged under the tighter value. Never throws: a source that can't be
- * read counts as `issued` with no issuers.
+ * read, or a `main` that can't be compared with, counts as `issued` with no issuers.
  */
 export function reviewSettings(repo: string): ReviewSettings {
   const file = join(repo, CONFIG_FILE);
@@ -134,6 +152,8 @@ export function reviewSettings(repo: string): ReviewSettings {
   try {
     main = mainConfigText(repo);
   } catch (e) {
+    // Fail closed: without main the stricter-of-both comparison cannot be made, and a branch must not decide its own mode.
+    if (e instanceof NoComparison) return stricter(tree, CLOSED(NO_MAIN_PROBLEM));
     return stricter(tree, CLOSED(`main: ${(e as Error).message.split('\n')[0]}`));
   }
   if (main === undefined) return tree;

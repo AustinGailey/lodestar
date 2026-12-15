@@ -27,7 +27,7 @@ import { closedOnMain, statusOnMain } from './matrix/durable.ts';
 import { listReviews, prHead, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
 import { openPulls, setStatus } from './review/github.ts';
 import { cannotIssue, describeReviewers, loadReviewConfig, reviewSettings, type ReviewSettings } from './review/config.ts';
-import { gateFor, planApprovers, planWaitNote } from './review/issue.ts';
+import { gateFor, planVerdictFor } from './review/issue.ts';
 import { githubIssues } from './sync/github-issues.ts';
 import { applySync, duplicates, planSync } from './sync/tracker.ts';
 import { AGENT_MODES, PILLARS, THEATERS, TYPES, type Theater } from './matrix/schema.ts';
@@ -52,7 +52,7 @@ import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS } from './bus/reaper.ts
 import { effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
 import { dispatchPass, resetSlot } from './dispatch/dispatch.ts';
 import { DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher } from './dispatch/launcher.ts';
-import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, planVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
+import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
 
 const HELP = `lodestar — Opportunity Matrix + agent coordination
 
@@ -384,11 +384,8 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
           const opp = (flags.opp as string) ?? fail('autonomy check plan needs --opp');
           const settings = reviewSettings(repo);
           const messages = thread(view, opp);
-          v = planVerdict(policy, messages, opp, agent.id, humans, Date.now(), planApprovers(view, messages, opp, agent.id, settings, reviewersOf(view)));
-          // Under `issued` a waiting plan says why, and what a human can do about it.
-          if (!v.ok && settings.mode === 'issued' && policy.checks.plan === 'auto' && /^waiting for another agent/.test(v.reason)) {
-            v = { ok: false, reason: `${v.reason}. ${planWaitNote(settings, maxAgentsOf(repo))}` };
-          }
+          // Under `issued` an objection counts from whoever `any` would hear, and a waiting plan says why.
+          v = planVerdictFor(policy, view, messages, opp, agent.id, humans, settings, reviewersOf(view), Date.now(), maxAgentsOf(repo));
           break;
         }
         case 'merge': {

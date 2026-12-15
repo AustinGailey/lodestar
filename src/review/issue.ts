@@ -11,12 +11,17 @@
  * `request` ties the record to one request: the `at` of the PR's review request, or the id of the
  * plan's decision-request. A re-request or a revised plan is a new request and needs a new record.
  *
- * This only ever narrows who counts. Human reviews and decisions count as before, and anyone's
- * `request-changes` still blocks. Bus identities are declared, not authenticated (decision 0002):
+ * This only ever narrows whose APPROVAL counts, never whose objection does. Human reviews and
+ * decisions count as before; anyone's `request-changes` still blocks the gate, and a reviewer's
+ * "not yet" on a plan still blocks the plan, issued or not. Whatever passes under `issued` would
+ * also pass under `any` (test/issued-reviewers.test.ts checks this over generated histories). Bus identities are declared, not authenticated (decision 0002):
  * the rules below stop mistakes and well-behaved agents, not someone with push access to the bus
  * who posts as a listed issuer or edits a record by hand.
  */
+import { existsSync, readFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { git } from '../git.ts';
+import { planVerdict, type Policy, type Verdict } from '../autonomy/policy.ts';
 import type { BusView } from '../bus/bus.ts';
 import { listAgents } from '../bus/agents.ts';
 import { claimPath, type Claim } from '../bus/claims.ts';
@@ -75,6 +80,8 @@ export interface IssueIndex {
   records: Map<string, { path: string; at: string }[]>;
   /** The earliest registration, message or review of each identity. */
   firstSeen: Map<string, string>;
+  /** The bus history is whole (not a shallow clone), so a record's single commit means it never changed. */
+  complete: boolean;
 }
 
 export function issueIndex(view: BusView, messages: Message[] = listMessages(view)): IssueIndex {
@@ -102,12 +109,30 @@ export function issueIndex(view: BusView, messages: Message[] = listMessages(vie
       seen(/-([a-z0-9][a-z0-9-]*)-[0-9a-f]+\.json$/.exec(path)?.[1], '');
     }
   }
-  return { records, firstSeen };
+  return { records, firstSeen, complete: !!view.commit && !shallowHistory(view.repo, view.commit) };
+}
+
+/**
+ * Does the bus history at `commit` stop at a shallow boundary? Then earlier changes to a file may
+ * be cut off and "one commit" proves nothing. The CLI's own fetch of the bus is never shallow, so
+ * this only refuses hand-made shallow clones.
+ */
+function shallowHistory(repo: string, commit: string): boolean {
+  try {
+    const file = git(repo, ['rev-parse', '--git-path', 'shallow']);
+    const path = isAbsolute(file) ? file : join(repo, file);
+    if (!existsSync(path)) return false;
+    const cut = new Set(readFileSync(path, 'utf8').split('\n').filter(Boolean));
+    if (!cut.size) return false;
+    return git(repo, ['rev-list', commit]).split('\n').some((c) => cut.has(c));
+  } catch {
+    return true; // cannot tell: not proven complete
+  }
 }
 
 /** Was the file written once and never touched again? The bus keeps every change as a commit. */
-function writtenOnce(view: BusView, path: string): boolean {
-  if (!view.commit) return false;
+function writtenOnce(view: BusView, path: string, complete: boolean): boolean {
+  if (!view.commit || !complete) return false;
   try {
     return git(view.repo, ['log', '--format=%H', view.commit, '--', path]).split('\n').filter(Boolean).length === 1;
   } catch {
@@ -132,7 +157,7 @@ export function issuanceProblem(view: BusView, path: string, target: Target, set
   if (seen !== undefined && seen <= rec.at) return `${rec.reviewer} was on the bus before it was issued`;
   const all = index.records.get(rec.reviewer) ?? [];
   if (all.some((o) => o.path !== path && o.at <= rec.at)) return `${rec.reviewer} has an earlier record: one identity, one target`;
-  if (!writtenOnce(view, path)) return 'the record was changed after it was written';
+  if (!writtenOnce(view, path, index.complete)) return index.complete ? 'the record was changed after it was written' : 'the bus history here is shallow, so the record cannot be shown to be unchanged';
   return null;
 }
 
@@ -185,7 +210,8 @@ const waitingNote = (settings: ReviewSettings, maxAgents: number) => {
 /**
  * The review gate for one PR under the repo's reviewer mode. With `any` this is `evaluate`,
  * unchanged. With `issued` an agent's approval counts only from a reviewer issued for this PR's
- * current request; humans count as before and anyone's `request-changes` still blocks.
+ * current request; humans count as before and anyone's `request-changes` still blocks. The gate
+ * as `any` judges it must pass too, so `issued` is never the more permissive of the two.
  */
 export function gateFor(view: BusView, pr: number, sha: string, settings: ReviewSettings, humans: Set<string>, maxAgents = 0): Gate {
   const request = readRequest(view, pr);
@@ -193,14 +219,26 @@ export function gateFor(view: BusView, pr: number, sha: string, settings: Review
   const authors = authorsOf(view, request);
   if (settings.mode !== 'issued') return evaluate(request, reviews, sha, authors);
   const issued = new Set(request ? issuedFor(view, prTarget(view, request), settings).valid.map((i) => i.reviewer) : []);
-  const gate = evaluate(request, reviews, sha, authors, (r) => humans.has(r.reviewer) || issued.has(r.reviewer));
+  const gate = issuedGate(request, reviews, sha, authors, humans, issued);
   if (gate.state !== 'pending' || !request) return gate;
   return { state: 'pending', description: `Awaiting a dispatcher-issued reviewer of ${sha.slice(0, 7)} (review.reviewers: issued; a self-declared reviewer does not count): ${waitingNote(settings, maxAgents)}` };
 }
 
 /**
+ * The gate under `issued`, pure: first exactly as `any` judges it, so whatever blocks or holds
+ * there does so here, whoever it is from; then again counting only approvals from humans and
+ * from `issued`. It is `success` only when both are.
+ */
+export function issuedGate(request: ReviewRequest | null, reviews: Review[], sha: string, authors: string[], humans: Set<string>, issued: Set<string>): Gate {
+  const asAny = evaluate(request, reviews, sha, authors);
+  if (asAny.state !== 'success') return asAny;
+  return evaluate(request, reviews, sha, authors, (r) => humans.has(r.reviewer) || issued.has(r.reviewer));
+}
+
+/**
  * Who may approve the plan `requester` last posted on `opp`. With `any`: every reviewer-role
  * agent, as before. With `issued`: those of them issued for that plan request, and no one else.
+ * This is whose APPROVAL counts. Whose objection counts is never narrowed: see `planVerdictFor`.
  */
 export function planApprovers(view: BusView, messages: Message[], opp: string, requester: string, settings: ReviewSettings, reviewers: Set<string>): Set<string> {
   if (settings.mode !== 'issued') return reviewers;
@@ -212,4 +250,38 @@ export function planApprovers(view: BusView, messages: Message[], opp: string, r
 /** Added to a waiting plan verdict under `issued`: why, and what a human can do. */
 export function planWaitNote(settings: ReviewSettings, maxAgents: number): string {
   return `Plans are approved by dispatcher-issued reviewers here (review.reviewers: issued): ${waitingNote(settings, maxAgents)}`;
+}
+
+/**
+ * The plan check under the repo's reviewer mode. With `any` this is `planVerdict` with every
+ * reviewer-role agent, unchanged. With `issued` the plan must pass twice: once exactly as `any`
+ * judges it (so an objection from any reviewer, issued or not, blocks as it always did), and once
+ * counting only reviewers issued for this plan request. `issued` can therefore never pass a plan
+ * that `any` would not: it narrows whose approval counts, never whose objection does.
+ */
+export function planVerdictFor(
+  policy: Policy,
+  view: BusView,
+  messages: Message[],
+  opp: string,
+  requester: string,
+  humans: Set<string>,
+  settings: ReviewSettings,
+  reviewers: Set<string>,
+  now = Date.now(),
+  maxAgents = 0,
+): Verdict {
+  if (settings.mode !== 'issued') return planVerdict(policy, messages, opp, requester, humans, now, reviewers);
+  const v = issuedPlanVerdict(policy, messages, opp, requester, humans, reviewers, planApprovers(view, messages, opp, requester, settings, reviewers), now);
+  return !v.ok && policy.checks.plan === 'auto' && /^waiting for another agent/.test(v.reason) ? { ok: false, reason: `${v.reason}. ${planWaitNote(settings, maxAgents)}` } : v;
+}
+
+/**
+ * The plan check under `issued`, pure: the plan must pass as `any` judges it with every reviewer
+ * (`reviewers`), and again counting only those issued for it (`issued`).
+ */
+export function issuedPlanVerdict(policy: Policy, messages: Message[], opp: string, requester: string, humans: Set<string>, reviewers: Set<string>, issued: Set<string>, now = Date.now()): Verdict {
+  const asAny = planVerdict(policy, messages, opp, requester, humans, now, reviewers);
+  if (!asAny.ok) return asAny;
+  return planVerdict(policy, messages, opp, requester, humans, now, new Set([...issued].filter((id) => reviewers.has(id))));
 }

@@ -29,9 +29,16 @@ refused by a session safety layer at least once, which left a plan waiting for a
   (the default, and the value when the key is missing) the gate and the plan check behave exactly
   as before, and an author-launched reviewer still works. With `issued` an agent's approval counts
   only when a valid issuance record stands behind it.
-- **It only narrows.** `issued` removes approvals from the count. It never adds one. Human reviews
-  and decisions count as before, a human veto still wins, and a `request-changes` from anyone
-  still blocks.
+- **It only narrows whose approval counts, never whose objection counts.** `issued` removes
+  approvals from the count. It never adds one and never drops an objection: human reviews and
+  decisions count as before, a human veto still wins, a `request-changes` from anyone still blocks
+  the gate, and a "not yet" from any reviewer, issued or self-declared, still blocks the plan. Both
+  checks are built as "passes as `any` judges it, and an issued reviewer or a human approved", so
+  `issued` can never pass what `any` would not.
+- **No main, no trust.** The mode is the stricter of the checkout and `main`. When `main` can be
+  neither fetched nor read from an earlier fetch, the settings read as `issued` with nobody able
+  to issue, rather than the branch deciding its own mode. A cached `main` from an earlier fetch is
+  used when the remote cannot be reached; only the remote answering "no such ref" means no main.
 - **Who may issue: only ids a human listed** in `dispatch.issuers`. A missing or empty list means
   nobody can issue and, under `issued`, no agent review counts. There is no fallback to "any
   dispatcher that is not the author".

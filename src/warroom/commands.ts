@@ -15,6 +15,7 @@ import type { Agent } from '../bus/agents.ts';
 import { assign, branchFor, claimPath, recall, type Claim } from '../bus/claims.ts';
 import { post, KINDS, type Kind } from '../bus/messages.ts';
 import { decidePost } from '../bus/posts.ts';
+import { loadDispatchConfig } from '../dispatch/config.ts';
 import { CommandLauncher, DISPATCH_CMD_ENV } from '../dispatch/launcher.ts';
 import { api } from '../github.ts';
 import { loadMatrix } from '../matrix/load.ts';
@@ -105,6 +106,15 @@ const liveDeps: MergeDeps = { api, prHead, token: () => process.env.GITHUB_TOKEN
 
 /** Branches the Observatory must never delete after a merge, whatever the PR's head is called. */
 const PROTECTED_BRANCHES = new Set(['main', 'master', 'lodestar-bus', process.env.LODESTAR_BUS_BRANCH ?? 'lodestar-bus']);
+
+/** `dispatch.max_agents` on this checkout, for the gate's waiting message; an invalid `dispatch:` key reads as off. */
+function maxAgentsOf(repo: string): number {
+  try {
+    return loadDispatchConfig(repo).maxAgents;
+  } catch {
+    return 0;
+  }
+}
 
 export class LiveCommander implements Commander {
   constructor(
@@ -235,7 +245,7 @@ export class LiveCommander implements Commander {
     const view = fetchBus(repo);
     const request = readRequest(view, pr);
     // The same gate as `lodestar review status`: under `review.reviewers: issued` only issued reviewers and humans count.
-    const gate = gateFor(view, pr, head, reviewSettings(repo), humansOf(view));
+    const gate = gateFor(view, pr, head, reviewSettings(repo), humansOf(view), maxAgentsOf(repo));
     if (gate.state !== 'success') throw new CommandError(`review gate is ${gate.state.toUpperCase()}: ${gate.description}`);
     const holderAtGate = request?.opp ? view.readJson<Claim>(claimPath(request.opp))?.agent : undefined;
 

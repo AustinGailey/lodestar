@@ -6,7 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git } from '../src/git.ts';
@@ -14,16 +15,16 @@ import { fetchBus, transact, type BusView } from '../src/bus/bus.ts';
 import { hello, identityOf, type Agent } from '../src/bus/agents.ts';
 import { claim } from '../src/bus/claims.ts';
 import { listEvents } from '../src/bus/events.ts';
-import { listMessages, post, thread } from '../src/bus/messages.ts';
+import { listMessages, post, thread, type Message } from '../src/bus/messages.ts';
 import { Settings, currentPolicy, planVerdict, resolve, setLevel } from '../src/autonomy/policy.ts';
 import { DEFAULT_DISPATCH, loadDispatchConfig, parseDispatch, type DispatchConfig } from '../src/dispatch/config.ts';
 import { dispatchPass } from '../src/dispatch/dispatch.ts';
 import { DryRunLauncher, type LaunchRequest, type Launcher } from '../src/dispatch/launcher.ts';
 import { LAUNCH_EVENT, MAX_FAILED_STARTS } from '../src/dispatch/plan.ts';
-import { reviewerPrompt } from '../src/dispatch/reviewers.ts';
-import { DEFAULT_REVIEW, HUMAN_EXITS, cannotIssue, describeReviewers, loadReviewConfig, parseReviewSettings, reviewSettings, stricter, type ReviewSettings } from '../src/review/config.ts';
-import { ISSUED_DIR, gateFor, issuancePath, issuedFor, newIssuance, planApprovers, planTarget, planWaitNote, prTarget, type Issuance, type Target } from '../src/review/issue.ts';
-import { authorsOf, evaluate, listReviews, readRequest, requestReview, submitReview } from '../src/review/review.ts';
+import { REVIEW_WINDOWS, reviewerPrompt } from '../src/dispatch/reviewers.ts';
+import { DEFAULT_REVIEW, HUMAN_EXITS, NO_MAIN_PROBLEM, cannotIssue, describeReviewers, loadReviewConfig, parseReviewSettings, reviewSettings, stricter, type ReviewSettings } from '../src/review/config.ts';
+import { ISSUED_DIR, gateFor, issuancePath, issuedFor, issuedGate, issuedPlanVerdict, newIssuance, planApprovers, planTarget, planVerdictFor, planWaitNote, prTarget, type Issuance, type Target } from '../src/review/issue.ts';
+import { authorsOf, evaluate, listReviews, readRequest, requestReview, submitReview, type Review, type ReviewRequest } from '../src/review/review.ts';
 import { humansOf } from '../src/warroom/settings.ts';
 import { makeRemote } from './helpers.ts';
 
@@ -76,7 +77,7 @@ function planCheck(repo: string, settings: ReviewSettings) {
   const humans = humansOf(view);
   const messages = thread(view, OPP);
   const reviewers = new Set(view.list('agents').map((p) => view.readJson<{ id: string; role: string }>(p)!).filter((x) => x.role === 'reviewer').map((x) => x.id));
-  return planVerdict(currentPolicy(repo, view, humans), messages, OPP, author.id, humans, Date.now(), planApprovers(view, messages, OPP, author.id, settings, reviewers));
+  return planVerdictFor(currentPolicy(repo, view, humans), view, messages, OPP, author.id, humans, settings, reviewers, Date.now(), 1);
 }
 const gate = (repo: string, settings: ReviewSettings, pr = 7) => {
   const view = fetchBus(repo);
@@ -558,6 +559,214 @@ test('at most 2 failed reviewer starts per request, then one blocker to the huma
   await at(62);
   await at(93);
   assert.equal(quiet.requests.length, 2, 'and then it stops');
+
+  // A reviewer that registered is working, not failing to start: no second session while it runs the check.
+  const { a: a3, d: d3, r: r3 } = scene();
+  askReview(a3);
+  const busy = new StubLauncher();
+  const t1 = Date.now();
+  const later = (minutes: number) => dispatchPass(d3, issuer, busy, { config: on(1), opps: [], review: issued(), now: t1 + minutes * 60_000 });
+  await later(0);
+  hello(r3, 'reviewer', busy.requests[0]!.agentId);
+  await later(31);
+  const working = await later(62);
+  assert.equal(busy.requests.length, 1, 'still the one reviewer after two start windows');
+  assert.match(working.reviewers!.plan.waiting[0]!.reason, /already working on it/);
+  await later(30 * REVIEW_WINDOWS + 1);
+  assert.equal(busy.requests.length, 2, 'silent for the whole review window: then one more');
+});
+
+// ── never looser than `any` ───────────────────────────────────────────────────────────────────
+
+test('settings fail closed when main can be neither fetched nor found: the branch never decides its own mode', () => {
+  const { clones: [a, b] } = makeRemote(2);
+  writeFileSync(join(b!, 'lodestar.yaml'), 'review:\n  reviewers: issued\ndispatch:\n  max_agents: 1\n  issuers: [buddy-d]\n  max_reviewers: 2\n');
+  git(b!, ['add', '.']);
+  git(b!, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'settings']);
+  git(b!, ['push', '-q', 'origin', 'HEAD:main']);
+  // The branch under judgement says `any`, lists its own author as an issuer and raises the cap.
+  const loose = 'review:\n  reviewers: any\ndispatch:\n  max_agents: 1\n  issuers: [builder-a]\n  max_reviewers: 5\n';
+  writeFileSync(join(a!, 'lodestar.yaml'), loose);
+  const origin = git(a!, ['remote', 'get-url', 'origin']);
+
+  // The remote cannot be reached and main was never fetched here: no comparison, so closed.
+  git(a!, ['remote', 'set-url', 'origin', join(a!, 'no-such-remote.git')]);
+  assert.throws(() => git(a!, ['rev-parse', '--verify', '--quiet', 'refs/lodestar/main^{commit}']), 'nothing cached yet');
+  const closed = reviewSettings(a!);
+  assert.deepEqual([closed.mode, closed.issuers, closed.maxReviewers], ['issued', [], 0], 'not `any`, no issuers, no reviewers');
+  assert.deepEqual(closed.problems, [NO_MAIN_PROBLEM]);
+  assert.match(NO_MAIN_PROBLEM, /main could not be fetched/, 'the cause is named');
+  assert.match(NO_MAIN_PROBLEM, /restore access to the remote.*or a human approves/, 'and the ways out');
+  const stuck = cannotIssue(closed, 1)!;
+  assert.match(stuck, /main could not be fetched and no earlier copy is cached/);
+  const line = describeReviewers(closed, 1).join('\n');
+  assert.match(line, /reviewers: issued/);
+  assert.match(line, /NEEDS YOU: no reviewer can be issued: .*main could not be fetched/);
+  assert.ok(line.includes(HUMAN_EXITS), 'the human exits are printed with it');
+
+  // The gate under those settings does not pass on an agent approval, and says why; a human's approval still passes.
+  git(a!, ['remote', 'set-url', 'origin', origin]);
+  claim(a!, author, OPP, BRANCH);
+  askReview(a!);
+  hello(b!, 'reviewer', selfMade.id);
+  approve(b!, selfMade);
+  assert.equal(gate(a!, DEFAULT_REVIEW).state, 'success', 'what the branch alone would have allowed');
+  const held = gate(a!, closed);
+  assert.equal(held.state, 'pending');
+  assert.match(held.description, /main could not be fetched/);
+  assert.ok(held.description.includes(HUMAN_EXITS));
+  hello(b!, 'human', human.id);
+  approve(b!, human);
+  assert.equal(gate(a!, closed).state, 'success', 'a human approval is the way out');
+
+  // Reachable again: main is read (and cached), and the stricter of the two applies.
+  assert.deepEqual(reviewSettings(a!), { mode: 'issued', issuers: [], maxReviewers: 2, problems: [] });
+  // Unreachable with a cached main: the cached copy is compared with, still never the branch alone.
+  git(a!, ['remote', 'set-url', 'origin', join(a!, 'no-such-remote.git')]);
+  assert.deepEqual(reviewSettings(a!), { mode: 'issued', issuers: [], maxReviewers: 2, problems: [] });
+
+  // Only a remote that answers "there is no main" leaves the checkout to speak alone.
+  const root2 = mkdtempSync(join(tmpdir(), 'lodestar-nomain-'));
+  git(root2, ['init', '--quiet', '--bare', '-b', 'main', 'origin.git']);
+  git(root2, ['init', '--quiet', '-b', 'main', 'work']);
+  const work = join(root2, 'work');
+  git(work, ['remote', 'add', 'origin', join(root2, 'origin.git')]);
+  writeFileSync(join(work, 'lodestar.yaml'), loose);
+  assert.deepEqual(reviewSettings(work), { mode: 'any', issuers: ['builder-a'], maxReviewers: 5, problems: [] });
+  // And a checkout with no remote at all could not ask: closed.
+  git(work, ['remote', 'remove', 'origin']);
+  assert.equal(reviewSettings(work).mode, 'issued');
+  assert.deepEqual(reviewSettings(work).problems, [NO_MAIN_PROBLEM]);
+});
+
+test('`issued` narrows whose approval counts, never whose objection counts: plan check and gate', async () => {
+  const { a, d, r, x } = scene();
+  const plan = askPlan(a);
+  askReview(a);
+  const stub = new StubLauncher();
+  await pass(d, stub, issued());
+  const prReviewer: Agent = { id: reviewOf(stub.requests, 'pr-7')!.agentId, role: 'reviewer' };
+  const planReviewer: Agent = { id: reviewOf(stub.requests, `plan-${OPP}`)!.agentId, role: 'reviewer' };
+  hello(r, 'reviewer', prReviewer.id);
+  hello(r, 'reviewer', planReviewer.id);
+  hello(x, 'reviewer', selfMade.id);
+  approve(r, prReviewer);
+  decide(r, planReviewer, plan.id);
+  assert.equal(planCheck(a, issued()).ok, true);
+  assert.equal(gate(a, issued()).state, 'success');
+
+  // Plan: a later "not yet" from a self-declared reviewer blocks under `any`, so it blocks under `issued`, in the same words.
+  decide(x, selfMade, plan.id, 'Not yet: this breaks X.');
+  const blocked = { ok: false, reason: `${selfMade.id} did not approve: revise the plan and ask again` };
+  assert.deepEqual(planCheck(a, any()), blocked);
+  assert.deepEqual(planCheck(a, issued()), blocked, 'the objection is not dropped with the approval');
+  // Its own later approval lifts its objection in both: the issued reviewer's approval still stands behind the plan.
+  decide(x, selfMade, plan.id, 'Approved now.');
+  assert.equal(planCheck(a, any()).ok, true);
+  assert.deepEqual(planCheck(a, issued()), { ok: true, reason: `approved by ${planReviewer.id} (plan check is auto)` }, 'and the approver named is the issued one');
+  // And an objection from the issued reviewer after a self-declared approval blocks both.
+  decide(r, planReviewer, plan.id, 'No: hold off.');
+  assert.equal(planCheck(a, any()).ok, false);
+  assert.equal(planCheck(a, issued()).ok, false);
+
+  // Gate: a self-declared reviewer's request-changes blocks an issued approval, exactly as under `any`.
+  submitReview(x, selfMade, { pr: 7, sha: SHA, verdict: 'request-changes', blocking: 1, body: 'This breaks X.' });
+  assert.equal(gate(a, any()).state, 'failure');
+  assert.deepEqual(gate(a, issued()), gate(a, any()), 'same state, same words');
+  assert.match(gate(a, issued()).description, new RegExp(`Changes requested by ${selfMade.id}`));
+  // Lifting it with its own approval leaves the issued approval standing.
+  approve(x, selfMade);
+  assert.equal(gate(a, issued()).state, 'success');
+  assert.equal(gate(a, any()).state, 'success');
+});
+
+test('property: over generated histories, whatever passes under `issued` passes under `any`, never the other way round', () => {
+  // A small seeded generator: the same histories on every run.
+  let seed = 0x0045;
+  const rnd = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
+  const subset = <T>(xs: readonly T[]): T[] => xs.filter(() => rnd() < 0.5);
+  const at = (i: number) => new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString();
+  const actors = ['builder-a', 'builder-b', 'human', 'reviewer-i1', 'reviewer-i2', 'reviewer-s1', 'reviewer-s2'] as const;
+  const roleReviewers = actors.filter((id) => id.startsWith('reviewer-'));
+
+  // The review gate.
+  const seenGate = { both: 0, anyOnly: 0, neither: 0, failure: 0 };
+  for (let n = 0; n < 4000; n++) {
+    const request: ReviewRequest | null = rnd() < 0.05 ? null : { pr: 7, author: 'builder-a', branch: BRANCH, opp: OPP, at: at(0) };
+    const authors = rnd() < 0.2 ? ['builder-a', 'builder-b'] : ['builder-a'];
+    const reviews: Review[] = Array.from({ length: Math.floor(rnd() * 7) }, (_, i) => ({
+      pr: 7,
+      sha: rnd() < 0.8 ? SHA : 'b'.repeat(40),
+      reviewer: pick(actors),
+      verdict: pick(['approve', 'approve', 'request-changes', 'comment'] as const),
+      blocking: 0,
+      at: at(i + 1),
+      body: 'x',
+    }));
+    const humans = new Set(rnd() < 0.9 ? ['human'] : []);
+    // Any identity may hold an issuance here, even an author: the rule must hold whatever the records say.
+    const issuedIds = new Set<string>(subset(actors));
+    const asAny = evaluate(request, reviews, SHA, authors);
+    const asIssued = issuedGate(request, reviews, SHA, authors, humans, issuedIds);
+    const where = `gate case ${n}: ${JSON.stringify({ request: !!request, authors, reviews: reviews.map((r) => [r.reviewer, r.verdict, r.sha[0]]), humans: [...humans], issued: [...issuedIds] })}`;
+    if (asIssued.state === 'success') assert.equal(asAny.state, 'success', where);
+    if (asAny.state !== 'success') assert.deepEqual(asIssued, asAny, `${where}: what blocks or holds under any does so under issued, in the same words`);
+    if (asAny.state === 'failure') seenGate.failure++;
+    else if (asIssued.state === 'success') seenGate.both++;
+    else if (asAny.state === 'success') seenGate.anyOnly++;
+    else seenGate.neither++;
+  }
+  for (const [k, v] of Object.entries(seenGate)) assert.ok(v > 50, `the gate histories cover "${k}" (${v})`);
+
+  // The plan check, at every mode a level can give it.
+  const seenPlan = { both: 0, anyOnly: 0, neither: 0 };
+  const bodies = ['Approved.', 'approved with notes', 'Not yet: this breaks X.', 'No.', 'Hold off', ' Approved'];
+  for (let n = 0; n < 4000; n++) {
+    const mode = pick(['auto', 'auto', 'auto', 'hold', 'human'] as const);
+    const policy = resolve({ level: 'guided', checks: { plan: mode } }, 'default');
+    const messages: Message[] = [];
+    const asks: string[] = [];
+    const steps = 1 + Math.floor(rnd() * 7);
+    for (let i = 0; i < steps; i++) {
+      if (rnd() < (i === 0 ? 0.9 : 0.15)) {
+        const id = `ask-${i}`;
+        asks.push(id);
+        messages.push({ id, from: rnd() < 0.9 ? 'builder-a' : 'builder-b', to: ['reviewer', 'human'], kind: 'decision-request', opp: OPP, at: at(i), body: 'plan' });
+      } else {
+        const tie = rnd();
+        messages.push({
+          id: `d-${i}`,
+          from: pick(actors),
+          to: ['builder-a'],
+          kind: 'decision',
+          ...(tie < 0.7 ? { opp: OPP } : tie < 0.8 ? { opp: 'OPP-0002' } : {}),
+          ...(asks.length && rnd() < 0.6 ? { replyTo: pick(asks) } : {}),
+          at: at(i),
+          body: pick(bodies),
+        });
+      }
+    }
+    const humans = new Set(rnd() < 0.9 ? ['human'] : []);
+    const reviewers = new Set<string>(rnd() < 0.9 ? roleReviewers : subset(actors));
+    const issuedIds = new Set<string>(subset(actors));
+    const now = Date.parse(at(pick([2, 60, 600, 6000])));
+    const asAny = planVerdict(policy, messages, OPP, 'builder-a', humans, now, reviewers);
+    const asIssued = issuedPlanVerdict(policy, messages, OPP, 'builder-a', humans, reviewers, issuedIds, now);
+    const where = `plan case ${n} (${mode}): ${JSON.stringify({ messages: messages.map((m) => [m.id, m.from, m.kind, m.opp, m.replyTo, m.body]), humans: [...humans], reviewers: [...reviewers], issued: [...issuedIds] })}`;
+    if (asIssued.ok) assert.equal(asAny.ok, true, where);
+    if (!asAny.ok) assert.deepEqual(asIssued, asAny, `${where}: a plan any refuses is refused under issued, in the same words`);
+    if (mode !== 'auto') assert.deepEqual(asIssued, asAny, `${where}: outside auto the mode changes nothing`);
+    if (asIssued.ok) seenPlan.both++;
+    else if (asAny.ok) seenPlan.anyOnly++;
+    else seenPlan.neither++;
+  }
+  for (const [k, v] of Object.entries(seenPlan)) assert.ok(v > 50, `the plan histories cover "${k}" (${v})`);
 });
 
 // ── docs: honest, and they say which mode a repo is in ────────────────────────────────────────
