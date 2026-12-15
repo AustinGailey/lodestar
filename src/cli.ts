@@ -46,6 +46,7 @@ import { SIGNALS_HELP, signalCommand } from './signals/cli.ts';
 import { loadSignalsConfig } from './signals/config.ts';
 import { SignalRefused } from './signals/signals.ts';
 import { DB_HELP, dbCommand } from './db/cli.ts';
+import { DISCOVER_HELP, discoverCommand } from './discovery/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS } from './bus/reaper.ts';
 import { effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
 import { dispatchPass, resetSlot } from './dispatch/dispatch.ts';
@@ -158,6 +159,8 @@ Spend (docs/autonomy.md): what the runs cost, and the weekly cap that pauses pic
 ${PRIVACY_HELP}
 
 ${DB_HELP}
+
+${DISCOVER_HELP}
 
 Issues sync (one-way: the matrix is canonical; needs GITHUB_TOKEN, GITHUB_REPOSITORY)
   issues sync [--dry-run]          Mirror scored/selected items to GitHub Issues; close done/rejected ones
@@ -614,6 +617,8 @@ async function main(argv: string[]) {
       'count-only': { type: 'boolean' },
       embedded: { type: 'boolean' },
       'data-dir': { type: 'string' },
+      org: { type: 'string' },
+      tool: { type: 'string' },
       weeks: { type: 'string' },
       estimate: { type: 'string' },
       period: { type: 'string' },
@@ -1316,6 +1321,10 @@ async function main(argv: string[]) {
 
     case 'db':
       process.exitCode = await dbCommand(repo, positionals[0], flags);
+      return;
+
+    case 'discover':
+      process.exitCode = await discoverCommand(positionals[0], flags);
       return;
 
     case 'issues': {

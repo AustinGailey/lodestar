@@ -26,7 +26,8 @@ first and is gone when the command ends. With it, the database lives in that loc
 | `opportunities` | One row per file: typed columns (`status`, `pillar`, `due`, ...), `scores`, `rationale` and `actuals` as jsonb, the parsed file as written (`doc`), and the file's bytes (`raw`, `raw_sha256`) |
 | `opportunity_deps` | `depends_on` as rows, in the order written |
 | `sot_docs` | Source of Truth documents with a nullable `embedding vector(1536)` and an HNSW index. Nothing fills it yet |
-| `systems`, `connections`, `skills`, `automations`, `runs` | Stubs for the rest of the chain: id, name, `attrs`, timestamps, foreign keys |
+| `systems`, `connections` | What Discovery finds ([discovery.md](discovery.md)): a system has a `kind` (`version-control`, `repository`, `ci`, `deploy`), a `source` and an `external_id`; a connection is a directed link from one system (`data-feed`, `hosted-on`, `built-by`, `deployed-with`). Filled only by `lodestar discover`, never from the matrix |
+| `skills`, `automations`, `runs` | Stubs for the rest of the chain: id, name, `attrs`, timestamps, foreign keys |
 | `schema_migrations` | Which migration files were applied, with their checksums |
 
 ## Import, export, check
