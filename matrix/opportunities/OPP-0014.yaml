@@ -23,6 +23,7 @@ acceptance:
 actuals:
   effort: 8
   completed_at: 2026-12-15T18:00:00Z
+  pr: https://github.com/AustinGailey/lodestar/pull/20
   notes: "`lodestar dashboard --out FILE [--date] [--sprint] [--weeks] [--no-bus]` writes the static
     Matrix dashboard: one self-contained HTML page (ranked matrix, dependency map, sprint burndown,
     velocity trend, agents and claims) with no script and no request, under a strict CSP. It is a
