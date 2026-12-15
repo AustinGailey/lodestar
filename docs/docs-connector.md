@@ -14,7 +14,8 @@ npx lodestar docs flags  --embedded --data-dir .lodestar/docs-db                
 npx lodestar docs flags  --embedded --data-dir .lodestar/docs-db --stale-days 90 --overlap 0.7 --json
 ```
 
-Notion is the first source. Confluence is OPP-0076.
+Notion is the first source. [Confluence](#confluence) is the second (OPP-0076,
+[decision 0030](decisions/0030-confluence-docs-source.md)).
 
 ## It only reads
 
@@ -163,6 +164,106 @@ workspace with a token its owner supplies. The same list is at the top of `src/d
 | 9 | Rate limits | Unknown. Requests go one at a time and are never retried; HTTP 429 ends the import with nothing written |
 | 10 | Error codes | 401 refused token, 403 missing capability, 404 page not shared, 429 rate limit |
 | 11 | Scopes | An internal integration with the "read content" capability, and each page or a parent shared with it |
+
+## Confluence
+
+The `confluence` source reads the current pages of **one space** on a **Confluence Cloud** site
+(`<name>.atlassian.net`). Data Center and Server are not supported.
+
+```bash
+export CONFLUENCE_SITE=<name>.atlassian.net      # the host only: no https://, no path
+export CONFLUENCE_EMAIL=...                       # the account the token belongs to
+export CONFLUENCE_API_TOKEN=...                   # set by the site owner, in the shell only
+npx lodestar docs import --embedded --data-dir .lodestar/docs-db --source confluence --space KEY
+npx lodestar docs import --embedded --data-dir .lodestar/docs-db --source confluence --space KEY --root <page id>
+```
+
+### It only reads
+
+The Confluence source can send exactly three requests, all GET, all to the one site, each with an
+exact set of query parameters:
+
+| Request | Allowed query | What for |
+|---|---|---|
+| `GET /wiki/api/v2/spaces` | exactly `keys=<KEY>` and `limit=1` | Find the space's id from its key |
+| `GET /wiki/api/v2/spaces/{id}/pages` | `limit=250`, `status=current`, and an optional `cursor` | List the space's current pages, one result page at a time |
+| `GET /wiki/api/v2/pages/{id}` | exactly `body-format=storage` | One page: title, link, version, edit time and its body |
+
+Any other method, path, parameter, value, host, port, userinfo or fragment throws before a request
+is sent, and so does a URL that only normalises to an allowed one. A redirect is refused and not
+followed. The listing's `_links.next` is never followed as a URL: its path must be the same listing,
+only its `cursor` is taken (checked for charset and length) and the next request is built here; a
+cursor that comes back unchanged ends the run. Tests check each of these.
+
+### The site, email and token
+
+The site owner creates an API token for an account that can view the space (a read-only account
+is best) and sets three environment variables where the import runs: `CONFLUENCE_SITE`,
+`CONFLUENCE_EMAIL` and `CONFLUENCE_API_TOKEN`, or the names given with `--site-env`, `--email-env`
+and `--token-env`. They are read each time a request is sent and sent as HTTP Basic
+authentication. None of them is written to a config file, the database, the bus or any output, and
+there is no `lodestar.yaml` key for them: a site host can name a company, and this repo is public.
+An agent does not create the account or the token.
+
+The `--*-env` options take only **names** (upper-case letters, digits and underscores). `--space`
+takes a space key (letters, digits and `_ ~ : -`, at most 128); it is URL-encoded by the code.
+`--root` takes a page id (digits). No error or output repeats the site, the email, the token, the
+space key, the root id or a variable name.
+
+### Storage format to markdown
+
+A page's body comes in Confluence's storage format (XHTML with `ac:` and `ri:` elements) and is
+converted by `src/docs/confluence-storage.ts`, written here with no dependency:
+
+| Storage format | Markdown |
+|---|---|
+| `p`, `div`, `h1`-`h6`, `hr`, `blockquote`, `pre` | Paragraphs, `#` headings, `---`, `>` quotes, fenced blocks |
+| `strong`/`b`, `em`/`i`, `s`/`del`, `code`; `u`, `span` (text kept) | `**`, `_`, `~~`, backticks |
+| `a href` | A link only for `http`, `https` and `mailto`; any other href keeps only its text |
+| `ul`, `ol`, `li` (nested) | `-` and `1.` lists |
+| `table`, `tbody`/`thead`/`tfoot`, `tr`, `th`, `td` (`colgroup` dropped) | A GFM table, each cell on one line |
+| Entities (the common named ones, numeric) and CDATA | Their characters |
+| `code` and `noformat` macros | A fenced block, with the `language` parameter |
+| `info`, `note`, `warning`, `tip`, `panel`, `expand` macros | A quote headed by the macro's label and `title` |
+| `ac:task-list` | `- [x]` and `- [ ]` |
+| `ac:link` to a page | Its link text, or the page's title |
+| `ac:image` | `[image]` (attachments are not imported) |
+| `toc`, `anchor`, `children`, `pagetree` macros | Dropped: they hold no text of their own. This list is closed |
+
+**What the converter misses.** Every other element or macro (for example `jira`, `include`,
+`excerpt-include`, page layouts, emoticons, user mentions, dates, `sup`/`sub`, an unknown entity
+name) keeps its plain text and **marks the page partial**. Macro parameters are settings and are not
+kept. A page that is partial is stored and marked `truncated` when it has no row yet, and is kept as
+stored when it has one; the run exits 3 and the counts say how many. Expect many real pages to come
+in partial. Text in images and attachments is not read.
+
+A body that is malformed (an unclosed or mismatched tag, an unquoted attribute, a bad entity), over
+1,000,000 characters, nested more than 40 deep, or that would become more than 4,000,000 characters
+of markdown makes that page unreadable: its stored row, if any, is left alone.
+
+### Confluence API assumptions
+
+Source for every line: the typings and request code of the npm package `confluence.js` 3.3.1 on
+registry.npmjs.org, read on 2026-12-15, a community client that Atlassian does not publish.
+**Community package only, not verified live.** No site was contacted while this was built and
+Atlassian's developer documentation was not reachable. The tests run on invented responses shaped
+as that package's types describe. A candidate item checks these against a real site with a token
+its owner supplies. The same list is at the top of `src/docs/confluence.ts`.
+
+| # | Topic | Assumed |
+|---|---|---|
+| 1 | Endpoints | Cloud REST v2 under `https://<site>.atlassian.net/wiki/api/v2/`: `spaces`, `spaces/{id}/pages`, `pages/{id}` |
+| 2 | Site | A host of the form `<name>.atlassian.net` |
+| 3 | Authentication | HTTP Basic, `email:api_token` in UTF-8, base64 |
+| 4 | Space lookup | `{ results: [{ id, key }] }`; the entry whose `key` matches; ids are strings of digits |
+| 5 | Paging | `{ results, _links: { next } }`; `next` is a path back to the same listing with a `cursor`; none on the last page; `limit` up to 250 |
+| 6 | Page object | `id`, `status`, `title`, `parentId` and `parentType`, `version.number` and `version.createdAt`, `body.storage.{representation, value}`, `_links.base` and `_links.webui` |
+| 7 | Storage format | XHTML with `ac:` and `ri:` elements, as converted above |
+| 8 | Root-page narrowing | The importer follows `parentId` among the listed pages, only when `parentType` is `page`. A page under a folder, a database or anything else counts as outside the root |
+| 9 | Archived pages | Skipped like trashed and deleted ones; the listing asks for `status=current`, so this matters only for a page archived between the listing and the read |
+| 10 | Rate limits | Unknown. Requests go one at a time and are never retried; HTTP 429 ends the import with nothing written |
+| 11 | Error codes | 401 refused token, 403 no permission, 404 page or space gone or not visible, 429 rate limit |
+| 12 | Scopes | The token acts as its account, which needs View on the space |
 
 ## Adding another tool
 

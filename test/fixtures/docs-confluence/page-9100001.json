@@ -1,0 +1,31 @@
+{
+  "id": "9100001",
+  "status": "current",
+  "title": "Handbook ZEBRA-MARKER-7731",
+  "spaceId": "7731001",
+  "parentId": null,
+  "parentType": null,
+  "position": 0,
+  "authorId": "invented-author",
+  "ownerId": "invented-author",
+  "createdAt": "2025-01-01T00:00:00.000Z",
+  "version": {
+    "createdAt": "2026-11-01T10:00:00.000Z",
+    "message": "",
+    "number": 2,
+    "minorEdit": false,
+    "authorId": "invented-author"
+  },
+  "body": {
+    "storage": {
+      "representation": "storage",
+      "value": "<ac:structured-macro ac:name=\"toc\" /><h1>Handbook ZEBRA-MARKER-7731</h1><p>Welcome to the <strong>handbook</strong>. See <a href=\"https://example.invalid/ZEBRA-MARKER-7731\">the intranet</a>.</p><ul><li>Onboarding<ul><li>Laptop</li></ul></li><li>Release</li></ul><ac:structured-macro ac:name=\"info\"><ac:rich-text-body><p>Owner: Platform team</p></ac:rich-text-body></ac:structured-macro>"
+    }
+  },
+  "_links": {
+    "webui": "/spaces/ZEBRAMARKER7731/pages/9100001/ZEBRA-MARKER-7731",
+    "editui": "/pages/resumedraft.action?draftId=9100001",
+    "tinyui": "/x/AbCd",
+    "base": "https://zebra-marker-7731.atlassian.net/wiki"
+  }
+}

@@ -1,0 +1,644 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openEmbedded, type Db } from '../src/db/engine.ts';
+import { migrate } from '../src/db/migrate.ts';
+import { docsCommand } from '../src/docs/cli.ts';
+import { CONFLUENCE_TOKEN_ENV, ENV_NAME_REFUSED, PAGE_LIMIT, REQUESTS, assertAllowedRequest, confluencePageId, confluenceSite, confluenceSource, isSpaceKey } from '../src/docs/confluence.ts';
+import { DROPPED_MACROS, MAX_STORAGE_CHARS, MAX_STORAGE_DEPTH, safeHref, storageToMarkdown } from '../src/docs/confluence-storage.ts';
+import { EXIT_PARTIAL, importDocs, isPartial } from '../src/docs/import.ts';
+import { DocsSourceError } from '../src/docs/types.ts';
+
+// Everything here runs on invented responses through an injected fetch, and on Postgres inside this
+// process. No network, no account, no real token, no real site: the global fetch is replaced by one
+// that records the call and throws, and the last test fails if it was ever reached.
+
+const REPO = fileURLToPath(new URL('..', import.meta.url));
+const FIXTURES = join(REPO, 'test', 'fixtures', 'docs-confluence');
+const fixture = <T = Record<string, unknown>>(name: string): T => JSON.parse(readFileSync(join(FIXTURES, name), 'utf8')) as T;
+
+/** Stands in for private text: in fixture titles, bodies, links and the site name. Must never be printed. */
+const MARKER = 'ZEBRA-MARKER-7731';
+/** Invented values that must never be printed either. */
+const SITE = 'zebra-marker-7731.atlassian.net';
+const SPACE = 'ZEBRAMARKER7731';
+const SPACE_ID = '7731001';
+const EMAIL = 'zebra-marker-7731@example.invalid';
+const TOKEN = 'atl-invented-token-for-tests-0000';
+const ROOT = '9100001';
+const PAGE_IDS = ['9100001', '9100002', '9100003', '9100004', '9100005', '9100006'];
+const ENV = { CONFLUENCE_SITE: SITE, CONFLUENCE_EMAIL: EMAIL, CONFLUENCE_API_TOKEN: TOKEN };
+const NOW = new Date('2026-12-15T00:00:00.000Z');
+const ORIGIN = `https://${SITE}`;
+const LISTING = `/wiki/api/v2/spaces/${SPACE_ID}/pages`;
+const SECRETS = [MARKER, MARKER.toLowerCase(), SITE, SPACE, EMAIL, TOKEN, ...PAGE_IDS, SPACE_ID];
+
+interface Call {
+  method: string;
+  url: string;
+  init: RequestInit;
+}
+type Override = { status?: number; body?: unknown; headers?: Record<string, string>; throws?: Error };
+
+/** A fetch that answers from the fixtures. `overrides` replaces the answer for a path. */
+function fake(overrides: Record<string, Override> = {}) {
+  const calls: Call[] = [];
+  const doFetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = String(input);
+    const method = init.method ?? 'GET';
+    calls.push({ method, url, init });
+    const u = new URL(url);
+    const o = overrides[u.pathname] ?? overrides['*'];
+    if (o?.throws) throw o.throws;
+    if (o) return new Response(typeof o.body === 'string' ? o.body : JSON.stringify(o.body ?? {}), { status: o.status ?? 200, headers: o.headers });
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    if (u.pathname === '/wiki/api/v2/spaces') return json(fixture('spaces.json'));
+    if (u.pathname === LISTING) return json(fixture(u.searchParams.get('cursor') ? 'pages-2.json' : 'pages-1.json'));
+    const m = /^\/wiki\/api\/v2\/pages\/([0-9]+)$/.exec(u.pathname);
+    if (m && PAGE_IDS.includes(m[1]!)) return json(fixture(`page-${m[1]}.json`));
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+  return { fetch: doFetch, calls };
+}
+const page = (id: string) => fixture(`page-${id}.json`);
+const source = (f = fake(), env: Record<string, string | undefined> = ENV) => confluenceSource({ space: SPACE, fetch: f.fetch, env });
+
+let db: Db;
+const realFetch = globalThis.fetch;
+const globalFetchCalls: string[] = [];
+const dirs: string[] = [];
+before(async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    globalFetchCalls.push(String(input));
+    throw new Error('the global fetch was called in a test');
+  }) as typeof fetch;
+  db = await openEmbedded();
+});
+after(async () => {
+  globalThis.fetch = realFetch;
+  await db.close();
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+async function fresh(): Promise<void> {
+  await db.exec('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await migrate(db);
+}
+const tmp = (name: string) => {
+  const d = mkdtempSync(join(tmpdir(), `lodestar-confluence-${name}-`));
+  dirs.push(d);
+  return d;
+};
+const rowsOf = async () =>
+  (await db.query<Record<string, unknown>>(`SELECT id, path, source, source_id, source_url, source_version, source_edited_at, content_sha256, truncated, title, body FROM sot_docs ORDER BY id`)).rows;
+
+/** Runs the command with output captured, on both the injected writers and the console itself. */
+async function run(flags: Parameters<typeof docsCommand>[2], f = fake(), env: Record<string, string | undefined> = ENV) {
+  const lines: string[] = [];
+  const log = console.log;
+  const error = console.error;
+  console.log = (...a: unknown[]) => void lines.push(a.join(' '));
+  console.error = (...a: unknown[]) => void lines.push(a.join(' '));
+  let code: number;
+  let thrown = '';
+  try {
+    code = await docsCommand(REPO, 'import', { embedded: true, source: 'confluence', space: SPACE, ...flags }, { fetch: f.fetch, env, now: () => NOW, out: (l) => lines.push(l), err: (l) => lines.push(l) });
+  } catch (e) {
+    code = -1;
+    thrown = `${(e as Error).message}\n${(e as Error).stack ?? ''}`;
+  } finally {
+    console.log = log;
+    console.error = error;
+  }
+  return { code, text: `${lines.join('\n')}\n${thrown}`, calls: f.calls };
+}
+const holdsNoSecret = (text: string, extra: string[] = []) => {
+  for (const s of [...SECRETS, ...extra]) assert.ok(!text.includes(s), 'the text holds nothing private');
+};
+
+// ---- Read-only: the request allowlist
+
+test('confluence: only the three GET requests, with their exact parameters, to the one site; anything else throws before a request is sent', () => {
+  assert.equal(REQUESTS.length, 3);
+  assert.deepEqual([...new Set(REQUESTS.map((r) => r.method))], ['GET']);
+  const allowed = [
+    `${ORIGIN}/wiki/api/v2/spaces?keys=${SPACE}&limit=1`,
+    `${ORIGIN}/wiki/api/v2/spaces?keys=~557058%3Aabc-def&limit=1`,
+    `${ORIGIN}${LISTING}?limit=${PAGE_LIMIT}&status=current`,
+    `${ORIGIN}${LISTING}?limit=${PAGE_LIMIT}&status=current&cursor=c2Vjb25k%3D`,
+    `${ORIGIN}${LISTING}?status=current&limit=${PAGE_LIMIT}`,
+    `${ORIGIN}/wiki/api/v2/pages/${ROOT}?body-format=storage`,
+  ];
+  for (const url of allowed) assert.doesNotThrow(() => assertAllowedRequest(SITE, 'GET', url), url);
+  const refused: [string, string, string?][] = [
+    ['POST', `${ORIGIN}/wiki/api/v2/pages/${ROOT}?body-format=storage`],
+    ['PUT', `${ORIGIN}/wiki/api/v2/pages/${ROOT}?body-format=storage`],
+    ['DELETE', `${ORIGIN}/wiki/api/v2/pages/${ROOT}?body-format=storage`],
+    ['PATCH', `${ORIGIN}${LISTING}?limit=${PAGE_LIMIT}&status=current`],
+    // Other paths.
+    ['GET', `${ORIGIN}/wiki/api/v2/pages/${ROOT}/title?body-format=storage`],
+    ['GET', `${ORIGIN}/wiki/api/v2/pages/${ROOT}/children`],
+    ['GET', `${ORIGIN}/wiki/rest/api/content/${ROOT}?expand=body.storage`],
+    ['GET', `${ORIGIN}/wiki/api/v2/pages?body-format=storage`],
+    ['GET', `${ORIGIN}/wiki/api/v2/pages/0123?body-format=storage`],
+    ['GET', `${ORIGIN}/wiki/api/v2/pages/abc?body-format=storage`],
+    ['GET', `${ORIGIN}/wiki/api/v2/pages/${ROOT}`],
+    // Extra, missing, duplicate or wrong parameters.
+    ['GET', `${ORIGIN}/wiki/api/v2/pages/${ROOT}?body-format=view`],
+    ['GET', `${ORIGIN}/wiki/api/v2/pages/${ROOT}?body-format=storage&body-format=storage`],
+    ['GET', `${ORIGIN}/wiki/api/v2/pages/${ROOT}?body-format=storage&expand=x`],
+    ['GET', `${ORIGIN}/wiki/api/v2/pages/${ROOT}?body-format=storage&`],
+    ['GET', `${ORIGIN}/wiki/api/v2/pages/${ROOT}?body-format`],
+    ['GET', `${ORIGIN}/wiki/api/v2/spaces?keys=${SPACE}`],
+    ['GET', `${ORIGIN}/wiki/api/v2/spaces?keys=${SPACE}&limit=250`],
+    ['GET', `${ORIGIN}/wiki/api/v2/spaces?keys=${SPACE},OTHER&limit=1`],
+    ['GET', `${ORIGIN}/wiki/api/v2/spaces?keys=A%20B&limit=1`],
+    ['GET', `${ORIGIN}/wiki/api/v2/spaces?keys=~557058:abc&limit=1`],
+    ['GET', `${ORIGIN}${LISTING}?limit=1&status=current`],
+    ['GET', `${ORIGIN}${LISTING}?limit=${PAGE_LIMIT}&status=archived`],
+    ['GET', `${ORIGIN}${LISTING}?limit=${PAGE_LIMIT}`],
+    ['GET', `${ORIGIN}${LISTING}?limit=${PAGE_LIMIT}&status=current&cursor=a&cursor=b`],
+    ['GET', `${ORIGIN}${LISTING}?limit=${PAGE_LIMIT}&status=current&cursor=${'a'.repeat(513)}`],
+    ['GET', `${ORIGIN}${LISTING}?limit=${PAGE_LIMIT}&status=current&cursor=%ZZ`],
+    ['GET', `${ORIGIN}${LISTING}?limit=${PAGE_LIMIT}&status=current&depth=all`],
+    // Hosts, userinfo, ports, fragments, dot segments, encoded slashes.
+    ['GET', `https://${SITE}.evil.example/wiki/api/v2/pages/${ROOT}?body-format=storage`],
+    ['GET', `https://atlassian.net/wiki/api/v2/pages/${ROOT}?body-format=storage`],
+    ['GET', `https://other.atlassian.net/wiki/api/v2/pages/${ROOT}?body-format=storage`],
+    ['GET', `http://${SITE}/wiki/api/v2/pages/${ROOT}?body-format=storage`],
+    ['GET', `https://${SITE.toUpperCase()}/wiki/api/v2/pages/${ROOT}?body-format=storage`],
+    ['GET', `https://user:pw@${SITE}/wiki/api/v2/pages/${ROOT}?body-format=storage`],
+    ['GET', `https://${SITE}:443/wiki/api/v2/pages/${ROOT}?body-format=storage`],
+    ['GET', `https://${SITE}:8443/wiki/api/v2/pages/${ROOT}?body-format=storage`],
+    ['GET', `${ORIGIN}/wiki/api/v2/pages/${ROOT}?body-format=storage#x`],
+    ['GET', `${ORIGIN}/wiki/api/v2/spaces/../pages/${ROOT}?body-format=storage`],
+    ['GET', `${ORIGIN}/wiki/api/v2/pages%2F${ROOT}?body-format=storage`],
+    ['GET', 'not a url'],
+    // The site itself must be a Confluence Cloud host.
+    ['GET', `https://example.com/wiki/api/v2/pages/${ROOT}?body-format=storage`, 'example.com'],
+    ['GET', `https://${SITE}/wiki/api/v2/pages/${ROOT}?body-format=storage`, `https://${SITE}`],
+  ];
+  for (const [method, url, site] of refused) {
+    assert.throws(
+      () => assertAllowedRequest(site ?? SITE, method, url),
+      (e: Error) => e instanceof DocsSourceError && /^refused: the confluence source may send only its three read requests/.test(e.message) && !e.message.includes(SITE) && !e.message.includes(ROOT) && !e.message.includes('evil'),
+      `${method} ${url}`,
+    );
+  }
+});
+
+test('confluence: the site, page ids and space keys have one accepted shape', () => {
+  assert.equal(confluenceSite(` ${SITE.toUpperCase()} `), SITE);
+  for (const bad of [`https://${SITE}`, `${SITE}/wiki`, `${SITE}:443`, `user@${SITE}`, `${SITE}.evil.example`, 'atlassian.net', '-x.atlassian.net', 'x.y.atlassian.net', '', 7, undefined]) assert.equal(confluenceSite(bad), null, String(bad));
+  assert.equal(confluencePageId(ROOT), ROOT);
+  for (const bad of ['', '0', '012', '1a', ' 1', '1'.repeat(21), 12, null]) assert.equal(confluencePageId(bad), null, String(bad));
+  for (const good of [SPACE, 'DOCS', '~557058:abc-def', 'a_b']) assert.equal(isSpaceKey(good), true);
+  for (const bad of ['', 'A B', 'A/B', 'A&limit=2', 'A'.repeat(129), 'é', 7, undefined]) assert.equal(isSpaceKey(bad), false, String(bad));
+});
+
+test('confluence: an import sends only allowed GET requests to one site, with Basic auth, JSON and redirects off', async () => {
+  await fresh();
+  const f = fake();
+  const s = await importDocs(db, source(f), { now: NOW });
+  assert.equal(s.listed, 6);
+  assert.ok(f.calls.length > 0);
+  const basic = `Basic ${Buffer.from(`${EMAIL}:${TOKEN}`, 'utf8').toString('base64')}`;
+  for (const c of f.calls) {
+    assert.equal(c.method, 'GET');
+    assert.doesNotThrow(() => assertAllowedRequest(SITE, c.method, c.url));
+    assert.equal(new URL(c.url).origin, ORIGIN);
+    assert.equal(c.init.redirect, 'manual');
+    assert.equal(c.init.body, undefined);
+    const h = c.init.headers as Record<string, string>;
+    assert.equal(h.Authorization, basic);
+    assert.equal(h.Accept, 'application/json');
+  }
+  const paths = f.calls.map((c) => new URL(c.url).pathname);
+  assert.equal(paths.filter((p) => p === '/wiki/api/v2/spaces').length, 1, 'the space is looked up once');
+  assert.equal(paths.filter((p) => p === LISTING).length, 2, 'two listing pages');
+  // The second listing request was built here from the cursor alone, not taken from `_links.next`.
+  assert.equal(f.calls[2]!.url, `${ORIGIN}${LISTING}?limit=${PAGE_LIMIT}&status=current&cursor=c2Vjb25kLXBhZ2U%3D`);
+});
+
+test('confluence: a redirect is refused and not followed, so the credentials never leave the site', async () => {
+  for (const status of [301, 302, 303, 307, 308]) {
+    const f = fake({ '*': { status, headers: { Location: `https://example.com/${MARKER}` }, body: MARKER } });
+    await assert.rejects(source(f).listDocs(), (e: Error) => e instanceof DocsSourceError && /redirect, which is refused/.test(e.message) && !e.message.includes('example.com') && !e.message.includes(MARKER));
+    assert.equal(f.calls.length, 1, 'no second request');
+  }
+});
+
+test('confluence: a `_links.next` that points anywhere but the same listing ends the run, and is never requested', async () => {
+  const nexts = [
+    `https://example.com${LISTING}?cursor=abc`,
+    `//example.com${LISTING}?cursor=abc`,
+    `https://other.atlassian.net${LISTING}?cursor=abc`,
+    `/wiki/api/v2/spaces/999/pages?cursor=abc`,
+    `/wiki/api/v2/pages/${ROOT}?cursor=abc`,
+    `${LISTING}?limit=250`,
+    `${LISTING}?cursor=a&cursor=b`,
+    `${LISTING}?cursor=${encodeURIComponent('a b')}`,
+    `${LISTING}?cursor=${'a'.repeat(600)}`,
+    'relative/path?cursor=abc',
+    7,
+  ];
+  for (const next of nexts) {
+    await fresh();
+    const f = fake({ [LISTING]: { body: { results: [], _links: { next } } } });
+    await assert.rejects(importDocs(db, source(f), { now: NOW }), (e: Error) => e instanceof DocsSourceError && e.scope === 'run' && e.message === 'Confluence read failed: unexpected response');
+    assert.equal(f.calls.filter((c) => !c.url.startsWith(`${ORIGIN}/`)).length, 0, 'nothing sent elsewhere');
+    assert.equal(f.calls.length, 2, 'the space lookup and one listing; the next link was not followed');
+    assert.equal((await rowsOf()).length, 0, 'nothing written');
+  }
+});
+
+test('confluence: a two-page listing is read through the cursor, and a cursor that does not change ends the run', async () => {
+  const src = source();
+  const first = await src.listDocs();
+  assert.deepEqual(first.docs.map((d) => d.id), ['9100001', '9100002', '9100003', '9100004']);
+  assert.equal(first.next, 'c2Vjb25kLXBhZ2U=');
+  const second = await src.listDocs(first.next);
+  assert.deepEqual(second.docs.map((d) => d.id), ['9100005', '9100006']);
+  assert.equal(second.next, undefined);
+
+  const loop = fake({ [LISTING]: { body: { results: [], _links: { next: `${LISTING}?cursor=same` } } } });
+  const looping = source(loop);
+  assert.equal((await looping.listDocs()).next, 'same');
+  await assert.rejects(looping.listDocs('same'), (e: Error) => e instanceof DocsSourceError && e.scope === 'run');
+});
+
+test('confluence: listing refs carry parentId only for a page under a page, so --root narrowing works', async () => {
+  const src = source();
+  const refs = [...(await src.listDocs()).docs, ...(await src.listDocs('c2Vjb25kLXBhZ2U=')).docs];
+  assert.deepEqual(refs, [
+    { id: '9100001', trashed: false },
+    { id: '9100002', parentId: '9100001', trashed: false },
+    { id: '9100003', parentId: '9100002', trashed: false },
+    { id: '9100004', trashed: false },
+    { id: '9100005', parentId: '9100001', trashed: false },
+    { id: '9100006', trashed: false },
+  ]);
+  await fresh();
+  const s = await importDocs(db, source(), { now: NOW, root: ROOT });
+  assert.equal(s.outsideRoot, 2, 'the page under a folder and the top-level page are outside the root');
+  assert.deepEqual((await rowsOf()).map((r) => r.source_id), ['9100001', '9100002', '9100003', '9100005']);
+});
+
+test('confluence: the site and credentials are read from the environment at call time, and a missing or odd one sends nothing', async () => {
+  const f = fake();
+  for (const missing of ['CONFLUENCE_SITE', 'CONFLUENCE_EMAIL', 'CONFLUENCE_API_TOKEN']) {
+    for (const value of [undefined, '', '  ']) {
+      await assert.rejects(source(f, { ...ENV, [missing]: value }).listDocs(), (e: Error) => /^one of the environment variables for the Confluence site, account email and API token .* is not set/.test(e.message));
+    }
+  }
+  const odd: [Record<string, string>, RegExp][] = [
+    [{ CONFLUENCE_SITE: `https://${SITE}` }, /site variable must hold only a host/],
+    [{ CONFLUENCE_SITE: `${SITE}/wiki` }, /site variable must hold only a host/],
+    [{ CONFLUENCE_SITE: `${SITE}:443` }, /site variable must hold only a host/],
+    [{ CONFLUENCE_SITE: `${SITE}.evil.example` }, /site variable must hold only a host/],
+    [{ CONFLUENCE_SITE: 'example.com' }, /site variable must hold only a host/],
+    [{ CONFLUENCE_EMAIL: 'no-at-sign' }, /email variable does not look like/],
+    [{ CONFLUENCE_EMAIL: `${EMAIL}:x` }, /email variable does not look like/],
+    [{ CONFLUENCE_API_TOKEN: `two words ${TOKEN}` }, /API token variable does not look like/],
+    [{ CONFLUENCE_API_TOKEN: `${TOKEN}\n` + 'x' }, /API token variable does not look like/],
+  ];
+  for (const [over, expected] of odd) {
+    await assert.rejects(source(f, { ...ENV, ...over }).listDocs(), (e: Error) => {
+      assert.match(e.message, expected);
+      holdsNoSecret(e.message, ['evil', 'two words']);
+      return true;
+    });
+  }
+  // A value pasted where a variable NAME belongs is refused with a fixed line.
+  for (const key of ['siteEnv', 'emailEnv', 'tokenEnv'] as const) {
+    await assert.rejects(confluenceSource({ space: SPACE, fetch: f.fetch, env: ENV, [key]: TOKEN }).listDocs(), (e: Error) => e.message === ENV_NAME_REFUSED);
+  }
+  assert.equal(f.calls.length, 0, 'nothing was sent');
+  // Set after the source was made: read when the request is sent, not kept from before.
+  const env: Record<string, string | undefined> = {};
+  const later = source(f, env);
+  Object.assign(env, ENV);
+  assert.equal((await later.listDocs()).docs.length, 4);
+  // Other variable names work the same way.
+  const named = confluenceSource({ space: SPACE, fetch: fake().fetch, env: { S_V: SITE, E_V: EMAIL, T_V: TOKEN }, siteEnv: 'S_V', emailEnv: 'E_V', tokenEnv: 'T_V' });
+  assert.equal((await named.listDocs()).docs.length, 4);
+  // An invalid space key sends nothing.
+  const g = fake();
+  await assert.rejects(confluenceSource({ space: `${SPACE}&limit=2`, fetch: g.fetch, env: ENV }).listDocs(), (e: Error) => /^refused: --space takes/.test(e.message));
+  assert.equal(g.calls.length, 0);
+});
+
+test('confluence: every failure is worded here, without the token, the site, the space, the body or the fetch error text', async () => {
+  const body = { statusCode: 401, message: `Unauthorized ${MARKER} ${TOKEN} ${EMAIL} ${SITE}` };
+  const message = async (o: Override, scope: 'run' | 'doc') => {
+    const f = fake({ '*': o });
+    try {
+      await source(f).getDoc(ROOT);
+    } catch (e) {
+      assert.ok(e instanceof DocsSourceError);
+      assert.equal(e.scope, scope);
+      holdsNoSecret(e.message, ['Unauthorized']);
+      return e.message;
+    }
+    return assert.fail('expected a failure');
+  };
+  assert.match(await message({ status: 401, body }, 'run'), /refused the credentials \(HTTP 401\)/);
+  assert.match(await message({ status: 403, body }, 'run'), /View permission on the space/);
+  assert.match(await message({ status: 404, body }, 'doc'), /HTTP 404/);
+  assert.match(await message({ status: 429, body }, 'run'), /rate limit.*later/);
+  assert.equal(await message({ status: 500, body }, 'run'), 'Confluence read failed: HTTP 500');
+  assert.equal(await message({ body: `<html>${MARKER}</html>` }, 'doc'), 'Confluence read failed: unexpected response');
+  assert.equal(await message({ body: { ...page(ROOT), version: { number: 'x' } } }, 'doc'), 'Confluence read failed: unexpected response');
+  assert.equal(await message({ throws: new TypeError(`fetch failed for ${TOKEN} at ${SITE}`) }, 'run'), 'Confluence read failed: network error');
+  assert.equal(await message({ throws: Object.assign(new Error('aborted'), { name: 'TimeoutError' }) }, 'run'), 'Confluence read failed: no answer in 20s');
+  // A 404 on the space lookup or the listing is about the run, not one document.
+  await assert.rejects(source(fake({ '*': { status: 404, body } })).listDocs(), (e: Error) => e instanceof DocsSourceError && e.scope === 'run');
+  // A space that is not in the answer.
+  await assert.rejects(source(fake({ '/wiki/api/v2/spaces': { body: { results: [{ id: '1', key: 'OTHER' }] } } })).listDocs(), (e: Error) => /space was not found or is not visible/.test(e.message) && !e.message.includes(SPACE));
+});
+
+test('confluence: a page answer that is missing a field or holds the wrong type is unknown, not empty', async () => {
+  const base = page('9100002') as Record<string, unknown>;
+  const broken: Record<string, unknown>[] = [
+    { ...base, id: '9100003' },
+    { ...base, id: 9100002 },
+    { ...base, status: 'draft' },
+    { ...base, status: undefined },
+    { ...base, title: undefined },
+    { ...base, title: 7 },
+    { ...base, version: undefined },
+    { ...base, version: { number: 1 } },
+    { ...base, version: { number: 1, createdAt: 'yesterday' } },
+    { ...base, version: { number: -1, createdAt: '2026-01-01T00:00:00Z' } },
+    { ...base, body: undefined },
+    { ...base, body: { storage: { representation: 'storage' } } },
+    { ...base, body: { storage: { representation: 'storage', value: '<p>unclosed' } } },
+    { ...base, _links: undefined },
+    { ...base, _links: { base: `https://other.atlassian.net/wiki`, webui: '/x' } },
+    { ...base, _links: { base: `${ORIGIN}/wiki`, webui: 'javascript:alert(1)' } },
+    { ...base, _links: { base: `${ORIGIN}/wiki`, webui: '//example.com/x' } },
+    { ...base, _links: { base: `${ORIGIN}/wiki`, webui: '/a b' } },
+  ];
+  for (const b of broken) {
+    await assert.rejects(source(fake({ '*': { body: b } })).getDoc('9100002'), (e: Error) => e instanceof DocsSourceError && e.scope === 'doc', JSON.stringify(b).slice(0, 80));
+  }
+  // A body that is not in storage representation is kept, but never as whole.
+  const other = await source(fake({ '*': { body: { ...base, body: { storage: { representation: 'view', value: '<p>x</p>' } } } } })).getDoc('9100002');
+  assert.equal(other.truncated, true);
+  const whole = await source().getDoc('9100002');
+  assert.deepEqual({ ...whole, body: undefined }, {
+    id: '9100002', parentId: '9100001', trashed: false, url: `${ORIGIN}/wiki/spaces/${SPACE}/pages/9100002/${MARKER}`, title: `Deploy ${MARKER}`, version: '3', editedAt: '2026-11-02T10:00:00.000Z', body: undefined, truncated: false,
+  });
+  assert.match(whole.body, /^Release day: Tuesday$/m);
+  await assert.rejects(source().getDoc('../spaces'), (e: Error) => e instanceof DocsSourceError && e.scope === 'doc');
+});
+
+// ---- The storage-format converter
+
+test('storage: every supported element converts, and the page counts as whole', () => {
+  const x = [
+    '<ac:structured-macro ac:name="toc" /><h1>Title &amp; more</h1><h3>Small</h3>',
+    '<p>Hello <strong>bold</strong>, <b>b</b>, <em>it</em>, <i>i</i>, <s>gone</s>, <del>d</del>, <u>under</u>, <span>span</span>, <code>a_b</code> and <a href="https://e.example/a(b)">a link</a><br />next line &lt;tag&gt; &#169; &#x263A; &nbsp;x</p>',
+    '<ul><li>one<ul><li>nested</li></ul></li><li><p>two</p></li></ul><ol><li>first</li><li>second</li></ol>',
+    '<table><colgroup><col /></colgroup><tbody><tr><th>K</th><th>V</th></tr><tr><td>a|b</td><td><p>x</p><p>y</p></td></tr></tbody></table>',
+    '<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[echo "<hi>" && ```x```]]></ac:plain-text-body></ac:structured-macro>',
+    '<ac:structured-macro ac:name="noformat"><ac:plain-text-body><![CDATA[plain  text]]></ac:plain-text-body></ac:structured-macro>',
+    '<ac:structured-macro ac:name="warning"><ac:parameter ac:name="title">Heads up</ac:parameter><ac:rich-text-body><p>Owner: Team</p><p>two</p></ac:rich-text-body></ac:structured-macro>',
+    '<ac:task-list><ac:task><ac:task-id>1</ac:task-id><ac:task-status>complete</ac:task-status><ac:task-body>done it</ac:task-body></ac:task><ac:task><ac:task-status>incomplete</ac:task-status><ac:task-body>todo</ac:task-body></ac:task></ac:task-list>',
+    '<p><ac:link><ri:page ri:content-title="Other page" /></ac:link>, <ac:link><ri:page ri:content-title="X" /><ac:plain-text-link-body><![CDATA[shown]]></ac:plain-text-link-body></ac:link> and <ac:image><ri:attachment ri:filename="x.png" /></ac:image></p>',
+    '<blockquote><p>quoted</p></blockquote><hr /><pre>raw  text</pre><!-- a comment --><div><p>in a div</p></div>',
+    '<ac:structured-macro ac:name="anchor"><ac:parameter ac:name="">here</ac:parameter></ac:structured-macro><ac:structured-macro ac:name="children" /><ac:structured-macro ac:name="pagetree" />',
+  ].join('\n');
+  const { markdown, partial } = storageToMarkdown(x);
+  assert.equal(partial, false, markdown);
+  assert.equal(
+    markdown,
+    [
+      '# Title & more',
+      '',
+      '### Small',
+      '',
+      'Hello **bold**, **b**, _it_, _i_, ~~gone~~, ~~d~~, under, span, `a_b` and [a link](https://e.example/a%28b%29)',
+      'next line <tag> © ☺  x',
+      '',
+      '- one\n  - nested\n- two',
+      '',
+      '1. first\n2. second',
+      '',
+      '| K | V |\n| --- | --- |\n| a\\|b | x y |',
+      '',
+      '````bash\necho "<hi>" && ```x```\n````',
+      '',
+      '```\nplain  text\n```',
+      '',
+      '> **Warning: Heads up**\n>\n> Owner: Team\n>\n> two',
+      '',
+      '- [x] done it\n- [ ] todo',
+      '',
+      'Other page, shown and [image]',
+      '',
+      '> quoted',
+      '',
+      '---',
+      '',
+      '```\nraw  text\n```',
+      '',
+      'in a div',
+    ].join('\n'),
+  );
+  assert.deepEqual([...DROPPED_MACROS].sort(), ['anchor', 'children', 'pagetree', 'toc'], 'the dropped list is closed');
+});
+
+test('storage: anything outside the list keeps its text and marks the page partial', () => {
+  const cases = [
+    '<p>a <ac:structured-macro ac:name="jira"><ac:parameter ac:name="key">ZM-1</ac:parameter></ac:structured-macro> b</p>',
+    '<ac:structured-macro ac:name="excerpt-include"><ac:rich-text-body><p>kept text</p></ac:rich-text-body></ac:structured-macro>',
+    '<ac:structured-macro ac:name="include" />',
+    '<ac:adf-extension><p>kept text</p></ac:adf-extension>',
+    '<p><sup>kept text</sup></p>',
+    '<p><time datetime="2026-01-01" /></p>',
+    '<p><ac:emoticon ac:name="smile" /></p>',
+    '<p><ac:link><ri:user ri:account-id="abc" /></ac:link></p>',
+    '<ac:layout><ac:layout-section><ac:layout-cell><p>kept text</p></ac:layout-cell></ac:layout-section></ac:layout>',
+    '<p>&eacute;</p>',
+    '<ac:task-list><ac:task><ac:task-status>odd</ac:task-status><ac:task-body>kept text</ac:task-body></ac:task></ac:task-list>',
+    '<ul><li>x</li><p>kept text</p></ul>',
+    '<table><tr><td>a</td><foo>kept text</foo></tr></table>',
+  ];
+  for (const x of cases) {
+    const r = storageToMarkdown(x);
+    assert.equal(r.partial, true, x);
+    if (x.includes('kept text')) assert.match(r.markdown, /kept text/, x);
+  }
+  assert.doesNotMatch(storageToMarkdown(cases[0]!).markdown, /ZM-1/, 'macro parameters are settings, not text');
+});
+
+test('storage: links are kept only for http, https and mailto; any other href keeps only its text', () => {
+  for (const href of ['https://e.example/x', 'http://e.example', 'mailto:a@e.example', 'HTTPS://E.EXAMPLE']) assert.ok(safeHref(href), href);
+  const unsafe = ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', ' javascript:alert(1)', 'java\tscript:alert(1)', 'java\nscript:x', 'data:text/html,<b>x</b>', 'vbscript:x', 'file:///etc/passwd', '/wiki/spaces/X', '#top', 'https://e.example/a b', '', 'https\u0000://x'];
+  for (const href of unsafe) {
+    assert.equal(safeHref(href), undefined, JSON.stringify(href));
+    const attr = href.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('\t', '&#9;').replaceAll('\n', '&#10;');
+    if (href.includes('\u0000')) continue;
+    const r = storageToMarkdown(`<p><a href="${attr}">click</a></p>`);
+    assert.equal(r.markdown, 'click', href);
+  }
+  assert.equal(storageToMarkdown('<p><a href="&#106;avascript:alert(1)">click</a></p>').markdown, 'click', 'an encoded scheme is decoded before the check');
+});
+
+test('storage: malformed markup, too much input or too deep nesting makes that page unreadable, not empty', () => {
+  const unreadable = (x: string) => assert.throws(() => storageToMarkdown(x), (e: Error) => e instanceof DocsSourceError && e.scope === 'doc', x.slice(0, 60));
+  for (const x of ['<p>unclosed', '<p></div>', '</p>', '<p a=b>x</p>', '<p a="1" a="2">x</p>', '<p a="<">x</p>', 'a & b', '&#0;', '&#xD800;', '&#99999999;', '&;', '&1x;', '< p>x</p>', '<!-- open', '<![CDATA[ open', '<!DOCTYPE html>', '<?xml version="1.0"?>', '<p']) unreadable(x);
+  unreadable('x'.repeat(MAX_STORAGE_CHARS + 1));
+  assert.doesNotThrow(() => storageToMarkdown(`${'<div>'.repeat(MAX_STORAGE_DEPTH)}x${'</div>'.repeat(MAX_STORAGE_DEPTH)}`));
+  unreadable(`${'<div>'.repeat(MAX_STORAGE_DEPTH + 1)}x${'</div>'.repeat(MAX_STORAGE_DEPTH + 1)}`);
+  // Inputs near the size limit that would make a backtracking parser crawl finish quickly.
+  const near = MAX_STORAGE_CHARS - 100;
+  const started = Date.now();
+  for (const x of ['<'.repeat(near), '&'.repeat(near), `<p a="${'x'.repeat(near)}`, `<p${' a="1"'.repeat(near / 8)}>`, `${'<br/>'.repeat(near / 5)}`, `<p>${' \n'.repeat(near / 2)}</p>`, `<ac:structured-macro ac:name="code"><ac:plain-text-body><![CDATA[${'`'.repeat(near - 200)}]]></ac:plain-text-body></ac:structured-macro>`]) {
+    try {
+      storageToMarkdown(x);
+    } catch (e) {
+      assert.ok(e instanceof DocsSourceError);
+    }
+  }
+  assert.ok(Date.now() - started < 10_000, 'bounded work on large input');
+});
+
+// ---- Acceptance: import through the command, with provenance, counts and local ids only
+
+test('cli: --source confluence --space imports a space with provenance; a second run changes nothing; output is counts and local ids only', async () => {
+  const dataDir = join(tmp('cli'), 'db');
+  const imp = await run({ 'data-dir': dataDir });
+  assert.equal(imp.code, EXIT_PARTIAL, imp.text);
+  assert.match(imp.text, /^docs import \(confluence\): 6 listed, 5 added, 0 changed, 0 unchanged, 1 in trash skipped$/m);
+  assert.match(imp.text, /added \(local ids\): 1, 2, 3, 4, 5$/m);
+  assert.match(imp.text, /new, imported in part and marked truncated \(local ids\): 5$/m);
+  const again = await run({ 'data-dir': dataDir });
+  assert.match(again.text, /6 listed, 0 added, 0 changed, 4 unchanged, 1 in trash skipped$/m);
+  assert.match(again.text, /kept as stored, the new read was partial \(local ids\): 5$/m);
+  const rooted = await run({ 'data-dir': dataDir, root: ROOT });
+  assert.match(rooted.text, /6 listed, 0 added, 0 changed, 3 unchanged, 0 in trash skipped, 2 outside the root$/m);
+  for (const r of [imp, again, rooted]) holdsNoSecret(r.text, ['Handbook', 'Deploy', 'Release day', 'Tuesday', 'example.invalid', 'c2Vjb25k']);
+
+  const db2 = await openEmbedded(dataDir);
+  try {
+    const rows = (await db2.query<Record<string, unknown>>(`SELECT id, path, source, source_id, source_url, source_version, source_edited_at::text AS edited, truncated, title, body FROM sot_docs ORDER BY id`)).rows;
+    assert.deepEqual(rows.map((r) => [r.source, r.source_id, r.path, r.truncated]), [
+      ['confluence', '9100001', 'confluence/9100001', false],
+      ['confluence', '9100002', 'confluence/9100002', false],
+      ['confluence', '9100003', 'confluence/9100003', false],
+      ['confluence', '9100004', 'confluence/9100004', false],
+      ['confluence', '9100005', 'confluence/9100005', true],
+    ]);
+    for (const r of rows) {
+      assert.equal(r.source_url, `${ORIGIN}/wiki/spaces/${SPACE}/pages/${r.source_id as string}/${MARKER}`);
+      assert.match(String(r.source_version), /^[0-9]+$/);
+      assert.ok(r.edited);
+    }
+    assert.match(String(rows[1]!.body), /^Release day: Tuesday$/m);
+    assert.match(String(rows[2]!.body), /^- \[x\] Run the tests$/m);
+    assert.doesNotMatch(String(rows[0]!.body), /toc/);
+  } finally {
+    await db2.close();
+  }
+  assert.deepEqual(globalFetchCalls, []);
+});
+
+test('import: a changed version updates its row in place; an archived page is skipped and never blanks a stored row', async () => {
+  await fresh();
+  await importDocs(db, source(), { now: NOW });
+  const before = await rowsOf();
+  const edited = { ...page('9100002'), version: { number: 9, createdAt: '2026-12-01T00:00:00.000Z' }, body: { storage: { representation: 'storage', value: '<p>Release day: Thursday</p>' } } };
+  const s = await importDocs(db, source(fake({ '/wiki/api/v2/pages/9100002': { body: edited } })), { now: NOW });
+  assert.deepEqual([s.changed, s.added], [[2], []]);
+  const after = await rowsOf();
+  assert.equal(after[1]!.body, 'Release day: Thursday');
+  assert.equal(after[1]!.source_version, '9');
+  assert.deepEqual(after.filter((r) => r.id !== 2), before.filter((r) => r.id !== 2));
+  // A stored page archived later is skipped on read, and its row is kept as it was.
+  const archived = { ...page('9100003'), status: 'archived' };
+  const t = await importDocs(db, source(fake({ '/wiki/api/v2/pages/9100003': { body: archived } })), { now: NOW });
+  assert.equal(t.skippedTrashed, 2);
+  assert.deepEqual((await rowsOf())[2], after[2]);
+  // A listing entry with a status that is not known ends the run with nothing written.
+  await assert.rejects(importDocs(db, source(fake({ [LISTING]: { body: { results: [{ id: '9100001', status: 'historical' }] } } })), { now: NOW }), (e: Error) => e instanceof DocsSourceError && e.scope === 'run');
+  assert.equal(isPartial(t), true, 'the jira page is still partial');
+});
+
+test('cli: failures and bad arguments print nothing private and write nothing', async () => {
+  const dataDir = join(tmp('cli-fail'), 'db');
+  const body = { message: `Unauthorized ${TOKEN} ${MARKER} ${EMAIL}` };
+  const cases: Record<string, Override>[] = [
+    { '*': { status: 401, body } },
+    { '*': { status: 403, body } },
+    { '/wiki/api/v2/spaces': { status: 404, body } },
+    { [LISTING]: { status: 429, body } },
+    { [LISTING]: { status: 500, body } },
+    { [LISTING]: { throws: new TypeError(`fetch failed ${TOKEN} ${SITE}`) } },
+    { [LISTING]: { throws: Object.assign(new Error(`aborted ${SITE}`), { name: 'TimeoutError' }) } },
+    { [LISTING]: { body: `<html>${MARKER}</html>` } },
+    { '/wiki/api/v2/spaces': { status: 302, headers: { Location: `https://example.com/${MARKER}` } } },
+  ];
+  for (const overrides of cases) {
+    const r = await run({ 'data-dir': dataDir }, fake(overrides));
+    assert.equal(r.code, 1, r.text);
+    assert.match(r.text, /^error: Confluence /m);
+    holdsNoSecret(r.text, ['Unauthorized', 'example.com']);
+  }
+  const none = await run({ 'data-dir': dataDir }, fake(), {});
+  assert.match(none.text, /is not set/);
+  assert.equal(none.calls.length, 0);
+
+  const secret = 'pasted-secret-value';
+  const args: [Parameters<typeof docsCommand>[2], RegExp][] = [
+    [{ 'data-dir': dataDir, space: undefined }, /needs --space KEY/],
+    [{ 'data-dir': dataDir, space: `${secret} x` }, /needs --space KEY/],
+    [{ 'data-dir': dataDir, root: secret }, /--root takes a Confluence page id/],
+    [{ 'data-dir': dataDir, 'site-env': secret }, /NAME of an environment variable/],
+    [{ 'data-dir': dataDir, 'email-env': `${secret}@x` }, /NAME of an environment variable/],
+    [{ 'data-dir': dataDir, 'token-env': TOKEN }, /NAME of an environment variable/],
+    [{ 'data-dir': dataDir, source: secret }, /--source takes notion or confluence/],
+    [{ 'data-dir': dataDir, source: 'notion' }, /are for --source confluence/],
+  ];
+  for (const [flags, expected] of args) {
+    const r = await run(flags);
+    assert.equal(r.code, 1);
+    assert.match(r.text, expected);
+    holdsNoSecret(r.text, [secret]);
+    assert.equal(r.calls.length, 0);
+  }
+  const db2 = await openEmbedded(dataDir);
+  try {
+    assert.equal((await db2.query(`SELECT 1 FROM sot_docs`)).rows.length, 0, 'nothing was written by a failed import');
+  } finally {
+    await db2.close();
+  }
+});
+
+// ---- The guide, the source file and the decision record say what was assumed
+
+test('docs: the guide, the source file and the decision record say "community package only, not verified live" and list every assumption', () => {
+  const guide = readFileSync(join(REPO, 'docs', 'docs-connector.md'), 'utf8');
+  const src = readFileSync(join(REPO, 'src', 'docs', 'confluence.ts'), 'utf8');
+  const decisions = readdirSync(join(REPO, 'docs', 'decisions')).filter((f) => /confluence/.test(f));
+  assert.equal(decisions.length, 1);
+  const decision = readFileSync(join(REPO, 'docs', 'decisions', decisions[0]!), 'utf8');
+  for (const text of [guide, src, decision]) assert.match(text, /community package only, not verified live/i);
+  for (const text of [guide, src]) {
+    for (const topic of [/endpoints/i, /site/i, /authentication/i, /space lookup/i, /paging/i, /page object/i, /storage format/i, /root-page narrowing/i, /archived/i, /rate limits/i, /error codes/i, /scopes/i]) assert.match(text, topic);
+  }
+  assert.ok(guide.includes(CONFLUENCE_TOKEN_ENV));
+  assert.match(guide, /## Confluence/);
+  // No message in the source is built from a variable's name or a value the caller passed.
+  assert.doesNotMatch(src, /DocsSourceError\(`[^`]*\$\{(?!TIMEOUT_MS|s\}|VARS|timedOut)/);
+  // Every fixture id is invented.
+  for (const f of readdirSync(FIXTURES).filter((n) => n.startsWith('page-'))) assert.match(f, /^page-91000[0-9]{2}\.json$/);
+});
+
+test('no test in this file reached the network', () => {
+  assert.deepEqual(globalFetchCalls, []);
+});

@@ -1,0 +1,31 @@
+{
+  "id": "9100006",
+  "status": "archived",
+  "title": "Old notes ZEBRA-MARKER-7731",
+  "spaceId": "7731001",
+  "parentId": null,
+  "parentType": null,
+  "position": 0,
+  "authorId": "invented-author",
+  "ownerId": "invented-author",
+  "createdAt": "2025-01-01T00:00:00.000Z",
+  "version": {
+    "createdAt": "2026-11-06T10:00:00.000Z",
+    "message": "",
+    "number": 7,
+    "minorEdit": false,
+    "authorId": "invented-author"
+  },
+  "body": {
+    "storage": {
+      "representation": "storage",
+      "value": "<p>Archived text ZEBRA-MARKER-7731.</p>"
+    }
+  },
+  "_links": {
+    "webui": "/spaces/ZEBRAMARKER7731/pages/9100006/ZEBRA-MARKER-7731",
+    "editui": "/pages/resumedraft.action?draftId=9100006",
+    "tinyui": "/x/AbCd",
+    "base": "https://zebra-marker-7731.atlassian.net/wiki"
+  }
+}

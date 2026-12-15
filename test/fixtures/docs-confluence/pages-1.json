@@ -1,0 +1,80 @@
+{
+  "results": [
+    {
+      "id": "9100001",
+      "status": "current",
+      "title": "Listed ZEBRA-MARKER-7731 9100001",
+      "spaceId": "7731001",
+      "parentId": null,
+      "parentType": null,
+      "position": 0,
+      "authorId": "invented-author",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "version": {
+        "number": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z"
+      },
+      "_links": {
+        "webui": "/spaces/ZEBRA-MARKER-7731/pages/9100001"
+      }
+    },
+    {
+      "id": "9100002",
+      "status": "current",
+      "title": "Listed ZEBRA-MARKER-7731 9100002",
+      "spaceId": "7731001",
+      "parentId": "9100001",
+      "parentType": "page",
+      "position": 0,
+      "authorId": "invented-author",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "version": {
+        "number": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z"
+      },
+      "_links": {
+        "webui": "/spaces/ZEBRA-MARKER-7731/pages/9100002"
+      }
+    },
+    {
+      "id": "9100003",
+      "status": "current",
+      "title": "Listed ZEBRA-MARKER-7731 9100003",
+      "spaceId": "7731001",
+      "parentId": "9100002",
+      "parentType": "page",
+      "position": 0,
+      "authorId": "invented-author",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "version": {
+        "number": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z"
+      },
+      "_links": {
+        "webui": "/spaces/ZEBRA-MARKER-7731/pages/9100003"
+      }
+    },
+    {
+      "id": "9100004",
+      "status": "current",
+      "title": "Listed ZEBRA-MARKER-7731 9100004",
+      "spaceId": "7731001",
+      "parentId": "9100099",
+      "parentType": "folder",
+      "position": 0,
+      "authorId": "invented-author",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "version": {
+        "number": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z"
+      },
+      "_links": {
+        "webui": "/spaces/ZEBRA-MARKER-7731/pages/9100004"
+      }
+    }
+  ],
+  "_links": {
+    "next": "/wiki/api/v2/spaces/7731001/pages?cursor=c2Vjb25kLXBhZ2U%3D&limit=250&status=current",
+    "base": "https://zebra-marker-7731.atlassian.net/wiki"
+  }
+}

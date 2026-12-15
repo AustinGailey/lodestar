@@ -2,7 +2,7 @@ id: OPP-0076
 title: "Docs connector: Confluence as a second docs source"
 type: data-feed
 pillar: existing-systems
-status: scored
+status: done
 summary: "OPP-0021 built the docs connector with Notion as its first source,
   behind the DocsSource interface (src/docs/types.ts). Confluence is the other
   tool named in the original item. Add it as a second implementation of the same
@@ -49,3 +49,15 @@ rationale:
     first connector took 8 with the importer, flags and migration that this one
     reuses. Confidence medium. Evidence: src/docs/notion.ts, src/docs/import.ts,
     test/docs-connector.test.ts, OPP-0021."
+actuals:
+  effort: 5
+  completed_at: "2026-12-15"
+  pr: PENDING
+  notes: "Confluence Cloud source (REST v2, three GET requests with exact query
+    parameters, redirects refused, _links.next never followed as a URL) and a
+    bounded storage-format converter written here, no new dependency. Built from
+    the community package confluence.js 3.3.1 only, not verified live; synthetic
+    fixtures. Decision 0030. No change to the importer, flag rules, types,
+    notion source or schema. Follow-ups: OPP-0097 (verify live), OPP-0098 (Data
+    Center/Server), OPP-0099 (vault). As estimated: the converter and the query
+    allowlist were most of the work."
