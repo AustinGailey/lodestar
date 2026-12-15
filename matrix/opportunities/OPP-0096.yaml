@@ -1,8 +1,9 @@
 id: OPP-0096
-title: "Release gate: --done with no lock and an unseen token records published without verifying"
+title: "Release gate: --done with no lock and an unseen token records published
+  without verifying"
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: "Found while building OPP-0057. Its review made `--done <token>` with
   no lock refuse (exit 1, nothing recorded) a token that already has a
   `releases` row for the app, so a repeated --done after `rollback-failed` or
@@ -25,3 +26,30 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 5
+  time_criticality: 3
+  risk_reduction: 6
+  feasibility: 8
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "A typo or another app's token can no longer write published for a
+    release nobody verified, which a human trusts when reading the gate.
+    Confidence medium. Evidence: reliability/lodestar/gate.py,
+    docs/decisions/0026-release-gate-done-path-and-timeouts.md."
+  time_criticality: "Every app that adopts the gate releases through --done; the
+    case needs a mistyped or wrong token, so it is not daily. Confidence medium.
+    Evidence: reliability/docs/adding-an-app.md."
+  risk_reduction: "Closes the last no-lock path that records a release verdict
+    without running verify. Confidence high. Evidence:
+    reliability/lodestar/gate.py, reliability/tests/test_external.py."
+  feasibility: "One branch in _done plus argument checks; the test that pins
+    today's behaviour is named; a behaviour change of an existing call needs its
+    own decision note. Confidence high. Evidence: reliability/lodestar/gate.py,
+    reliability/tests/test_external.py, reliability/docs/adding-an-app.md."
+  effort: "Small Python change, flip one test and add usage-error tests, a
+    decision note and a compatibility line; OPP-0057 grew from review
+    conditions, which this small change should not repeat. Confidence medium.
+    Evidence: OPP-0057, reliability/lodestar/gate.py,
+    reliability/tests/test_external.py."

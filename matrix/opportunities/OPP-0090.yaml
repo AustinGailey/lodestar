@@ -3,7 +3,7 @@ title: A human's claim is stale to next, claim --steal and the log's stale-claim
   warning, but never to the reaper
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: "From the plan review of OPP-0072. The reaper never treats a claim held
   by a human identity as stale (src/bus/reaper.ts planClaims: people do not
   heartbeat). Three other readers use isStale alone: nextReady
@@ -17,3 +17,28 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 3
+  risk_reduction: 5
+  feasibility: 8
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "One rule for a human's claim across next, claim --steal and the log, so
+    the log and the next list stop contradicting the reaper. Confidence medium.
+    Evidence: src/bus/reaper.ts, src/matrix/next.ts, src/report/report.ts."
+  time_criticality: "At autopilot agents pick from next unattended, so a human's
+    quiet claim is offered again today; claims held by a human are rare (assign
+    and for-human use agents). Confidence medium. Evidence: lodestar.yaml,
+    src/matrix/next.ts."
+  risk_reduction: "Stops an agent being offered, and able to --steal, work a human
+    is doing; --steal still needs the explicit flag, so it is not silent.
+    Confidence medium. Evidence: src/bus/claims.ts, src/bus/reaper.ts."
+  feasibility: "humansOf is already available where each reader runs and report.ts
+    line 159 shows the pattern; the rule needs a short decision. Confidence
+    high. Evidence: src/report/report.ts, src/bus/agents.ts, src/bus/claims.ts."
+  effort: "Pass humans into nextReady, the steal check and the stale warning (and
+    check dispatch/plan.ts and graph.ts), a decision note, tests per reader.
+    Confidence medium. Evidence: src/matrix/next.ts, src/bus/claims.ts,
+    src/dispatch/plan.ts, src/matrix/graph.ts, OPP-0072."

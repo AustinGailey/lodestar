@@ -2,10 +2,10 @@ id: OPP-0093
 title: A presence record with an unreadable role stops fewer commands
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: >-
-  After OPP-0025, one presence record whose role cannot be read (cut short, or no
-  known role) makes every command that depends on a role or on the automation
+  After OPP-0025, one presence record whose role cannot be read (cut short, or
+  no known role) makes every command that depends on a role or on the automation
   level refuse for every agent (next, claim, autonomy, spend, heading, reap),
   because nothing in the file says whether it was a human or a reviewer. That is
   main's reach for a file that does not parse and wider for one that parses
@@ -19,3 +19,28 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 1
+  risk_reduction: 3
+  feasibility: 6
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "Keeps most commands working while a human repairs one damaged presence
+    record; today every role-dependent command refuses for every agent.
+    Confidence medium. Evidence: src/bus/agents.ts, OPP-0025."
+  time_criticality: "Needs a damaged presence record, which only a hand edit or a
+    broken write makes; none seen so far. Confidence medium. Evidence:
+    OPP-0025."
+  risk_reduction: "Shrinks an availability outage, but any narrower rule is a
+    fail-open risk on human and reviewer checks if done wrong. Confidence
+    medium. Evidence: src/bus/agents.ts."
+  feasibility: "rolesOf is one function, but each caller (humansOf, reviewersOf,
+    the automation level, spend, heading, publish) must be shown monotone before
+    it may answer; needs a decision and careful review. Confidence medium.
+    Evidence: src/bus/agents.ts, src/cli.ts."
+  effort: "An analysis of every role-dependent check, a split of rolesOf into
+    strict and partial answers, a decision record, and tests that prove no check
+    loosens; OPP-0025 in the same area ran from 3 to 5. Confidence medium.
+    Evidence: src/bus/agents.ts, OPP-0025."

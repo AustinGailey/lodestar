@@ -2,7 +2,7 @@ id: OPP-0088
 title: Single bus record reads name the malformed file
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: OPP-0025 made the bus list functions skip malformed records. Reads of
   one record by path (the claim in claim, release, assign, recall and authorsOf;
   an agent's own presence record in inbox and mark-read) still throw a bare JSON
@@ -16,3 +16,29 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 4
+  feasibility: 7
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "A human repairing a damaged bus learns which file from the error instead
+    of searching; also one shape check per record kind instead of two.
+    Confidence medium. Evidence: src/bus/claims.ts, src/bus/messages.ts,
+    src/warroom/sources.ts, src/bus/malformed.ts."
+  time_criticality: "Only bites when a record is damaged, and only the CLI writes
+    the bus; no milestone waits on it. Confidence high. Evidence: OPP-0025."
+  risk_reduction: "Shortens recovery from a damaged claim or presence record; the
+    human-takeover rule it must decide touches who may clear a claim. Confidence
+    medium. Evidence: src/bus/claims.ts, OPP-0025."
+  feasibility: "Call sites are known (claims.ts four reads, messages.ts two,
+    agents.ts, review.ts, warroom/commands.ts) and malformed.ts exists to build
+    on; the takeover rule is a decision the plan has to settle. Confidence
+    medium. Evidence: src/bus/claims.ts, src/bus/malformed.ts,
+    src/review/review.ts, src/warroom/commands.ts."
+  effort: "About ten read sites, a fold of the Observatory's tolerant readers and
+    a takeover decision; OPP-0025 in the same code was scored 3 and took 5 after
+    review rounds. Confidence medium. Evidence: OPP-0025,
+    src/warroom/sources.ts, src/bus/claims.ts."

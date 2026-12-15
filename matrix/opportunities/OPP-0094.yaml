@@ -2,7 +2,7 @@ id: OPP-0094
 title: Observatory and report show the review gate as the CLI computes it
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: >-
   The CLI's review gate (gateOf in src/review/review.ts) keeps a PR at PENDING
   while any review record under its directory is unreadable. The Observatory
@@ -18,3 +18,27 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 2
+  risk_reduction: 3
+  feasibility: 9
+  effort: 2
+  toil_hours_per_week: 0
+rationale:
+  value: "The Observatory and report stop showing a PR as approved while the CLI
+    keeps it pending; a human reads the same state everywhere. Confidence high.
+    Evidence: src/review/review.ts, src/warroom/model.ts, src/report/report.ts."
+  time_criticality: "Only differs while a review record is unreadable; merges
+    already go through gateOf. Confidence high. Evidence:
+    src/warroom/commands.ts."
+  risk_reduction: "A human could act on a wrong 'approved' on the page; no check
+    reads the display, so nothing merges wrongly. Confidence high. Evidence:
+    src/review/review.ts."
+  feasibility: "gateOf already holds the pending override; extracting it and
+    applying it where model.ts and report.ts call evaluate is direct. Confidence
+    high. Evidence: src/review/review.ts, src/warroom/model.ts,
+    src/report/report.ts, src/warroom/sources.ts."
+  effort: "Extract the skipped-record override from gateOf, carry the skipped list
+    into PrState, use it in two places, tests for each. Confidence medium.
+    Evidence: src/review/review.ts, src/warroom/sources.ts."
