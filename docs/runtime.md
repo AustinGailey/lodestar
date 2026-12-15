@@ -1,7 +1,7 @@
 # The agent runtime: Buddies, skills and governed tool calls
 
 `src/runtime/` runs a Buddy: a model with a small set of tools, where every tool call passes a
-governance check. Design choices are in [decision 0014](decisions/0014-agent-runtime-harness.md).
+governance check. Design choices are in [decision 0016](decisions/0016-agent-runtime-harness.md).
 
 ```
 model (driver) --tool call--> dispatcher: before() -> MCP callTool -> after() --result--> model

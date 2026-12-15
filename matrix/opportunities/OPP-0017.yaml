@@ -28,4 +28,4 @@ actuals:
     driver and a Claude Agent SDK driver, skills as MCP tools over an in-memory pair, the echo Buddy.
     The SDK is an optional peer (exact pin, dynamic import), so the SDK path is covered offline by a
     stand-in module and has not been run against a real model: the smoke run in docs/runtime.md is manual
-    (decision 0014). Follow-up: OPP-0068."
+    (decision 0016). Follow-up: OPP-0068."

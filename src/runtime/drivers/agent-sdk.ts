@@ -1,7 +1,7 @@
 /**
  * The Claude Agent SDK driver: a real model behind the same dispatcher as the scripted driver.
  *
- * The SDK is an optional peer dependency (decision 0014). Nothing here imports it statically:
+ * The SDK is an optional peer dependency (decision 0016). Nothing here imports it statically:
  * `createAgentSdkDriver` loads it with a dynamic import and fails with the install command when it
  * is absent, so `npm ci && npm run check` work without it. The types below are the small part of
  * the SDK's surface this file uses, written out locally and checked against the published typings

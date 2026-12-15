@@ -1,4 +1,4 @@
-# 0014: Agent runtime: skills are MCP tools, one governance dispatcher, the Agent SDK is an optional peer
+# 0016: Agent runtime: skills are MCP tools, one governance dispatcher, the Agent SDK is an optional peer
 
 - **Status:** accepted
 - **Date:** 2026-12-15
