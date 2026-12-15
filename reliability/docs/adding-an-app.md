@@ -201,6 +201,8 @@ recorded, and the command that was running carries on in its own session.
   exited 0, and it takes as long as verify and rollback take. With none configured, its output, verdict and exit
   code are unchanged.
 - When the outside publish failed, call `--abort <token>`, not `--done`: `--done` says "it went out".
+- A `--done <token>` whose token already has a verdict (a re-run CI step, say) now exits 1 and records nothing; it
+  used to record `published` again, which hid a still-live failed release from Needs you. Take a new `GO` instead.
 - A `--verify` or `--rollback` flag given on the first call must be repeated on `--done` (or moved to app.json).
 - New default limits: a publish over 3600 s, a verify attempt over 600 s or a rollback over 900 s is now killed and
   counts as failed. Raise the limit for a slower command.
@@ -209,7 +211,7 @@ recorded, and the command that was running carries on in its own session.
 - The gate now exits 143 or 129 with a verdict on SIGTERM or SIGHUP, and 124 for a publish that timed out.
 - The first call prints two more kinds of line before its last line: the limit when a command starts, and an `INFO:`
   line on the `GO` path when verify is configured (it replaces the old `WARNING:`). The paste-ready `--done` line now
-  quotes the note for the shell.
+  quotes the note for the shell, and its version placeholder is `VERSION`.
 
 **A GitHub Actions sketch** (generic; put your own deploy, health and rollback commands in):
 ```yaml

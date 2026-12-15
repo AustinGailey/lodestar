@@ -512,7 +512,7 @@ class External(unittest.TestCase):
 
     def test_done_without_a_verify_command_is_exactly_as_before(self):
         token, r = self.go()
-        self.assertEqual(r.stdout, "GO %s  (lock held; publish now, then: lodestar release shop --done %s --version <published version> --note 'a note')\n" % (token, token))
+        self.assertEqual(r.stdout, "GO %s  (lock held; publish now, then: lodestar release shop --done %s --version VERSION --note 'a note')\n" % (token, token))
         r = self.cli("release", "shop", "--who", "ci", "--done", token, "--version", "1")
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         self.assertEqual(r.stdout, "Map snapshot written: %s\n" % os.path.join(self.home, "map", "shop.json"))
@@ -534,13 +534,38 @@ class External(unittest.TestCase):
         self.assertEqual(self.done(token).returncode, 0)
         with open(self.path("verified")) as f:
             self.assertEqual(f.read().split(), ["ran"])
-        # A second --done after the first finished finds no lock. As before this change, that is recorded as
-        # `published` without running anything (OPP-0096 asks whether it should be refused instead).
+        # A second --done after the first finished finds no lock, but the token already has a verdict: refused,
+        # nothing run, nothing recorded.
+        before = self.releases()
         r = self.done(token)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("this token already finished: published at ", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
         with open(self.path("verified")) as f:
             self.assertEqual(f.read().split(), ["ran"])                         # verify did not run a second time
-        self.assertEqual(self.releases()[-1], ("published", {"token": token}))
+        self.assertEqual(self.releases(), before)
+
+    def test_repeat_done_after_exit_4_keeps_the_needs_you_item(self):
+        self.configure(verify="false", rollback="exit 7")
+        token, _ = self.go()
+        self.assertEqual(self.done(token).returncode, 4)
+        before = self.releases()
+        card = lambda: [(x["app"], x["journey"]) for x in json.loads(self.cli("needs-you", "--json").stdout)["items"]]
+        self.assertEqual(card(), [("shop", "release")])
+        r = self.done(token)                                                    # e.g. CI re-runs the failed step
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)     # one line
+        self.assertIn("this token already finished: rollback-failed at ", r.stderr)
+        self.assertEqual(self.releases(), before)                              # nothing recorded
+        self.assertEqual(card(), [("shop", "release")])                        # the still-live failure stays in front of a person
+        self.assertFalse(self.locked())
+
+    def test_done_for_a_token_never_seen_without_a_lock_is_as_before(self):
+        self.configure(verify="touch verified")
+        r = self.done("abc123")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.releases(), [("published", {"token": "abc123"})])
+        self.assertFalse(os.path.exists(self.path("verified")))               # nothing is run
 
     def test_done_needs_the_app_to_load(self):
         self.configure(verify="touch verified")
@@ -941,7 +966,8 @@ print("RC", gate.release("shop", "ci", "n", cmd=["touch", "published"]), os.path
         self.assertEqual(len(lines), 1)                                         # GO is one line whatever the note holds
         self.assertNotRegex(lines[0], "[\x00-\x1f\x7f-\x9f  ‪-‮]")
         words = shlex.split(lines[0][lines[0].index("lodestar release"):].rstrip(")"))
-        self.assertEqual(words[:7], ["lodestar", "release", "shop", "--done", token, "--version", "<published"])
+        self.assertEqual(words[:7], ["lodestar", "release", "shop", "--done", token, "--version", "VERSION"])
+        self.assertEqual(words[7], "--note")                                    # the placeholder is one plain word
         self.assertEqual(words[-2], "--note")                                   # the whole note is one shell word: nothing in it runs
         self.assertTrue(words[-1].startswith("1.9 fix second line"))
         self.assertIn("$(touch injected)", words[-1])

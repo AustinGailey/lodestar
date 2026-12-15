@@ -580,6 +580,20 @@ def stuck(app):
         return dict(r, detail={})
 
 
+def token_verdict(app, token):
+    """the app's latest releases row whose detail.token is `token` -> {verdict, at}, else None."""
+    with store.db() as c:
+        rows = c.execute("select verdict, at, detail from releases where app=? order by at desc, rowid desc", (app,)).fetchall()
+    for r in rows:
+        try:
+            d = json.loads(r["detail"] or "{}")
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("token") == token:
+            return {"verdict": r["verdict"], "at": r["at"]}
+    return None
+
+
 # ---- settings, checked before anything is locked or published
 def settings(rel, verify, rollback, attempts, wait):
     """check the verify settings before anything is locked or published -> (verify, rollback, attempts, wait).
@@ -819,7 +833,12 @@ def _done(app, who, note, version, token, verify, rollback, attempts, wait, publ
     o = owner(app)
     if o and (who or (L or {}).get("who")) != o.get("who"):
         raise SystemExit("release refused: %s is owned by %s; --done/--abort need --who %s" % (one_line(app, 80), one_line(o.get("who"), 80), one_line(o.get("who"), 80)))
-    if L is None:   # no lock at all: as before this is recorded as published; nothing is run
+    if L is None:   # no lock at all
+        seen = token_verdict(app, token)
+        if seen is not None:   # this token already finished (a repeated --done, e.g. a re-run CI step): never overwrite it
+            raise SystemExit("release --done refused: this token already finished: %s at %s. Nothing was run or recorded. A new "
+                             "release needs a new GO." % (one_line(seen["verdict"], 40), one_line(seen["at"], 40)))
+        # a token never seen: as before this is recorded as published; nothing is run
         record(app, who, version, note or "", "published", {"token": token})
         snapshot(app)
         return 0
@@ -929,7 +948,7 @@ def _release(app, who, note, version, cmd, force_reason, verify, rollback, attem
             print("INFO: %s%s" % ("verify (and rollback, if verify fails) will run when you call `--done %s`; that call then exits 0, 3 (rolled "
                                   "back) or 4 (still live)." % token if verify else "no verify command is set, so `--done %s` will check nothing." % token,
                                   " Repeat %s on that call: a command given as a flag is not stored." % " and ".join("--" + n for n in flags) if flags else ""), flush=True)
-        print("GO %s  (lock held; publish now, then: lodestar release %s --done %s --version <published version> --note %s)"
+        print("GO %s  (lock held; publish now, then: lodestar release %s --done %s --version VERSION --note %s)"
               % (token, shlex.quote(one_line(app, 80)), token, shlex.quote(one_line(note, 300))))
         return 0
     except BaseException:  # a crash mid-gate never leaves the lane locked

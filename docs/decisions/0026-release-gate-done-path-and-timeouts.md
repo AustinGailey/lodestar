@@ -21,6 +21,8 @@ verdict and the lock still held. The gate is Python (`reliability/lodestar/gate.
    it when the caller says the publish went out. Verdicts (`published`, `rolled-back`, `rollback-failed`,
    `verify-failed`), exit codes (0, 3, 4), the detail shape and so the Needs-you item are the same on both paths.
 2. **What `--done <token>` does, in order.** Load the app (it needs the app's `release` settings); owner check;
+   with no lock at all, refuse (exit 1, nothing run or recorded, one line naming the earlier verdict and its time) a
+   token that already has a `releases` row for this app, and record `published` as before for a token never seen;
    compare the token with the lock without removing it; refuse a lock that has not printed `GO`; check the settings;
    with no verify command, record `published` and exit 0 exactly as before; otherwise take the marker, compare the
    token again, and finish. Any refusal is exit 1 with nothing run and the lock kept.
@@ -120,8 +122,12 @@ verdict and the lock still held. The gate is Python (`reliability/lodestar/gate.
   them apart.
 - A `--done` killed with SIGKILL mid-verify leaves its marker and the lock; `--abort <token>` clears both, and the
   release then has an `aborted` row and no verdict. Someone has to check what is live.
-- `--done` for an app with no lock at all still records `published` without running anything, as it did before this
-  change. That is outside this item's plan and is filed as OPP-0096.
+- A repeated `--done` (a CI step re-run after exit 3 or 4, say) finds no lock and a row for its token, and is refused
+  with exit 1 and nothing recorded. Without this, it recorded `published` and so cleared the Needs-you item of a
+  release that was still live. Found in review; the plan's "no lock: as today" still holds for a token never seen.
+- `--done` for an app with no lock and a token never seen (one typed after an `--abort` is not one of these: the
+  `aborted` row has the token) still records `published` without running anything, as before. Refusing that too, and
+  making `--done` / `--abort` without a token a usage error, is filed as OPP-0096.
 
 ## Open to the human
 The reviewer's defaults, used here: verify limit 600 s per attempt (the command check runner's default); no
