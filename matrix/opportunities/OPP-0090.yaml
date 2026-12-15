@@ -54,5 +54,5 @@ rationale:
 actuals:
   effort: 3
   completed_at: '2026-12-15'
-  pr: PR_URL
+  pr: https://github.com/AustinGailey/lodestar/pull/43
   notes: "isStaleFor(claim, humans, now) in src/bus/claims.ts, humans required; claim() refuses a human's claim with or without --steal, reading humansOf from its own transaction view, with a message that names neither --steal nor release --force. next, dispatch plan and sweep, the report (incident line, stale warning, in-progress, next up), status/rank/graph markers, score's question holder, the Course panel picks and the reaper all use it. Decision 0043; one line in docs/collaboration.md and docs/incidents.md. Tests in test/human-claims.test.ts (CLI exit and unchanged bus tip included). Candidates filed: OPP-0104 (release --force of a human's claim needs a human), OPP-0105 (Observatory), OPP-0106 (Matrix dashboard). Plan approved with seven conditions; all met."
