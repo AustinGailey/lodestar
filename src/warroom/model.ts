@@ -130,24 +130,43 @@ export function postGateInfo(p: QueuedPost, config: PublishConfig | undefined, c
 }
 
 /**
+ * Why `me` cannot give commands from the page, or undefined when it can: the identity must be
+ * registered as a human on the bus. `verb` words the reason ("decide" for posts, "act" otherwise).
+ * Advisory: LiveCommander checks the same rule against a fresh bus read on every command.
+ */
+export function humanBlock(me: Agent | null, humans: string[] | undefined, humansError: string | undefined, verb = 'act'): string | undefined {
+  if (!me) return undefined;
+  if (humansError !== undefined) return `Can't ${verb} here: who is a registered human can't be read (${oneLine(humansError, 160)})`;
+  if (!humans || isHumanActor(me, new Set(humans))) return undefined;
+  const id = oneLine(me.id, POST_TEXT_MAX.by);
+  return me.role === 'human'
+    ? verb === 'decide'
+      ? `Can't decide here: ${id} declares the human role but is not registered as a human on the bus (lodestar hello --role human).`
+      : `Can't act here: ${id} declares the human role but is not registered as a human on the bus. The human registers with: lodestar hello --role human --id ${id}`
+    : `Can't ${verb} here: ${id} is not a human identity.`;
+}
+
+/**
  * Why `me` cannot decide posts from the page, or undefined when it can. The same rule as
  * `posts approve|reject` (a registered human identity); the server checks again on every command.
  */
 export function publishBlock(me: Agent | null, humans: string[] | undefined, humansError: string | undefined): string | undefined {
-  if (!me) return undefined;
-  if (humansError !== undefined) return `Can't decide here: who is a registered human can't be read (${oneLine(humansError, 160)})`;
-  if (!humans || isHumanActor(me, new Set(humans))) return undefined;
-  const id = oneLine(me.id, POST_TEXT_MAX.by);
-  return me.role === 'human'
-    ? `Can't decide here: ${id} declares the human role but is not registered as a human on the bus (lodestar hello --role human).`
-    : `Can't decide here: ${id} is not a human identity.`;
+  return humanBlock(me, humans, humansError, 'decide');
 }
 
 export function buildSnapshot(input: WarInput): Snapshot {
   const now = input.now;
   const iso = new Date(now).toISOString();
   const canCommand = input.mode !== 'snapshot' && input.me?.role === 'human';
-  const act = (a: Action): Action => (canCommand ? a : { ...a, disabled: a.disabled ?? 'read-only view' });
+  // Every command needs a registered human identity (OPP-0100). The reason comes first, over an
+  // action's own; the post decisions keep their own wording (publishBlock, below).
+  const commandBlock = canCommand ? humanBlock(input.me, input.humans, input.humansError) : undefined;
+  const act = (a: Action): Action =>
+    !canCommand
+      ? { ...a, disabled: a.disabled ?? 'read-only view' }
+      : commandBlock && a.cmd !== 'approve-post' && a.cmd !== 'reject-post'
+        ? { ...a, disabled: commandBlock }
+        : a;
 
   // ── items ────────────────────────────────────────────────────────────────
   const claimByOpp = new Map(input.claims.map((c) => [c.opp, c]));
@@ -627,6 +646,7 @@ export function buildSnapshot(input: WarInput): Snapshot {
     source: input.source,
     me: input.me,
     canCommand,
+    ...(commandBlock ? { commandBlock } : {}),
     project: { id: projectId, name, venture: ventureName, categories, star },
     sky: { ventures: ventures.filter((v) => v.projects.length) },
     theaters,
