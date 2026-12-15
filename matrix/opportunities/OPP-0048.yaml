@@ -35,8 +35,9 @@ acceptance:
 actuals:
   effort: 8
   completed_at: "2026-12-15"
+  pr: "https://github.com/AustinGailey/lodestar/pull/14"
   notes: "Qualified ids are a reference form for depends_on only; the index lives outside the repo
     (--index, LODESTAR_INDEX, ~/.lodestar/index.yaml). Resolution fails closed and fetches into a
-    throwaway bare repo. Took migration 0004 and decision 0018 because an open PR already holds
-    0003 and 0017. Smaller than estimated: readiness already blocked on any dependency it could
-    not find, so unwired callers were safe without changes."
+    throwaway bare repo. Took migration 0004 and decision 0021, the numbers no open PR held.
+    Smaller than estimated: readiness already blocked on any dependency it could not find, so
+    unwired callers were safe without changes."

@@ -1,4 +1,4 @@
--- 0004: a dependency may name an item in another project (decision 0018).
+-- 0004: a dependency may name an item in another project (decision 0021).
 --
 -- `depends_on` in an opportunity file now accepts `project/OPP-NNNN` beside `OPP-NNNN`. Such an
 -- item has no row here, so the foreign key from opportunity_deps.depends_on to opportunities (id)

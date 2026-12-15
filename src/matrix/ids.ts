@@ -1,5 +1,5 @@
 /**
- * Item references (decision 0018). An item's own id is always `OPP-NNNN`. A reference to an item
+ * Item references (decision 0021). An item's own id is always `OPP-NNNN`. A reference to an item
  * in another project of the portfolio index is `project/OPP-NNNN`; only `depends_on` accepts it.
  */
 

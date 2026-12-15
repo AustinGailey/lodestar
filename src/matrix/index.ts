@@ -1,5 +1,5 @@
 /**
- * The portfolio index (decision 0018, docs/portfolio.md): one YAML file listing the projects of a
+ * The portfolio index (decision 0021, docs/portfolio.md): one YAML file listing the projects of a
  * portfolio and where each one's matrix lives, so `depends_on` can name an item in another repo.
  *
  * The file is never part of this repo. It is found from outside: `--index FILE`, then

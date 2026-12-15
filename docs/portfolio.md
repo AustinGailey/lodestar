@@ -1,7 +1,7 @@
 # Depending on another project: qualified ids and the portfolio index
 
 An item can wait for an item in another Lodestar repo. The design and its reasons are in
-[decision 0018](decisions/0018-project-qualified-ids-and-portfolio-index.md); this is the how-to.
+[decision 0021](decisions/0021-project-qualified-ids-and-portfolio-index.md); this is the how-to.
 
 ## 1. Write the dependency
 

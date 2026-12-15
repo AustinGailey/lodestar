@@ -1,5 +1,5 @@
 /**
- * Resolving cross-repo dependencies (decision 0018, docs/portfolio.md): for every
+ * Resolving cross-repo dependencies (decision 0021, docs/portfolio.md): for every
  * `project/OPP-NNNN` in a `depends_on`, read that item from the project's own repo and say whether
  * it is done.
  *

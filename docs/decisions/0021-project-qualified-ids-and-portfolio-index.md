@@ -1,4 +1,4 @@
-# 0018: Project-qualified item ids, cross-repo `depends_on` and a portfolio index kept outside the repo
+# 0021: Project-qualified item ids, cross-repo `depends_on` and a portfolio index kept outside the repo
 
 - **Status:** accepted
 - **Date:** 2026-12-15
