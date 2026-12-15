@@ -2,7 +2,7 @@ id: OPP-0050
 title: Spend line per project in the report and a weekly cap that pauses pickup
 type: build
 pillar: governance
-status: scored
+status: done
 summary: Nothing shows what the agents cost. The report has no spend line and no agent run respects
   a budget, so a project on autopilot can spend without limit and the human cannot compare cost with
   what shipped. Add `lodestar spend record` so a session, or the dispatcher, logs what a run cost to
@@ -35,3 +35,10 @@ acceptance:
   - Claims already held, reviews and merges continue while paused
   - Only a human identity can raise the cap or lift the pause, and the report says when a project is
     paused
+actuals:
+  effort: 5
+  completed_at: 2026-12-15
+  notes: New src/bus/spend.ts (immutable spend records, human-only spend-control records, weekly
+    status), `lodestar spend record|show|cap|resume`, the pause wired into next, claim (with
+    --steal), quick and `autonomy check work`, a Spend section in the report, docs and tests. A human
+    order does not lift the pause; invalid settings and unreadable records pause pickup.

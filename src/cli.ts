@@ -28,6 +28,7 @@ import { githubIssues } from './sync/github-issues.ts';
 import { applySync, duplicates, planSync } from './sync/tracker.ts';
 import { AGENT_MODES, PILLARS, THEATERS, TYPES, type Theater } from './matrix/schema.ts';
 import { logEvent, SEVERITIES, type Severity } from './bus/events.ts';
+import { Cap, UNITS, describeCap, describeTotals, fileCap, liftPause, pickupVerdict, recordSpend, setCap, spendStatus, type SpendStatus, type Unit } from './bus/spend.ts';
 import { decidePost, DuplicateRef, kindOf, listPosts, markPublished, queuePost, recordLegal, type QueuedPost } from './bus/posts.ts';
 import { adapterFor, loadPublishConfig } from './publish/config.ts';
 import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, legalRecordVerdict, legalState, scheduleProblem, stuckPosts } from './publish/rules.ts';
@@ -115,6 +116,14 @@ Heading (docs/autonomy.md): the direction a human sets; where select is auto, ag
   heading set [--note TEXT] [--pillar A,B] [--theater A,B] [--type A,B] [--milestone A,B]
               [--include OPP,OPP] [--exclude OPP,OPP] [--max-effort N]   Human only. Replaces the heading
   heading clear                    Human only. Back to lodestar.yaml's heading (or none)
+
+Spend (docs/autonomy.md): what the runs cost, and the weekly cap that pauses pickup
+  spend [show]                     This week's spend, the cap, and whether pickup is paused
+  spend record --amount N --unit <${UNITS.join('|')}> [--opp OPP] [--note N]
+                                   Report what a run cost (self-reported; any registered identity)
+  spend cap N [--unit U]           Human only. Set the weekly cap on the bus (overrides lodestar.yaml's \`spend:\` key)
+  spend cap --clear                Human only. Back to lodestar.yaml's cap (or none)
+  spend resume                     Human only. Lift the pause for the rest of this week (ISO week, UTC)
 
 ${PRIVACY_HELP}
 
@@ -302,6 +311,12 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
       switch (check) {
         case 'work':
           v = workVerdict(policy, agent, { opp: flags.opp as string | undefined, messages: flags.opp ? thread(view, flags.opp as string) : [], humans });
+          // The spend cap pauses pickup whatever the level says, and an order does not lift it.
+          if (v.ok) {
+            const holds = flags.opp ? listClaims(view).some((c) => c.opp === flags.opp && c.agent === agent.id) : false;
+            const pickup = pickupVerdict(spendStatus(repo, view, humans), agent, { holds });
+            if (!pickup.ok) v = pickup;
+          }
           break;
         case 'select': {
           v = selectVerdict(policy);
@@ -398,6 +413,76 @@ async function heading(repo: string, sub: string | undefined, flags: Record<stri
   }
 }
 
+function spendLines(s: SpendStatus): string[] {
+  const cap = s.cap
+    ? `${describeCap(s.cap)} (${s.capSource === 'bus' ? `set by ${s.capSetBy} at ${s.capSetAt}` : `from ${CONFIG_FILE}`})`
+    : `none set (a \`spend:\` key in ${CONFIG_FILE}, or \`lodestar spend cap N\` as a human)`;
+  return [
+    `spend this week (from ${s.weekStart.slice(0, 10)}, UTC): ${describeTotals(s.spent)}`,
+    `  weekly cap: ${cap}`,
+    ...(s.lift ? [`  pause lifted by ${s.lift.by} at ${s.lift.at}; ${describeTotals(s.lift.spentSince)} spent since`] : []),
+    s.paused ? `  PAUSED: ${s.reason}` : `  pickup is open: ${s.reason}`,
+  ];
+}
+
+async function spend(repo: string, sub: string | undefined, positionals: string[], flags: Record<string, string | boolean | undefined>) {
+  const show = (view: BusView | null) => console.log(spendLines(spendStatus(repo, view, humansOf(view))).join('\n'));
+  const unitOf = (fallback?: Unit): Unit => {
+    const unit = (flags.unit as string | undefined) ?? fallback ?? fail(`--unit is required: ${UNITS.join(' or ')}`);
+    if (!(UNITS as readonly string[]).includes(unit)) fail(`--unit must be one of: ${UNITS.join(', ')}`);
+    return unit as Unit;
+  };
+  const amountOf = (raw: string | boolean | undefined, what: string): number => {
+    const n = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+    if (!(Number.isFinite(n) && n > 0)) fail(`${what} takes a number above 0`);
+    return n;
+  };
+  switch (sub ?? 'show') {
+    case 'show':
+      return show(tryBus(repo));
+    case 'record': {
+      const agent = requireAgent(repo);
+      const amount = amountOf(flags.amount, '--amount');
+      const unit = unitOf();
+      const opp = flags.opp as string | undefined;
+      if (opp !== undefined && !/^OPP-\d{4}$/.test(opp)) fail('--opp must look like OPP-0001');
+      if (unit === 'tokens' && !Number.isInteger(amount)) fail('a token count is a whole number');
+      const r = recordSpend(repo, agent, { amount, unit, opp, note: flags.note as string | undefined });
+      console.log(`recorded ${describeTotals({ [r.unit]: r.amount })}${r.opp ? ` on ${r.opp}` : ''} from ${r.from}`);
+      const view = fetchBus(repo);
+      const s = spendStatus(repo, view, humansOf(view));
+      if (s.paused) console.log(`PAUSED: ${s.reason}`);
+      return;
+    }
+    case 'cap': {
+      // Raising or removing the cap is a human's call: no agent identity gets past this line.
+      const agent = requireAgent(repo);
+      if (agent.role !== 'human') fail('only a human can set the spend cap. Ask the human; an agent never raises or removes it.');
+      if (flags.clear) {
+        if (positionals.length) fail('spend cap takes an amount or --clear, not both');
+        setCap(repo, agent, null);
+      } else {
+        const parsed = Cap.safeParse({ weekly_cap: amountOf(positionals[0], 'spend cap'), unit: unitOf('usd') });
+        if (!parsed.success) fail(`cap is invalid: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
+        setCap(repo, agent, parsed.data);
+      }
+      return show(fetchBus(repo));
+    }
+    case 'resume': {
+      const agent = requireAgent(repo);
+      if (agent.role !== 'human') fail('only a human can lift the spend pause. Ask the human; work already claimed continues meanwhile.');
+      const view = fetchBus(repo);
+      const before = spendStatus(repo, view, humansOf(view));
+      if (!before.paused) fail(`pickup is not paused (${before.reason})`);
+      if (!before.liftable) fail(`${before.problem ?? before.reason}: a lift cannot stand in for settings that cannot be read`);
+      liftPause(repo, agent);
+      return show(fetchBus(repo));
+    }
+    default:
+      fail('spend subcommands: show, record, cap, resume');
+  }
+}
+
 async function main(argv: string[]) {
   const [command, ...rest] = argv;
   if (!command || command === 'help' || command === '--help') return console.log(HELP);
@@ -486,6 +571,9 @@ async function main(argv: string[]) {
       'count-only': { type: 'boolean' },
       weeks: { type: 'string' },
       estimate: { type: 'string' },
+      amount: { type: 'string' },
+      unit: { type: 'string' },
+      clear: { type: 'boolean' },
     },
   });
 
@@ -496,6 +584,11 @@ async function main(argv: string[]) {
       try {
         const h = fileHeading(repo);
         if (h) for (const id of unknownIds(h, opportunities.map((o) => o.id))) errors.push(`lodestar.yaml: heading names ${id}, which is not in the matrix`);
+      } catch (e) {
+        errors.push((e as Error).message);
+      }
+      try {
+        fileCap(repo);
       } catch (e) {
         errors.push((e as Error).message);
       }
@@ -564,6 +657,12 @@ async function main(argv: string[]) {
       const policy = currentPolicy(repo, view, humans);
       const selectAuto = policy.checks.select === 'auto';
       const current = currentHeading(repo, view, humans);
+      // The weekly spend cap pauses pickup: an agent is offered nothing while it is reached.
+      const me = currentAgent(repo);
+      const spend = spendStatus(repo, view, humans);
+      const pickup = pickupVerdict(spend, me ?? { role: 'builder' });
+      if (!pickup.ok) return console.log(`PAUSED: ${pickup.reason}`);
+      if (spend.paused) console.log(`PAUSED for agents: ${spend.reason}`);
       const ready = nextReady(matrixOrDie(repo), listClaims(view), { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading });
       if (selectAuto) console.log(describeHeading(current));
       if (!ready.length) {
@@ -617,8 +716,12 @@ async function main(argv: string[]) {
       // The same work check as `claim`, before anything is written. A quick item is new, so no human
       // `order` can name it yet: where a human assigns work, the human creates the item and orders it.
       const humans = humansOf(view);
-      const work = workVerdict(currentPolicy(repo, view, humans), currentAgent(repo) ?? { id: 'unregistered', role: 'builder' }, { humans });
+      const who = currentAgent(repo) ?? { id: 'unregistered', role: 'builder' as const };
+      const work = workVerdict(currentPolicy(repo, view, humans), who, { humans });
       if (!work.ok) fail(`${work.reason} \`quick\` cannot take work on its own here: ask the human to create the item and send you an \`order\` for it, then \`lodestar claim\` it.`);
+      // A quick item is a pickup like any other, so the spend pause stops it too.
+      const pickup = pickupVerdict(spendStatus(repo, view, humans), who);
+      if (!pickup.ok) fail(pickup.reason);
       const { agent, registered } = ensureRegistered(repo, view);
       if (registered) console.log(`registered ${agent.id} (${agent.role})`);
       const id = reserveId(repo, agent, known, what.split('\n')[0]!);
@@ -685,6 +788,11 @@ async function main(argv: string[]) {
       const policy = currentPolicy(repo, view, humans);
       const work = workVerdict(policy, agent, { opp: oppId, messages: view ? thread(view, oppId) : [], humans });
       if (!work.ok && !forHuman) fail(work.reason);
+      // The weekly spend cap: no new self-claim while pickup is paused, `--steal` included. A claim
+      // this agent already holds is a heartbeat, and stays allowed.
+      const holds = view ? listClaims(view).some((c) => c.opp === oppId && c.agent === agent.id) : false;
+      const pickup = pickupVerdict(spendStatus(repo, view, humans), agent, { holds, forHuman });
+      if (!pickup.ok) fail(pickup.reason);
       const planMode = policy.checks.plan;
       const c = claim(repo, agent, oppId, branchFor(oppId, opp.title), { steal: flags.steal, note: flags.note, forHuman });
       console.log(`claimed ${c.opp}. Work on branch: ${c.branch}`);
@@ -810,7 +918,7 @@ async function main(argv: string[]) {
             // not a git checkout, or the file is not committed yet: the report says where, not when
           }
         }
-        reports.push(buildReport(input, currentPolicy(path, view, humans), humans, { days, heading }));
+        reports.push(buildReport(input, currentPolicy(path, view, humans), humans, { days, heading, spend: spendStatus(path, view, humans, input.now) }));
       }
       const text = flags.json ? JSON.stringify(reports, null, 2) + '\n' : renderReport(reports, { days });
       if (flags.out) {
@@ -986,6 +1094,9 @@ async function main(argv: string[]) {
         if (e instanceof BusConflict) throw e;
         fail((e as Error).message);
       }
+
+    case 'spend':
+      return spend(repo, positionals[0], positionals.slice(1), flags);
 
     case 'heading':
       return heading(repo, positionals[0], flags);
