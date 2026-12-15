@@ -109,7 +109,10 @@ default 24), the next run releases the claim and logs a `warning` event naming t
 Claims that carry a human's decision (`claim --for-human`) are only ever warned, and claims a
 human identity holds are left alone. Messages older
 than `--archive-days` (default 30) move to `archive/messages/` when their whole conversation is
-about items closed on `main`, or no item, and no ask to a human is still open. Signal records
-older than `--signal-days` (default 180, at least 30) move to `archive/signals/` unless their
-period is among their name's latest 12 (`docs/signals.md`). `--dry-run`
-prints what it would do and changes nothing.
+about items closed on `main`, or no item, and no ask to a human is still open. One more kind of
+item counts as closed there: the fix item of a closed incident that has no file on `main` and no
+claim (a false alarm, [docs/incidents.md](incidents.md#closing-one)); a conversation holding a
+plan, a decision or an order about it stays, and nothing is added when `main` cannot be read.
+Signal records older than `--signal-days` (default 180, at least 30) move to `archive/signals/`
+unless their period is among their name's latest 12 (`docs/signals.md`). `--dry-run` prints what
+it would do and changes nothing.

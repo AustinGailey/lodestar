@@ -145,12 +145,23 @@ export function buildReport(
   const closedIncidents = (input.incidents ?? []).filter((i) => i.state === 'closed');
   for (const i of closedIncidents) for (let n = trouble.length - 1; n >= 0; n--) if (isIncidentEvent(i, trouble[n]!)) trouble.splice(n, 1);
   const paused = spendNow?.paused ?? false;
-  const claimedBy = new Map(input.claims.map((c) => [c.opp, c.agent]));
+  const claimOn = new Map(input.claims.map((c) => [c.opp, c]));
+  // Who has the fix, as the reaper sees a claim: a human's is theirs whatever its heartbeat, and a
+  // stale one that carries a human decision is never released. Any other stale claim holds nothing
+  // (`next` offers the item), so say that and how to take it over; `claim --steal` obeys the spend
+  // pause like any pickup.
+  const holderOf = (opp: string): string => {
+    const c = claimOn.get(opp);
+    if (!c) return `${opp} unclaimed${paused ? ', agent pickup is paused' : ''}`;
+    if (humans.has(c.agent) || !isStale(c, now)) return `${opp} held by ${c.agent}`;
+    const quiet = `no heartbeat for ${Math.round(hoursBetween(c.heartbeatAt, now) * 10) / 10}h`;
+    if (c.humanDecision) return `${opp} held by ${c.agent} for a human decision, ${quiet}`;
+    return `${opp}: the claim by ${c.agent} is stale (${quiet}), take it over with \`lodestar claim ${opp} --steal\`${paused ? ', agent pickup is paused' : ''}`;
+  };
   for (const i of [...incidents].reverse()) {
     const prefix = `incident ${i.id}:`;
     for (let n = trouble.length - 1; n >= 0; n--) if (isIncidentEvent(i, trouble[n]!)) trouble.splice(n, 1);
-    // An unclaimed fix obeys the spend pause like any other pickup, so say why nobody has it.
-    const fix = opps.get(i.opp)?.status === 'done' ? `${i.opp} is done, close it with \`lodestar incident close ${i.id}\`` : claimedBy.has(i.opp) ? `${i.opp} held by ${claimedBy.get(i.opp)}` : `${i.opp} unclaimed${paused ? ', agent pickup is paused' : ''}`;
+    const fix = opps.get(i.opp)?.status === 'done' ? `${i.opp} is done, close it with \`lodestar incident close ${i.id}\`` : holderOf(i.opp);
     trouble.unshift({ severity: 'incident', title: `${prefix} the ${i.check} check failed, open for ${describeHours(hoursBetween(i.openedAt, now))} (fix ${fix})`, link: i.url });
   }
 
