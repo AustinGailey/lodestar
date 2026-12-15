@@ -51,7 +51,7 @@ rationale:
 actuals:
   effort: 3
   completed_at: '2026-12-15'
-  pr: PENDING
+  pr: https://github.com/AustinGailey/lodestar/pull/26
   notes: "Quiet rule (end of the owed period plus 1, 2 or 3 days of grace) shown
     in signal list, its JSON and the report; reap archives signal records older
     than --signal-days outside each name's latest 12 periods, in its own
