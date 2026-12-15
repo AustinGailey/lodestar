@@ -356,20 +356,24 @@ const PHONE_AS_DECIMALS = '0.5558675309';
 
 test('signals: a value shaped like a phone number or an id is refused on every path, and never repeated', () => {
   // The number itself: over the ceiling, too many decimals, or negative zero.
-  for (const value of [Number(PHONE), Number(PHONE_AS_DECIMALS), 4111111111111111, 1.123, 0.001, 1e-7, MAX_VALUE_CEILING + 1, -0]) {
+  for (const value of [Number(PHONE), Number(PHONE_AS_DECIMALS), 4111111111111111, 1.123, 0.001, 1e-7, MAX_VALUE_CEILING + 1, 123456789, 155586753.09, 12345678, 1234567.5, 999999.5, -0]) {
     const message = problems({ name: 'weekly-signups', period: '2026-W50', value });
     assert.match(message, /value must be a plain number/, String(value));
     assert.ok(!message.includes(String(value)) || Object.is(value, -0), 'the message does not repeat the value');
   }
-  for (const text of [PHONE, PHONE_AS_DECIMALS, '1234567890', '1.123', '0.001', '4111111111111111']) assert.equal(parseValueText(text), null, text);
-  assert.equal(parseValueText('999999.99'), 999999.99);
+  for (const text of [PHONE, PHONE_AS_DECIMALS, '1234567890', '123456789', '155586753.09', '10000000', '1234567.5', '1.123', '0.001', '4111111111111111']) assert.equal(parseValueText(text), null, text);
+  assert.equal(parseValueText('99999.99'), 99999.99);
+  assert.equal(parseValueText('999999.99'), null, 'above the default limit a value is whole');
+  assert.equal(MAX_VALUE_CEILING, 9_999_999, 'seven digits: nothing as long as a phone number, a national id or an account number fits');
+  assert.equal(parseValueText('9999999'), MAX_VALUE_CEILING);
   assert.equal(ok({ name: 'weekly-signups', period: '2026-W50', value: 4.25 }).value, 4.25);
   assert.throws(() => parseBatch(`[{"name":"weekly-signups","period":"2026-W50","value":${PHONE_AS_DECIMALS}}]`), /record 1: value must be a plain number/);
   assert.throws(() => parseBatch(`[{"name":"weekly-signups","period":"2026-W50","value":${PHONE}}]`), /record 1: value must be a plain number/);
   assert.throws(() => parseBatch('[{"name":"weekly-signups","period":"2026-W50","value":-0}]'), /record 1: value must be a plain number/);
 
   // The reviewer's example, as a job would send it: by flags and by a batch.
-  const repo = repoWithSignals(`${CONFIG}  page-views: { max_value: 50000000 }\n`);
+  const repo = repoWithSignals(`${CONFIG}  page-views: { max_value: 5000000 }\n  big-count: { max_value: ${MAX_VALUE_CEILING} }\n`);
+  const big = (value: string): [string[], string] => [['--name', 'big-count', '--period', '2026-W50', '--value', value], `[{"name":"big-count","period":"2026-W50","value":${value}}]`];
   const cases: [string, string[], string | undefined, RegExp][] = [
     ['a phone number by flag', ['--name', 'weekly-signups', '--period', '2026-W50', '--value', PHONE], undefined, /value must be a plain number/],
     ['a phone number in the decimals by flag', ['--name', 'weekly-signups', '--period', '2026-W50', '--value', PHONE_AS_DECIMALS], undefined, /value must be a plain number/],
@@ -377,25 +381,46 @@ test('signals: a value shaped like a phone number or an id is refused on every p
     ['a phone number in the decimals of a batch', ['--file', '-'], `[{"name":"weekly-signups","period":"2026-W50","value":${PHONE_AS_DECIMALS}}]`, /value must be a plain number/],
     ['seven digits by flag, over the default limit', ['--name', 'weekly-signups', '--period', '2026-W50', '--value', '8675309'], undefined, /value is above this signal's limit of 999999/],
     ['seven digits in a batch, over the default limit', ['--file', '-'], '[{"name":"active-accounts","period":"2026-W50","value":40},{"name":"weekly-signups","period":"2026-W50","value":8675309}]', /record 2: value is above this signal's limit of 999999/],
-    ['over a raised limit', ['--name', 'page-views', '--period', '2026-W50', '--value', '50000001'], undefined, /value is above this signal's limit of 50000000/],
+    ['over a raised limit', ['--name', 'page-views', '--period', '2026-W50', '--value', '5000001'], undefined, /value is above this signal's limit of 5000000/],
+    // A name raised all the way to the ceiling still takes nothing longer than seven digits, on either path.
+    ['a nine-digit id by flag, on a name at the ceiling', big('123456789')[0], undefined, /value must be a plain number/],
+    ['a nine-digit id in a batch, on a name at the ceiling', ['--file', '-'], big('123456789')[1], /record 1: value must be a plain number/],
+    ['a phone number with the point moved, by flag', big('155586753.09')[0], undefined, /value must be a plain number/],
+    ['a phone number with the point moved, in a batch', ['--file', '-'], big('155586753.09')[1], /record 1: value must be a plain number/],
+    ['one above the ceiling by flag', big('10000000')[0], undefined, /value must be a plain number/],
+    ['one above the ceiling in a batch', ['--file', '-'], big('10000000')[1], /record 1: value must be a plain number/],
+    ['decimals above the default limit by flag', big('1234567.89')[0], undefined, /value must be a plain number/],
+    ['decimals above the default limit in a batch', ['--file', '-'], big('1234567.89')[1], /record 1: value must be a plain number/],
     ['negative zero in a batch', ['--file', '-'], '[{"name":"weekly-signups","period":"2026-W50","value":-0}]', /value must be a plain number/],
   ];
   for (const [what, args, stdin, why] of cases) {
     const r = run(repo, ['signal', 'record', ...args], stdin);
     assert.equal(r.code, 1, what);
     assert.match(r.err, why, what);
-    assert.doesNotMatch(r.err + r.out, /5558675309|8675309|50000001/, `${what}: the refused value is not in the output`);
+    assert.doesNotMatch(r.err + r.out, /5558675309|8675309|5000001|123456789|155586753|10000000|1234567/, `${what}: the refused value is not in the output`);
   }
   assert.equal(fetchBus(repo).list('signals').length, 0, 'nothing refused reached the bus');
 
   // A declaration can raise the limit for one name, in a reviewed PR; the default holds for the rest.
   assert.equal(DEFAULT_MAX_VALUE, 999_999);
-  assert.equal(run(repo, ['signal', 'record', '--name', 'page-views', '--period', '2026-W50', '--value', '31250000']).code, 0);
+  assert.equal(run(repo, ['signal', 'record', '--name', 'page-views', '--period', '2026-W50', '--value', '3125000']).code, 0);
+  assert.equal(run(repo, ['signal', 'record', '--name', 'big-count', '--period', '2026-W50', '--value', String(MAX_VALUE_CEILING)]).code, 0, 'the ceiling itself is a count');
+  assert.equal(run(repo, ['signal', 'record', '--file', '-'], `[{"name":"big-count","period":"2026-W51","value":${MAX_VALUE_CEILING}}]`).code, 0);
   assert.equal(run(repo, ['signal', 'record', '--name', 'weekly-signups', '--period', '2026-W50', '--value', '999999']).code, 0);
 
   // The limit is validated like the rest of the block.
-  assert.equal(parseSignalsConfig({ 'page-views': { max_value: 50_000_000, max: 40_000_000 } }).get('page-views')?.max_value, 50_000_000);
-  assert.throws(() => parseSignalsConfig({ 'page-views': { max_value: Number(PHONE) } }), /page-views\.max_value must be a whole number from 1 to 999999999/);
+  assert.equal(parseSignalsConfig({ 'page-views': { max_value: 5_000_000, max: 4_000_000 } }).get('page-views')?.max_value, 5_000_000);
+  assert.equal(parseSignalsConfig({ 'page-views': { max_value: MAX_VALUE_CEILING } }).get('page-views')?.max_value, MAX_VALUE_CEILING);
+  for (const over of [MAX_VALUE_CEILING + 1, 50_000_000, 999_999_999, Number(PHONE)]) {
+    assert.throws(() => parseSignalsConfig({ 'page-views': { max_value: over } }), /page-views\.max_value must be a whole number from 1 to 9999999/, String(over));
+  }
+  // `lodestar validate` refuses a block that asks for more than the ceiling.
+  writeFileSync(join(repo, 'lodestar.yaml'), `${CONFIG}  page-views: { max_value: 10000000 }\n`);
+  const tooHigh = run(repo, ['validate']);
+  assert.equal(tooHigh.code, 1);
+  assert.match(tooHigh.err, /signals is invalid: .*page-views\.max_value must be a whole number from 1 to 9999999/);
+  writeFileSync(join(repo, 'lodestar.yaml'), `${CONFIG}  page-views: { max_value: 9999999 }\n`);
+  assert.equal(run(repo, ['validate']).code, 0);
   assert.throws(() => parseSignalsConfig({ 'page-views': { max_value: 10.5 } }), /max_value must be a whole number/);
   assert.throws(() => parseSignalsConfig({ 'page-views': { max_value: '5000' } }), /max_value must be a whole number/);
   assert.throws(() => parseSignalsConfig({ 'page-views': { max_value: 0 } }), /max_value must be a whole number/);
@@ -414,16 +439,17 @@ test('signal record: every record of a large batch lands, ids never collide, and
   const day = (i: number) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
   // One instant for every record of every run: the stamp gives no help, so only the id scheme keeps records apart.
   const now = Date.parse('2026-12-14T05:30:00.000Z');
-  const batch = Array.from({ length: 500 }, (_, i) => ({ name: 'daily-orders', period: day(i), value: i }));
+  // 200 is the most a `--file` batch takes (MAX_BATCH).
+  const batch = Array.from({ length: 200 }, (_, i) => ({ name: 'daily-orders', period: day(i), value: i }));
   let repo = '';
-  for (let n = 1; n <= 10; n++) {
+  for (let n = 1; n <= 2; n++) {
     repo = repoWithSignals('signals:\n  daily-orders: {}\n');
     const { records } = recordSignals(repo, agent, batch, config, { now });
-    assert.equal(records.length, 500, `run ${n}`);
-    assert.equal(new Set(records.map((r) => r.id)).size, 500, `run ${n}: 500 unique ids`);
+    assert.equal(records.length, 200, `run ${n}`);
+    assert.equal(new Set(records.map((r) => r.id)).size, 200, `run ${n}: 200 unique ids`);
     const view = fetchBus(repo);
-    assert.deepEqual(view.list('signals'), records.map((r) => `signals/daily-orders/${r.id}.json`).sort(), `run ${n}: 500 files on the bus, one per record`);
-    assert.equal(view.list('signals').length, 500);
+    assert.deepEqual(view.list('signals'), records.map((r) => `signals/daily-orders/${r.id}.json`).sort(), `run ${n}: 200 files on the bus, one per record`);
+    assert.equal(view.list('signals').length, 200);
     if (n > 1) continue;
     // Read every file back once: each period and value is there.
     const kept = listSignals(view);

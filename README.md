@@ -44,8 +44,8 @@ and anything in trouble. Agents never create or connect accounts. Guide: [docs/c
 scheduled job send counts to the bus. `lodestar report` shows each signal's latest value and the
 change since the previous period, and a threshold in `lodestar.yaml` flags it. Counts only: a name
 must be declared in `lodestar.yaml`, there is no field for free text, a name shaped like an email
-address or an id is refused, and the value is bounded (999999 unless the declaration raises it, two
-decimal places) so a long id cannot ride in it. Guide: [docs/signals.md](docs/signals.md).
+address or an id is refused, and the value is bounded (999999 unless the declaration raises it, never above 9999999, two
+decimal places) so a number of nine digits or more cannot ride in it. Guide: [docs/signals.md](docs/signals.md).
 
 **Private names stay private.** A public repo with a backlog and agent chatter in it can leak the
 name of a private product or client in one sentence. `npx lodestar privacy check` fails when a name

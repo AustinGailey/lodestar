@@ -12,8 +12,10 @@
  *
  * The value is the one field that is a number, so it is the one place a number shaped like an id
  * (a phone number, a record id) could ride. It is bounded: at most DEFAULT_MAX_VALUE unless the
- * declaration raises it with `max_value` (never past MAX_VALUE_CEILING), and at most
- * MAX_DECIMALS decimal places. The same rule runs on every path in: flags, a batch, and code.
+ * declaration raises it with `max_value` (never past MAX_VALUE_CEILING, seven digits), at most
+ * MAX_DECIMALS decimal places, and whole above DEFAULT_MAX_VALUE: so never more than eight digits
+ * in all. The bound cannot prove a short number is not an id; names are reviewed for that.
+ * The same rule runs on every path in: flags, a batch, and code.
  *
  * No message built here repeats a refused name, key or value: the bus, a job's log and a CI log
  * are public, and the refused text is exactly what must not land there.
@@ -31,12 +33,18 @@ export const GRANULARITIES = ['day', 'week', 'month'] as const;
 export type Granularity = (typeof GRANULARITIES)[number];
 
 export const MAX_NAME_LENGTH = 48;
-/** The most a value may be unless its declaration says otherwise: six digits, too short for a phone number or most ids. */
+/** The most a value may be unless its declaration says otherwise: six digits. */
 export const DEFAULT_MAX_VALUE = 999_999;
-/** The most a declaration's `max_value` may allow. Nine digits: still shorter than a full phone number. */
-export const MAX_VALUE_CEILING = 999_999_999;
+/**
+ * The most a declaration's `max_value` may allow, whatever lodestar.yaml says. Seven digits: a
+ * national id or an account number (nine digits and up) and a phone number with its area code
+ * (ten and up) do not fit. A value above DEFAULT_MAX_VALUE must also be whole, so the decimals
+ * cannot add digits to a raised limit.
+ */
+export const MAX_VALUE_CEILING = 9_999_999;
 /** Decimal places a value may have. More would let digits ride after the point. */
 export const MAX_DECIMALS = 2;
+/** The most records one `--file` batch may hold. A larger backfill is split into several calls. */
 export const MAX_BATCH = 200;
 export const MAX_DECLARED = 100;
 
@@ -148,29 +156,30 @@ export function granularityOf(period: unknown): Granularity | null {
 }
 
 const PERIOD_HELP = 'period must be a real day (YYYY-MM-DD), ISO week (YYYY-Www) or month (YYYY-MM)';
-const VALUE_HELP = `value must be a plain number from 0 up to the signal's limit, with at most ${MAX_DECIMALS} decimal places and no sign (a count, never text or an id)`;
+const VALUE_HELP = `value must be a plain number from 0 up to the signal's limit, with at most ${MAX_DECIMALS} decimal places (none above ${DEFAULT_MAX_VALUE}) and no sign (a count, never text or an id)`;
 
 /** The most a value may be for a declared name. */
 export const maxValueOf = (config: SignalsConfig, name: string): number => config.get(name)?.max_value ?? DEFAULT_MAX_VALUE;
 const overLimit = (max: number) =>
-  `value is above this signal's limit of ${max}; a number that long can be an id or a phone number. If the count is really that large, raise \`max_value\` for the name in ${CONFIG_FILE} in a reviewed PR`;
+  `value is above this signal's limit of ${max}; a number that long can be an id. Only if the count itself is really that large, raise \`max_value\` for the name in ${CONFIG_FILE} (at most ${MAX_VALUE_CEILING}) in a reviewed PR: a raised limit lets longer numbers through`;
 
 const PLAIN = new RegExp(`^(0|[1-9]\\d*)(\\.\\d{1,${MAX_DECIMALS}})?$`);
 /**
- * A number no id can ride in beyond the ceiling: finite, 0 or more, not negative zero, at most
- * MAX_VALUE_CEILING and at most MAX_DECIMALS decimal places. Checked on the number itself (its
+ * A number within the hard bounds: finite, 0 or more, not negative zero, at most
+ * MAX_VALUE_CEILING, at most MAX_DECIMALS decimal places, and whole when above DEFAULT_MAX_VALUE
+ * (so at most eight digits in all, seven on a raised limit). Checked on the number itself (its
  * shortest decimal form), so the rule is the same however the number arrived. The per-name limit
  * is checked where the declaration is known (recordSignals, and the views).
  */
 const validValue = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isFinite(v) && v >= 0 && !Object.is(v, -0) && v <= MAX_VALUE_CEILING && PLAIN.test(String(v));
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 && !Object.is(v, -0) && v <= MAX_VALUE_CEILING && (v <= DEFAULT_MAX_VALUE || Number.isInteger(v)) && PLAIN.test(String(v));
 
 /**
  * A `--value` flag as a number, or null. Plain decimal digits only, at most MAX_DECIMALS after
  * the point: no sign, exponent, hex, separators or trailing text. `Number()` would take several of those; nothing here is coerced.
  */
 export function parseValueText(text: string): number | null {
-  if (!/^(0|[1-9]\d{0,8})(\.\d{1,2})?$/.test(text)) return null;
+  if (!/^(0|[1-9]\d{0,6})(\.\d{1,2})?$/.test(text)) return null;
   const n = Number(text);
   return validValue(n) ? n : null;
 }

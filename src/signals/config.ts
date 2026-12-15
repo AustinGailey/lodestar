@@ -6,7 +6,7 @@
  *   signals:
  *     weekly-signups: { min: 20, drop_pct: 30 }
  *     checkout-wait: {}
- *     page-views: { max_value: 50000000 }   # raises the limit on the value itself
+ *     page-views: { max_value: 5000000 }   # raises the limit on the value itself
  *
  * With no section nothing is declared, and nothing can be recorded.
  */

@@ -25,11 +25,13 @@ public, permanent branch.
 - **No refusal repeats what it refused**: not the name, the key or the value, on any path,
   including batches, the argument parser and malformed files skipped on read.
 - **The value is bounded, because it is the one place a number shaped like an id could ride.** At
-  most 999999 unless the declaration raises it with `max_value` (never past 999999999), and at most
-  two decimal places, checked on the number itself so flags, batches and code share one rule. Review
-  found that a phone number passed as a value; a number field cannot be fully closed (a short id is
-  a number), so the bound keeps out anything as long as a phone, card or national id number and the
-  guide says what remains.
+  most 999999 unless the declaration raises it with `max_value` (never past 9999999, seven digits),
+  at most two decimal places, and whole above 999999, checked on the number itself so flags, batches
+  and code share one rule. Review found that a phone number passed as a value, and then that a
+  ceiling of nine digits let a nine-digit id through on a raised limit. So the ceiling is seven
+  digits and a value never holds more than eight digits in all: nothing of nine digits or more
+  fits. A number field cannot be fully closed (a short id is a number): the bound does not prove a
+  small number is a count, names and limits are reviewed in `lodestar.yaml`, and the guide says so.
 - **Record ids are deterministic and cannot clash**: stamp, agent, period, then the count of earlier
   writes of that name and period. Review found that random suffixes lost a record in a large batch.
   A write onto an existing path fails with nothing written.

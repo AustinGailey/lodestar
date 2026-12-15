@@ -22,7 +22,7 @@ npx lodestar signal list --json --since 30         # the read path for intake
 |---|---|---|
 | `name` | yes | Which count this is. A lowercase slug (`weekly-signups`), at most 48 characters, letters and digits in up to five groups joined by hyphens, starting with a letter. It must be declared under `signals:` in `lodestar.yaml`. |
 | `period` | yes | The period the number covers: a day `2026-12-14`, an ISO week `2026-W50` or a month `2026-12`. It must exist: `2026-02-30` and `2026-W54` are refused. |
-| `value` | yes | The number: 0 or more, written in plain decimal digits with at most 2 decimal places. At most 999999 unless the declaration raises the limit with `max_value` (see below). |
+| `value` | yes | The number: 0 or more, written in plain decimal digits with at most 2 decimal places. At most 999999 unless the declaration raises the limit with `max_value` (see below), and never above 9999999. A value above 999999 must be a whole number. |
 | `unit` | no | One of `count` (the default), `seconds`, `minutes`, `hours`, `days`, `percent`. |
 
 That is the whole format. A batch file is a JSON array of such records:
@@ -34,7 +34,8 @@ That is the whole format. A batch file is a JSON array of such records:
 ]
 ```
 
-A batch is all or nothing: one refused record and none is written. Recording the same name and
+A batch holds at most 200 records; a larger backfill is split into several calls. A batch is all
+or nothing: one refused record and none is written. Recording the same name and
 period again is a correction, and the latest write wins. Each record is one immutable file on the
 bus, `signals/<name>/<stamp>-<agent>-<period>-<nnnn>.json`, holding the signal plus who recorded it
 and when. `nnnn` counts the earlier writes of that name and period (`0000` for the first, `0001`
@@ -54,7 +55,8 @@ The bus is a public branch and it is permanent. So the rules are strict, and the
 | A name shaped like an id: a UUID, four or more digits in a row, eight or more hex characters in a row | An id points at one person or one record. The check also runs with the hyphens removed, so `user-123-456` and a hex id split into groups are refused too. |
 | A value that is a JSON string, has text after the digits (`12abc`), a sign, an exponent (`1e3`) or hex (`0x1F`) | Values are parsed strictly and never coerced. A "number" that carries text is text. |
 | A value above the signal's limit: 999999 by default, or the name's `max_value` | A long number can be a phone number or a record id. No count needs that many digits unless its declaration says so, in a reviewed pull request. |
-| A value with more than 2 decimal places, or written `-0` | Digits after the point can carry an id as well as digits before it. |
+| A value above 9999999, whatever the declaration says | Seven digits is the most any signal can carry. A nine-digit national id or account number and a ten-digit phone number never fit. |
+| A value with more than 2 decimal places, a value above 999999 with any decimals, or one written `-0` | Digits after the point can carry an id as well as digits before it. |
 | A period that is not a real day, ISO week or month | So "the previous period" always means something. |
 | A second granularity for a name | A name recorded by week stays by week. The change is only ever between like periods. |
 
@@ -66,9 +68,22 @@ These rules are the same on every way in: the flags, a `--file` batch, and the c
 both.
 
 **The value is the one place a number can still carry an id.** It has to be a number, and a short
-id is a number too: nothing can tell a count of 48213 from a record id of 48213. The limit and the
-two decimal places keep out anything as long as a phone number, a card number or a national id
-number, and that is all they do. Raise `max_value` only as far as the count needs.
+id is a number too: nothing can tell a count of 48213 from a record id of 48213. So the validation
+bounds the value and promises nothing more. Exactly what it does:
+
+- By default a value is at most 999999 with at most two decimal places: six digits, or eight when
+  both decimal places are used (`86753.09` is accepted).
+- A name with a raised `max_value` takes whole numbers up to that limit, and no declaration can
+  raise it past 9999999: seven digits. Above 999999 no decimals are allowed, so a raised limit
+  never holds more than seven digits.
+- So no signal can carry a number of nine digits or more: a full phone number, a card number, a
+  nine-digit national id or account number is refused on every path, whatever `lodestar.yaml` says.
+
+What it does not do: prove that a number inside those bounds is a count. An id of eight digits or
+fewer fits (a short customer number, a seven-digit local phone number on a raised limit, a longer
+id cut into pieces across several records). The control for that is the review of `lodestar.yaml`:
+whoever reviews a new name or a higher `max_value` checks that the name counts many things and
+that the count really reaches that size. Raise `max_value` only as far as the count needs.
 
 **The pattern checks are a backstop, not a proof.** Someone determined can still spell a person
 into a slug. The real controls are the closed shape (a number and nothing else) and the declared
@@ -84,7 +99,7 @@ signals:
   weekly-signups: { min: 20, drop_pct: 30 }
   checkout-wait: { max: 10, rise_pct: 50 }
   active-accounts: {}
-  page-views: { max_value: 50000000 }
+  page-views: { max_value: 5000000 }
 ```
 
 `name: {}` declares a signal with no thresholds. All four thresholds are optional:
@@ -100,7 +115,7 @@ One more key is not a threshold but a limit on the value itself:
 
 | Limit | What it does |
 |---|---|
-| `max_value` | The most a recorded value may be for this name: a whole number from 1 to 999999999. Without it the limit is 999999. A higher value is refused, not flagged, and a record above the limit that is already on the bus is never shown. `min` and `max` cannot be above it. |
+| `max_value` | The most a recorded value may be for this name: a whole number from 1 to 9999999 (seven digits; `validate` refuses more). Without it the limit is 999999. Values above 999999 must be whole numbers. A higher value is refused, not flagged, and a record above the limit that is already on the bus is never shown. `min` and `max` cannot be above it. |
 
 `lodestar validate` fails on a bad block: an unknown key, a limit out of range, a name that would
 be refused, or more than 100 names. Names are public the moment they are declared. Use generic ones
@@ -215,6 +230,6 @@ In code, the same data comes from `readSignals`, `recentSignals` and `assessSign
 - Create backlog items by itself. A flagged signal is shown; turning it into an item is intake's job.
 - Draw charts, or prune old records.
 - Recognise personal data in general. It refuses a name shaped like an email address or an id, it
-  bounds the value, and it has no field for anything else.
+  bounds the value (it cannot tell a small id from a count), and it has no field for anything else.
 
 Design choices are in [decision 0013](decisions/0013-signals-counts-only.md).

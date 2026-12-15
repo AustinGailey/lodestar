@@ -8,7 +8,7 @@ import { fetchBus } from '../bus/bus.ts';
 import { requireAgent } from '../bus/agents.ts';
 import { CONFIG_FILE } from '../autonomy/policy.ts';
 import { loadSignalsConfig } from './config.ts';
-import { DEFAULT_MAX_VALUE, MAX_DECIMALS, SIGNAL_KEYS, UNITS, assessSignals, parseBatch, parseSignal, parseValueText, readSignals, recentSignals, recordSignals, signalLine, withUnit, SignalRefused, type Signal } from './signals.ts';
+import { DEFAULT_MAX_VALUE, MAX_BATCH, MAX_DECIMALS, MAX_VALUE_CEILING, SIGNAL_KEYS, UNITS, assessSignals, parseBatch, parseSignal, parseValueText, readSignals, recentSignals, recordSignals, signalLine, withUnit, SignalRefused, type Signal } from './signals.ts';
 
 type Flags = Record<string, string | boolean | undefined>;
 
@@ -16,8 +16,9 @@ export const SIGNALS_HELP = `Signals (privacy-safe product counts: names declare
   signal record --name N --period P --value V [--unit U]
                                    Record one count. N must be declared under \`signals:\`; P is a day (YYYY-MM-DD),
                                    an ISO week (YYYY-Www) or a month (YYYY-MM); V is a plain number from 0 to the
-                                   signal's limit (${DEFAULT_MAX_VALUE} unless \`max_value\` is declared), at most ${MAX_DECIMALS} decimals
-  signal record --file FILE        A JSON array of { name, period, value, unit? } records (FILE "-" reads stdin).
+                                   signal's limit (${DEFAULT_MAX_VALUE} unless \`max_value\` is declared, never above ${MAX_VALUE_CEILING}),
+                                   at most ${MAX_DECIMALS} decimals, none above ${DEFAULT_MAX_VALUE}
+  signal record --file FILE        A JSON array of at most ${MAX_BATCH} { name, period, value, unit? } records (FILE "-" reads stdin).
                                    All are recorded or none. Recording a name and period again corrects it
   signal list [--json] [--since DAYS]   Each declared signal's latest value, change and flags. --json adds the
                                    records of the last DAYS days (default 30): the read path for intake
