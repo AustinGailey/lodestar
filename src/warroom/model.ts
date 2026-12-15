@@ -331,10 +331,10 @@ export function buildSnapshot(input: WarInput): Snapshot {
     });
 
   const gates: Gate[] = [
-    { id: 'plan', name: 'Plan gate', rule: 'agent+review items wait here for a human decision before code is written', entries: planEntries, waiting: planEntries.length },
+    { id: 'plan', name: 'Plan gate', rule: 'plans sent to the human stay here until a human answers; at hold or auto the plan check may clear the agent sooner', entries: planEntries, waiting: planEntries.length },
     { id: 'review', name: 'Review gate', rule: 'a different agent must approve the exact head commit before merge', entries: reviewEntries, waiting: reviewEntries.filter((e) => e.state !== 'clear').length },
     { id: 'release', name: 'Release gate', rule: 'release-critical journeys must be green on the real path', entries: releaseEntries, waiting: releaseEntries.filter((e) => e.state !== 'clear').length },
-    { id: 'publish', name: 'Publish gate', rule: 'nothing goes out in public without a human approving it', entries: publishEntries, waiting: publishEntries.filter((e) => e.state === 'waiting').length },
+    { id: 'publish', name: 'Publish gate', rule: 'nothing goes out until approved; the publish check says who may approve, never the author', entries: publishEntries, waiting: publishEntries.filter((e) => e.state === 'waiting').length },
   ];
 
   // ── oracle: what needs you ───────────────────────────────────────────────
