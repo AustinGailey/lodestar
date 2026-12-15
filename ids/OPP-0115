@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0115",
+  "agent": "buddy-3a02",
+  "title": "Release gate: an abort during mark_go is not undone",
+  "at": "2026-12-15T23:04:11.014Z"
+}
