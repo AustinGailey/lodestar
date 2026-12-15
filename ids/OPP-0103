@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0103",
+  "agent": "builder-3096",
+  "title": "Release gate: --abort with no lock and an unseen token records an aborted row",
+  "at": "2026-12-15T20:29:02.735Z"
+}
