@@ -43,7 +43,7 @@ rationale:
 actuals:
   effort: 1
   completed_at: 2026-12-15
-  pr: https://github.com/AustinGailey/lodestar/pull/0
+  pr: https://github.com/AustinGailey/lodestar/pull/37
   notes: "Eleven wording changes across three docs (two link to
     observatory.md); none of those files says dashboard any more. course-panel.md
     changes nouns only, its statements about the human-only route, token and
