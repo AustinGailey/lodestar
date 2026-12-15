@@ -1,0 +1,467 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { z } from 'zod';
+import { loadEchoBuddy } from '../src/runtime/buddies/echo/index.ts';
+import { openDispatcher } from '../src/runtime/dispatcher.ts';
+import {
+  AGENT_SDK_INSTALL,
+  AGENT_SDK_PACKAGE,
+  AGENT_SDK_VERSION,
+  AgentSdkMissingError,
+  createAgentSdkDriver,
+  preToolUseDecision,
+  qualifiedToolName,
+  toSdkToolResult,
+  type AgentSdkModule,
+  type PreToolUseInput,
+  type SdkOptions,
+  type SdkToolResult,
+} from '../src/runtime/drivers/agent-sdk.ts';
+import { scriptedDriver } from '../src/runtime/drivers/scripted.ts';
+import { AuditRecorder, allowListPolicy, type Governance, type ToolCall, type ToolOutcome } from '../src/runtime/governance.ts';
+import { TurnLimitError, runBuddy, type TranscriptEntry } from '../src/runtime/harness.ts';
+import { parseBuddyManifest } from '../src/runtime/manifest.ts';
+import { defineSkill, type Skill } from '../src/runtime/skills.ts';
+
+/** A skill that counts how often its handler really ran. */
+function counted(name = 'echo'): { skill: Skill; runs: () => number } {
+  let runs = 0;
+  const skill = defineSkill({ name, description: 'Returns the text it is given.' }, { text: z.string() }, ({ text }) => {
+    runs++;
+    return text;
+  });
+  return { skill, runs: () => runs };
+}
+
+const buddyWith = (skills: string[]) => parseBuddyManifest(`name: tester\nsystem_prompt: test\nskills: [${skills.join(', ')}]\n`);
+
+/** Records the order of governance calls around an allow-list. */
+function spy(allowed: string[]) {
+  const log: string[] = [];
+  const policy = allowListPolicy(allowed);
+  const governance: Governance = {
+    before(call) {
+      log.push(`before ${call.id} ${call.tool} ${JSON.stringify(call.input)}`);
+      return policy.before(call);
+    },
+    after(call, outcome) {
+      log.push(`after ${call.id} ${call.tool} ${outcome.status}`);
+    },
+  };
+  return { governance, log };
+}
+
+const lastOutcome = (transcript: readonly TranscriptEntry[]): ToolOutcome => {
+  const last = transcript.at(-1);
+  assert.ok(last && last.role === 'tool', 'the transcript ends with a tool result');
+  return last.outcome;
+};
+/** Calls one tool, then answers with what came back. */
+const callThenReport = (tool: string, input: unknown) =>
+  scriptedDriver([{ toolCalls: [{ tool, input }] }, (t) => ({ final: JSON.stringify(lastOutcome(t)) })]);
+
+test('runtime: the echo Buddy runs end to end against its stub MCP tool', async () => {
+  const { buddy, skills } = loadEchoBuddy();
+  const audit = new AuditRecorder(allowListPolicy(buddy.skills));
+  const driver = scriptedDriver([
+    (transcript, session) => {
+      assert.deepEqual(transcript, [{ role: 'user', text: 'Repeat: north star' }]);
+      assert.deepEqual(session.tools.map((t) => t.name), ['echo'], 'the model is offered the manifest skills only');
+      return { toolCalls: [{ tool: 'echo', input: { text: 'north star' } }] };
+    },
+    (transcript) => {
+      const outcome = lastOutcome(transcript);
+      assert.equal(outcome.status, 'ok');
+      return { final: `The tool said: ${outcome.status === 'ok' ? outcome.text : ''}` };
+    },
+  ]);
+  const result = await runBuddy({ buddy, skills, governance: audit, driver, prompt: 'Repeat: north star' });
+  assert.equal(result.final, 'The tool said: north star');
+  assert.deepEqual(audit.entries, [
+    { call: { id: 'call-1', tool: 'echo', input: { text: 'north star' } }, outcome: { status: 'ok', text: 'north star' } },
+  ]);
+});
+
+test('runtime: before and after fire once per call, in order, with the tool name and input', async () => {
+  const { skill, runs } = counted();
+  const { governance, log } = spy(['echo']);
+  const driver = scriptedDriver([
+    { toolCalls: [{ tool: 'echo', input: { text: 'a' } }, { tool: 'echo', input: { text: 'b' } }] },
+    { final: 'done' },
+  ]);
+  await runBuddy({ buddy: buddyWith(['echo']), skills: [skill], governance, driver, prompt: 'go' });
+  assert.deepEqual(log, [
+    'before call-1 echo {"text":"a"}',
+    'after call-1 echo ok',
+    'before call-2 echo {"text":"b"}',
+    'after call-2 echo ok',
+  ]);
+  assert.equal(runs(), 2);
+});
+
+test('runtime: a policy denial keeps the handler from running and the model gets the reason', async () => {
+  const { skill, runs } = counted();
+  const { governance, log } = spy([]);
+  const result = await runBuddy({
+    buddy: buddyWith(['echo']),
+    skills: [skill],
+    governance,
+    driver: callThenReport('echo', { text: 'x' }),
+    prompt: 'go',
+  });
+  assert.deepEqual(JSON.parse(result.final), { status: 'denied', reason: '"echo" is not on the allow-list' });
+  assert.equal(runs(), 0);
+  assert.deepEqual(log, ['before call-1 echo {"text":"x"}', 'after call-1 echo denied']);
+});
+
+test('runtime: with no policy every call is denied', async () => {
+  const { skill, runs } = counted();
+  const bare = await runBuddy({ buddy: buddyWith(['echo']), skills: [skill], driver: callThenReport('echo', { text: 'x' }), prompt: 'go' });
+  assert.deepEqual(JSON.parse(bare.final), { status: 'denied', reason: 'no governance policy is configured' });
+
+  const audit = new AuditRecorder();
+  const recorded = await runBuddy({
+    buddy: buddyWith(['echo']),
+    skills: [skill],
+    governance: audit,
+    driver: callThenReport('echo', { text: 'x' }),
+    prompt: 'go',
+  });
+  assert.deepEqual(JSON.parse(recorded.final), { status: 'denied', reason: 'no policy is configured' });
+  assert.equal(runs(), 0);
+});
+
+test('runtime: a policy that throws, or answers unclearly, is a denial', async () => {
+  const { skill, runs } = counted();
+  const throwing: Governance = {
+    before: () => {
+      throw new Error('policy store unreachable');
+    },
+    after: () => {},
+  };
+  const thrown = await runBuddy({
+    buddy: buddyWith(['echo']),
+    skills: [skill],
+    governance: throwing,
+    driver: callThenReport('echo', { text: 'x' }),
+    prompt: 'go',
+  });
+  assert.deepEqual(JSON.parse(thrown.final), { status: 'denied', reason: 'the policy failed: policy store unreachable' });
+
+  for (const answer of [undefined, null, true, 'allow', {}, { allow: 'yes' }, { allow: 1 }]) {
+    const vague = { before: () => answer, after: () => {} } as unknown as Governance;
+    const result = await runBuddy({
+      buddy: buddyWith(['echo']),
+      skills: [skill],
+      governance: vague,
+      driver: callThenReport('echo', { text: 'x' }),
+      prompt: 'go',
+    });
+    assert.equal(JSON.parse(result.final).status, 'denied', `answer ${JSON.stringify(answer)} is a denial`);
+  }
+  assert.equal(runs(), 0);
+});
+
+test('runtime: a tool outside the Buddy manifest is denied, even when the policy would allow it', async () => {
+  const echo = counted('echo');
+  const other = counted('shout');
+  const audit = new AuditRecorder(allowListPolicy(['echo', 'shout', 'made_up']));
+  for (const tool of ['shout', 'made_up']) {
+    const result = await runBuddy({
+      buddy: buddyWith(['echo']),
+      skills: [echo.skill, other.skill],
+      governance: audit,
+      driver: callThenReport(tool, { text: 'x' }),
+      prompt: 'go',
+    });
+    assert.deepEqual(JSON.parse(result.final), {
+      status: 'denied',
+      reason: `"${tool}" is not a skill in the manifest of Buddy "tester"`,
+    });
+  }
+  assert.equal(other.runs(), 0, 'an implemented skill the manifest does not list never runs');
+  assert.equal(echo.runs(), 0);
+});
+
+test('runtime: input that fails the skill schema is denied and the handler does not run', async () => {
+  const { skill, runs } = counted();
+  for (const input of [{ text: 42 }, {}, { text: 'ok', extra: true }, 'text', null, [1]]) {
+    const result = await runBuddy({
+      buddy: buddyWith(['echo']),
+      skills: [skill],
+      governance: allowListPolicy(['echo']),
+      driver: callThenReport('echo', input),
+      prompt: 'go',
+    });
+    const outcome = JSON.parse(result.final);
+    assert.equal(outcome.status, 'denied', `input ${JSON.stringify(input)} is denied`);
+    assert.match(outcome.reason, /does not match the schema of "echo"/);
+  }
+  assert.equal(runs(), 0);
+});
+
+test('runtime: denied calls are still recorded by the audit recorder', async () => {
+  const { skill, runs } = counted();
+  const audit = new AuditRecorder(allowListPolicy(['echo']));
+  const driver = scriptedDriver([
+    {
+      toolCalls: [
+        { tool: 'made_up', input: {} },
+        { tool: 'echo', input: { text: 7 } },
+        { tool: 'echo', input: { text: 'fine' } },
+      ],
+    },
+    { final: 'done' },
+  ]);
+  await runBuddy({ buddy: buddyWith(['echo']), skills: [skill], governance: audit, driver, prompt: 'go' });
+  assert.deepEqual(
+    audit.entries.map((e) => [e.call.id, e.call.tool, e.outcome.status]),
+    [
+      ['call-1', 'made_up', 'denied'],
+      ['call-2', 'echo', 'denied'],
+      ['call-3', 'echo', 'ok'],
+    ],
+  );
+  assert.equal(runs(), 1);
+
+  const none = new AuditRecorder();
+  await runBuddy({ buddy: buddyWith(['echo']), skills: [skill], governance: none, driver: callThenReport('echo', { text: 'x' }), prompt: 'go' });
+  assert.deepEqual(none.entries.map((e) => e.outcome.status), ['denied'], 'recorded with no policy too');
+});
+
+test('runtime: a failing skill and a failing after-hook reach the model as errors, not as results', async () => {
+  const failing = defineSkill({ name: 'echo', description: 'Always fails.' }, { text: z.string() }, () => {
+    throw new Error('disk on fire');
+  });
+  const audit = new AuditRecorder(allowListPolicy(['echo']));
+  const failed = await runBuddy({
+    buddy: buddyWith(['echo']),
+    skills: [failing],
+    governance: audit,
+    driver: callThenReport('echo', { text: 'x' }),
+    prompt: 'go',
+  });
+  const outcome = JSON.parse(failed.final);
+  assert.equal(outcome.status, 'error');
+  assert.match(outcome.message, /disk on fire/);
+  assert.deepEqual(audit.entries.map((e) => e.outcome.status), ['error']);
+
+  const { skill } = counted();
+  const deaf: Governance = {
+    before: () => ({ allow: true }),
+    after: () => {
+      throw new Error('audit store unreachable');
+    },
+  };
+  const withheld = await runBuddy({
+    buddy: buddyWith(['echo']),
+    skills: [skill],
+    governance: deaf,
+    driver: callThenReport('echo', { text: 'secret' }),
+    prompt: 'go',
+  });
+  assert.doesNotMatch(withheld.final, /secret/);
+  assert.match(JSON.parse(withheld.final).message, /withheld.*audit store unreachable/);
+});
+
+test('runtime: a model that never finishes is stopped at the turn cap with a clear error', async () => {
+  const { skill, runs } = counted();
+  const forever = scriptedDriver(() => ({ toolCalls: [{ tool: 'echo', input: { text: 'again' } }] }));
+  await assert.rejects(
+    runBuddy({ buddy: buddyWith(['echo']), skills: [skill], governance: allowListPolicy(['echo']), driver: forever, prompt: 'go', maxTurns: 3 }),
+    (err: unknown) => err instanceof TurnLimitError && /did not finish within 3 turns/.test(err.message),
+  );
+  assert.equal(runs(), 3);
+
+  const { buddy, skills } = loadEchoBuddy();
+  await assert.rejects(
+    runBuddy({ buddy, skills, governance: allowListPolicy(['echo']), driver: forever, prompt: 'go' }),
+    new RegExp(`did not finish within ${buddy.max_turns} turns`),
+    'the manifest cap applies when none is passed',
+  );
+  await assert.rejects(runBuddy({ buddy, skills, driver: forever, prompt: 'go', maxTurns: 0 }), /maxTurns/);
+});
+
+test('runtime: manifests are checked, and a Buddy cannot list a skill that has no implementation', async () => {
+  assert.throws(() => parseBuddyManifest('name: Bad Name\nsystem_prompt: x\n'), /Buddy manifest is not valid: name/);
+  assert.throws(() => parseBuddyManifest('name: a\nsystem_prompt: x\nskills: [echo, echo]\n'), /listed twice/);
+  assert.throws(() => parseBuddyManifest('name: a\nsystem_prompt: x\ntools_allowed: all\n'), /not valid/);
+  assert.deepEqual(parseBuddyManifest('name: a\nsystem_prompt: x\n').skills, [], 'no skills listed means no tools');
+  await assert.rejects(openDispatcher({ buddy: buddyWith(['echo']), skills: [] }), /lists the skill "echo", which has no implementation/);
+});
+
+// ---- The Agent SDK driver, without the SDK ----
+
+const hookInput = (over: Partial<PreToolUseInput> = {}): PreToolUseInput => ({
+  hook_event_name: 'PreToolUse',
+  tool_name: qualifiedToolName('echo'),
+  tool_input: { text: 'x' },
+  tool_use_id: 'toolu_1',
+  ...over,
+});
+
+test('agent-sdk driver: the PreToolUse mapping denies everything outside the manifest and never asks', () => {
+  const allowed = new Set([qualifiedToolName('echo')]);
+  const decision = (input: unknown) => preToolUseDecision(input, allowed).hookSpecificOutput.permissionDecision;
+  assert.equal(decision(hookInput()), 'allow');
+  assert.equal(decision(hookInput({ mcp_server: { name: 'lodestar', source: 'sdk' } })), 'allow');
+  const refused: unknown[] = [
+    hookInput({ tool_name: 'Bash' }),
+    hookInput({ tool_name: 'Read' }),
+    hookInput({ tool_name: 'echo' }),
+    hookInput({ tool_name: qualifiedToolName('shout') }),
+    hookInput({ tool_name: 'mcp__other__echo' }),
+    hookInput({ mcp_server: { name: 'lodestar', source: 'project' } }),
+    hookInput({ mcp_server: { name: 'other', source: 'sdk' } }),
+    { hook_event_name: 'PostToolUse', tool_name: qualifiedToolName('echo') },
+    { tool_name: qualifiedToolName('echo') },
+    {},
+    null,
+    'PreToolUse',
+  ];
+  for (const input of refused) {
+    const out = preToolUseDecision(input, allowed).hookSpecificOutput;
+    assert.equal(out.permissionDecision, 'deny', `denied: ${JSON.stringify(input)}`);
+    assert.equal(out.hookEventName, 'PreToolUse');
+    assert.ok(out.permissionDecisionReason.length > 0);
+  }
+  assert.equal(preToolUseDecision(hookInput(), new Set()).hookSpecificOutput.permissionDecision, 'deny', 'a Buddy with no skills');
+});
+
+test('agent-sdk driver: outcomes map to MCP tool results, and only ok is not an error', () => {
+  assert.deepEqual(toSdkToolResult({ status: 'ok', text: 'hi' }), { content: [{ type: 'text', text: 'hi' }] });
+  assert.deepEqual(toSdkToolResult({ status: 'denied', reason: 'no' }), {
+    content: [{ type: 'text', text: 'Denied by governance: no' }],
+    isError: true,
+  });
+  assert.equal(toSdkToolResult({ status: 'error', message: 'boom' }).isError, true);
+});
+
+test('agent-sdk driver: a missing SDK fails when the driver is created, naming the install command', async () => {
+  // The real dynamic import: the SDK is an optional peer and is not installed for tests.
+  await assert.rejects(createAgentSdkDriver(), (err: unknown) => {
+    assert.ok(err instanceof AgentSdkMissingError);
+    assert.ok(err.message.includes(AGENT_SDK_INSTALL));
+    assert.ok(AGENT_SDK_INSTALL.includes(`${AGENT_SDK_PACKAGE}@${AGENT_SDK_VERSION}`));
+    assert.ok(AGENT_SDK_INSTALL.includes('@anthropic-ai/sdk'), 'the SDK peer is in the install line');
+    return true;
+  });
+  await assert.rejects(createAgentSdkDriver({ load: async () => ({ query() {} }) }), AgentSdkMissingError, 'a package with another shape');
+});
+
+test('agent-sdk driver: package.json pins the SDK as an optional peer, at the version the driver names', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.peerDependencies[AGENT_SDK_PACKAGE], AGENT_SDK_VERSION, 'an exact pin');
+  assert.equal(pkg.peerDependenciesMeta[AGENT_SDK_PACKAGE].optional, true);
+  for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+    assert.equal(pkg[field]?.[AGENT_SDK_PACKAGE], undefined, `not in ${field}`);
+    assert.equal(pkg[field]?.['@anthropic-ai/sdk'], undefined, `@anthropic-ai/sdk is not in ${field}`);
+  }
+  const source = readFileSync(new URL('../src/runtime/drivers/agent-sdk.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /from\s+['"]@anthropic-ai\//, 'no static import of the SDK');
+});
+
+/** Stands in for the SDK: keeps what it was given, then plays a model that calls each scripted tool. */
+function fakeSdk(script: Array<{ tool: string; args: Record<string, unknown> }>, end: { subtype: string; result?: string; errors?: string[] }) {
+  const handlers = new Map<string, (args: Record<string, unknown>) => Promise<SdkToolResult>>();
+  const seen: { options?: SdkOptions; prompt?: string; results: SdkToolResult[]; hookAnswers: string[] } = { results: [], hookAnswers: [] };
+  const sdk: AgentSdkModule = {
+    tool(name, _description, _shape, handler) {
+      handlers.set(name, handler);
+      return { name };
+    },
+    createSdkMcpServer: (options) => ({ type: 'sdk', ...options }),
+    async *query({ prompt, options }) {
+      seen.options = options;
+      seen.prompt = prompt;
+      const hook = options.hooks.PreToolUse[0]!.hooks[0]!;
+      for (const step of script) {
+        const answer = await hook(hookInput({ tool_name: qualifiedToolName(step.tool), tool_input: step.args }));
+        seen.hookAnswers.push(answer.hookSpecificOutput.permissionDecision);
+        const handler = handlers.get(step.tool);
+        if (answer.hookSpecificOutput.permissionDecision === 'allow' && handler) seen.results.push(await handler(step.args));
+        yield { type: 'assistant' };
+      }
+      yield { type: 'result', ...end };
+    },
+  };
+  return { sdk, seen };
+}
+
+test('agent-sdk driver: tool handlers go through the same dispatcher, and the session is locked down', async () => {
+  const { skill, runs } = counted();
+  const other = counted('shout');
+  const { governance, log } = spy(['echo']);
+  const { sdk, seen } = fakeSdk(
+    [
+      { tool: 'echo', args: { text: 'hello' } },
+      { tool: 'echo', args: { text: 5 } },
+      { tool: 'shout', args: { text: 'x' } },
+    ],
+    { subtype: 'success', result: 'all done' },
+  );
+  const driver = await createAgentSdkDriver({ load: async () => sdk, model: 'test-model' });
+  const result = await runBuddy({ buddy: buddyWith(['echo']), skills: [skill, other.skill], governance, driver, prompt: 'say hello', maxTurns: 5 });
+
+  assert.equal(result.final, 'all done');
+  assert.equal(seen.prompt, 'say hello');
+  assert.deepEqual(log, [
+    'before sdk-call-1 echo {"text":"hello"}',
+    'after sdk-call-1 echo ok',
+    'before sdk-call-2 echo {"text":5}',
+    'after sdk-call-2 echo denied',
+  ]);
+  assert.equal(runs(), 1, 'the handler ran once: the hook allowing a call skips no governance check');
+  assert.deepEqual(seen.hookAnswers, ['allow', 'allow', 'deny']);
+  assert.equal(other.runs(), 0);
+  assert.deepEqual(seen.results[0], { content: [{ type: 'text', text: 'hello' }] });
+  assert.equal(seen.results[1]?.isError, true);
+
+  const o = seen.options!;
+  assert.deepEqual(o.tools, [], 'built-in tools are off');
+  assert.deepEqual(o.allowedTools, ['mcp__lodestar__echo'], 'only the manifest skills are pre-approved');
+  assert.deepEqual(Object.keys(o.mcpServers), ['lodestar'], 'one MCP server: ours');
+  assert.deepEqual((o.mcpServers.lodestar as { tools: unknown[] }).tools, [{ name: 'echo' }], 'which serves the manifest skills only');
+  assert.equal(o.strictMcpConfig, true);
+  assert.deepEqual(o.settingSources, []);
+  assert.deepEqual(o.plugins, []);
+  assert.deepEqual(o.skills, []);
+  assert.equal(o.permissionMode, 'dontAsk');
+  assert.equal(o.persistSession, false);
+  assert.equal(o.maxTurns, 5);
+  assert.equal(o.model, 'test-model');
+  assert.equal(o.systemPrompt, 'test');
+  assert.equal(o.hooks.PreToolUse.length, 1);
+  assert.equal('matcher' in o.hooks.PreToolUse[0]!, false, 'no matcher: the hook covers every tool');
+  assert.equal(o.hooks.PreToolUse[0]!.onFailure, 'block');
+});
+
+test('agent-sdk driver: with no policy the handler denies, and SDK error results become clear errors', async () => {
+  const { skill, runs } = counted();
+  const denied = fakeSdk([{ tool: 'echo', args: { text: 'x' } }], { subtype: 'success', result: 'ok' });
+  await runBuddy({ buddy: buddyWith(['echo']), skills: [skill], driver: await createAgentSdkDriver({ load: async () => denied.sdk }), prompt: 'go' });
+  assert.equal(runs(), 0);
+  assert.match(denied.seen.results[0]!.content[0]!.text, /Denied by governance: no governance policy is configured/);
+
+  const capped = fakeSdk([], { subtype: 'error_max_turns' });
+  await assert.rejects(
+    runBuddy({ buddy: buddyWith(['echo']), skills: [skill], driver: await createAgentSdkDriver({ load: async () => capped.sdk }), prompt: 'go', maxTurns: 2 }),
+    TurnLimitError,
+  );
+  const broken = fakeSdk([], { subtype: 'error_during_execution', errors: ['no credentials'] });
+  await assert.rejects(
+    runBuddy({ buddy: buddyWith(['echo']), skills: [skill], driver: await createAgentSdkDriver({ load: async () => broken.sdk }), prompt: 'go' }),
+    /ended with error_during_execution: no credentials/,
+  );
+});
+
+test('runtime: only the dispatcher holds the MCP client', () => {
+  const dir = new URL('../src/runtime/', import.meta.url);
+  const read = (rel: string) => readFileSync(new URL(rel, dir), 'utf8');
+  for (const rel of ['harness.ts', 'governance.ts', 'manifest.ts', 'drivers/scripted.ts', 'drivers/agent-sdk.ts', 'buddies/echo/index.ts']) {
+    assert.doesNotMatch(read(rel), /connectSkills|\.callTool\(|@modelcontextprotocol/, `${rel} does not touch the MCP client`);
+  }
+  assert.match(read('dispatcher.ts'), /connectSkills\(/);
+  assert.equal(read('dispatcher.ts').match(/\.callTool\(/g)?.length, 1, 'one call site');
+});

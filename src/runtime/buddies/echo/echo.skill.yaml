@@ -1,0 +1,2 @@
+name: echo
+description: Returns the text it is given, unchanged. A stub with no side effects.
