@@ -3,7 +3,7 @@ title: "Dispatch: launch agent sessions for ready items"
 type: automation
 pillar: golden-path
 milestone: M4
-status: scored
+status: done
 summary: Automatically start a builder session per ready item, up to a concurrency limit, with the
   operating manual preloaded.
 source:
@@ -21,3 +21,10 @@ agent_mode: agent+review
 acceptance:
   - respects a max-concurrent-agents setting
   - every launched session registers via `lodestar hello` and claims before working
+actuals:
+  effort: 8
+  completed_at: 2026-12-15
+  pr: https://github.com/AustinGailey/lodestar/pull/6
+  notes: "`lodestar dispatch` behind a Launcher seam (docs/dispatch.md, decision 0013). Ships off:
+    max_agents is 0 and no launch command is configured, so nothing launches until a human opts in.
+    The session runtime is OPP-0017; a scheduler is OPP-0071."

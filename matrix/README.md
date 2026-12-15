@@ -12,6 +12,17 @@ Selection is optional where the heading selects. At automation level `autopilot`
 then `scored` items that fit the project's heading, so a `scored` item can go straight to `done`.
 Up to `guided`, agents are offered only `selected` items.
 
+## Intake
+New items come from evidence: vision notes, issues, merged PRs, bus messages, run results. The
+Opportunity Buddy's intake skill (`.claude/skills/opportunity-buddy/SKILL.md`) reads them and
+drafts `candidate` items with `npx lodestar new`, citing the evidence in `source`. Before each
+draft it runs `npx lodestar similar --title "..." --summary "..."`, which compares the idea's
+words with every item, finished and rejected ones included, and exits 1 when one is at or over
+the threshold (0 none, 2 usage error). A match means skip the idea or send the new evidence to
+the item, never a second item. The check is words only, offline, so a reworded duplicate can
+slip under it: intake also reads the nearest items it lists. Intake does not score: a draft may
+carry a first, calibrated effort guess in `rationale.effort`, and no `scores` block.
+
 ## Fields
 | field | notes |
 |---|---|
