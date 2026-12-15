@@ -211,7 +211,13 @@ function warningBody(c: Claim, graceHours: number): string {
 
 function claimChanges(view: BusView, agent: Agent, graceHours: number, now: number, humans: Set<string>): { plan: ClaimPlan; changes: Change[] } {
   const at = new Date(now).toISOString();
-  const plan = planClaims(listClaims(view), listMessages(view), { graceHours, now, humans });
+  const claims = listClaims(view);
+  const messages = listMessages(view);
+  // Decision 0048: reap refuses before writing anything while a claim holder or a message author
+  // is an id whose role cannot be read. Each question throws `RoleUnknown` for such an id.
+  for (const c of claims) humans.has(c.agent);
+  for (const m of messages) humans.has(m.from);
+  const plan = planClaims(claims, messages, { graceHours, now, humans });
   const changes: Change[] = [];
   for (const c of plan.warn) {
     const m = newMessage(agent.id, { to: [c.agent], kind: 'blocker', opp: c.opp, body: warningBody(c, graceHours) }, at);
