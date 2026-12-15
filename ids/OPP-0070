@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0070",
+  "agent": "builder-f746",
+  "title": "Signals: notice a declared signal whose job has gone quiet, and archive old signal records",
+  "at": "2026-12-15T02:32:18.512Z"
+}
