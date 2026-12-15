@@ -4,6 +4,10 @@ A throwaway app registered through $LODESTAR_APPS_PATH (temp dir, temp LODESTAR_
 validated, run and released like a built-in one; its checks are `command` checks with no adapter file; and
 `release --verify/--rollback` records published / rolled-back / rollback-failed / verify-failed with the right exit code,
 bad verify settings are usage errors before anything is published, and an interrupt after the publish still records a verdict.
+`release --done <token>` (a publish outside the process) verifies and rolls back the same way; the publish, verify and
+rollback commands each have a timeout that kills their process group; SIGTERM and SIGHUP end the gate with a verdict.
+
+Every command here is a fake `sh` one-liner in the temp dir: nothing is deployed and nothing touches the network.
 """
 import json, os, shutil, signal, sqlite3, subprocess, sys, tempfile, time, unittest
 
@@ -38,8 +42,23 @@ class External(unittest.TestCase):
         with open(os.path.join(self.apps, "shop", "registry.json"), "w") as f:
             json.dump(REG, f)
         self.env = {"LODESTAR_APPS_PATH": self.apps}
+        self.procs = []
 
     def tearDown(self):
+        for p in self.procs:                             # a gate a test left running, even when an assertion failed
+            if p.poll() is None:
+                p.kill()
+            try:
+                p.communicate(timeout=20)
+            except Exception:
+                pass
+        for name in os.listdir(self.tmp):                # and every background process a fake command wrote down
+            if name.endswith(".pid"):
+                try:
+                    with open(os.path.join(self.tmp, name)) as f:
+                        os.kill(int(f.read().strip()), signal.SIGKILL)
+                except (OSError, ValueError):
+                    pass
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def write_app(self, cfg):
@@ -57,6 +76,96 @@ class External(unittest.TestCase):
 
     def last(self):
         return json.loads(self.cli("release", "shop", "--status").stdout)
+
+    def py(self, code):
+        """run a few lines against the gate module itself, in its own process with this test's home and apps."""
+        e = dict(os.environ, LODESTAR_HOME=self.home, PYTHONPATH=ROOT, **self.env)
+        return subprocess.run([sys.executable, "-c", code], env=e, cwd=self.tmp, capture_output=True, text=True, timeout=120)
+
+    def start(self, *args, ignore=None):
+        """the CLI in the background, to be signalled; tearDown kills it if the test does not get that far."""
+        e = dict(os.environ, LODESTAR_HOME=self.home, **self.env)
+        p = subprocess.Popen(CLI + list(args), env=e, cwd=self.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             preexec_fn=(lambda: signal.signal(ignore, signal.SIG_IGN)) if ignore else None)
+        self.procs.append(p)
+        return p
+
+    def path(self, name):
+        return os.path.join(self.tmp, name)
+
+    def wait_file(self, name, p=None):
+        t0 = time.time()
+        while not os.path.exists(self.path(name)) and (p is None or p.poll() is None) and time.time() - t0 < 100:
+            time.sleep(0.02)
+        self.assertTrue(os.path.exists(self.path(name)), "%s never appeared" % name)
+
+    def pid(self, name):
+        self.wait_file(name)
+        for _ in range(250):                              # the file exists a moment before the number is in it
+            with open(self.path(name)) as f:
+                text = f.read().strip()
+            if text:
+                return int(text)
+            time.sleep(0.02)
+        self.fail("%s stayed empty" % name)
+
+    def assert_gone(self, name, within=5):
+        """the process a fake command wrote into <name> has ended (a zombie nobody collected counts as ended)."""
+        pid, t0 = self.pid(name), time.time()
+        while True:
+            try:
+                with open("/proc/%d/stat" % pid) as f:
+                    alive = f.read().rsplit(")", 1)[1].split()[0] != "Z"
+            except FileNotFoundError:
+                alive = False
+                if not os.path.isdir("/proc/self"):       # no /proc (macOS): ask the kernel
+                    try:
+                        os.kill(pid, 0)
+                        alive = True
+                    except ProcessLookupError:
+                        pass
+                    except OSError:
+                        alive = True
+            except (OSError, IndexError):
+                alive = True
+            if not alive:
+                return
+            if time.time() - t0 > within:
+                self.fail("process %d from %s is still running" % (pid, name))
+            time.sleep(0.05)
+
+    def releases(self):
+        c = sqlite3.connect(os.path.join(self.home, "lodestar.db"))
+        try:
+            return [(v, json.loads(d)) for v, d in c.execute("select verdict, detail from releases where app='shop' order by rowid")]
+        except sqlite3.OperationalError:                  # nothing was ever recorded
+            return []
+        finally:
+            c.close()
+
+    def locked(self):
+        return os.path.exists(os.path.join(self.home, "locks", "shop.lock"))
+
+    def lock_files(self):
+        """what is left in the locks folder, the check runner's own lock aside."""
+        return sorted(n for n in os.listdir(os.path.join(self.home, "locks")) if n != "shop.run.lock")
+
+    def marker(self, token):
+        return os.path.join(self.home, "locks", "shop.%s.finishing" % token)
+
+    def go(self, *flags, note="a note"):
+        """the gate with no publish command -> (token, result): the lock is held and the caller publishes."""
+        r = self.cli("release", "shop", "--who", "ci", "--note", note, *flags)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        line = r.stdout.strip().splitlines()[-1]
+        self.assertTrue(line.startswith("GO "), r.stdout)
+        return line.split()[1], r
+
+    def done(self, token, *flags, **env):
+        return self.cli("release", "shop", "--who", "ci", "--done", token, "--version", "1.2.3", *flags, **env)
+
+    def configure(self, **release):
+        self.write_app({"name": "Shop", "source": self.src, "adapter": None, "release": dict(release, critical=["j.checkout"])})
 
     def rows(self, check):
         c = sqlite3.connect(os.path.join(self.home, "lodestar.db"))
@@ -303,9 +412,10 @@ class External(unittest.TestCase):
     # ---- release: nothing after the publish goes unrecorded
     def test_interrupt_during_verify_records_verify_failed_and_frees_the_lane(self):
         e = dict(os.environ, LODESTAR_HOME=self.home, **self.env)
-        p = subprocess.Popen(CLI + ["release", "shop", "--who", "ci", "--note", "a note", "--version", "1.2.3", "--verify", "touch verifying; exec sleep 300",
+        p = subprocess.Popen(CLI + ["release", "shop", "--who", "ci", "--note", "a note", "--version", "1.2.3", "--verify", "echo $$ > bg.pid; touch verifying; exec sleep 300",
                                     "--rollback", "touch rolledback", "--", "touch", "published"], env=e, cwd=self.tmp, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        self.procs.append(p)
         try:
             t0 = time.time()
             while not os.path.exists(os.path.join(self.tmp, "verifying")) and p.poll() is None and time.time() - t0 < 100:
@@ -329,19 +439,573 @@ class External(unittest.TestCase):
         items = json.loads(self.cli("needs-you", "--json").stdout)["items"]
         self.assertEqual([(x["app"], x["journey"]) for x in items], [("shop", "release")])
         self.assertIn("KeyboardInterrupt", items[0]["why"])
+        self.assert_gone("bg.pid")                                     # the verify command has its own session now: the gate ends it
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "rolledback")))
 
-    def test_go_path_warns_that_verify_and_rollback_are_not_run(self):
-        r = self.cli("release", "shop", "--who", "ci", "--note", "n", "--verify", "touch verified", "--rollback", "touch rolledback")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        lines = r.stdout.strip().splitlines()
-        self.assertTrue(lines[-1].startswith("GO "))
-        self.assertIn("WARNING: the verify and rollback commands are not run on this path", r.stdout)
-        token = lines[-1].split()[1]
-        self.assertEqual(self.cli("release", "shop", "--who", "ci", "--done", token, "--version", "1").returncode, 0)
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "verified")))
-        r = self.cli("release", "shop", "--who", "ci", "--note", "n")           # nothing configured: no warning
+    # ---- release: the publish happens outside the process (GO <token>, then --done <token>)
+    ENV_TO_FILE = "echo $LODESTAR_APP $LODESTAR_RELEASE_VERSION $LODESTAR_RELEASE_WHO $LODESTAR_RELEASE_NOTE $LODESTAR_RELEASE_TIMEOUT >> "
+
+    def test_go_says_verify_runs_at_done_and_done_runs_it(self):
+        token, r = self.go("--verify", self.ENV_TO_FILE + "verified", "--rollback", "touch rolledback")
         self.assertNotIn("WARNING", r.stdout)
-        self.cli("release", "shop", "--abort", r.stdout.strip().splitlines()[-1].split()[1])
+        self.assertIn("INFO: verify (and rollback, if verify fails) will run when you call `--done %s`" % token, r.stdout)
+        self.assertIn("Repeat --verify and --rollback on that call", r.stdout)
+        self.assertFalse(os.path.exists(self.path("verified")))                 # nothing is verified before the caller published
+        st = self.last()
+        self.assertEqual((st["stage"], st["token"]), ("go", token))
+        r = self.done(token, "--verify", self.ENV_TO_FILE + "verified", "--rollback", "touch rolledback")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.strip().splitlines()[-1].startswith("PUBLISHED: shop 1.2.3, verified on attempt 1"))
+        with open(self.path("verified")) as f:
+            self.assertEqual(f.read().strip(), "shop 1.2.3 ci a note 600")       # version from --done, note from the lock, the limit
+        st = self.last()
+        self.assertEqual(st["last"]["verdict"], "published")
+        self.assertNotIn("lockedBy", st)
+        d = json.loads(st["last"]["detail"])
+        self.assertEqual((d["token"], d["verify"]["rc"], d["verify"]["attempts"]), (token, 0, 1))
+        self.assertFalse(os.path.exists(self.marker(token)))
+        self.assertFalse(os.path.exists(self.path("rolledback")))
+        token, r = self.go()                                                    # nothing configured: no extra line
+        self.assertEqual(len(r.stdout.strip().splitlines()), 1)
+        self.assertEqual(self.cli("release", "shop", "--abort", token).returncode, 0)
+
+    def test_done_verify_fail_rolls_back(self):
+        self.configure(verify="echo health check said 503; exit 7", rollback="echo $LODESTAR_RELEASE_VERSION > rolledback")
+        token, r = self.go()
+        self.assertIn("INFO: verify", r.stdout)
+        self.assertNotIn("Repeat", r.stdout)                                    # app.json supplies the commands: nothing to repeat
+        r = self.done(token)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.strip().splitlines()[-1].startswith("ROLLED BACK"))
+        st = self.last()
+        self.assertEqual(st["last"]["verdict"], "rolled-back")
+        self.assertNotIn("lockedBy", st)
+        d = json.loads(st["last"]["detail"])
+        self.assertEqual((d["verify"]["rc"], d["rollback"]["rc"], d["token"]), (7, 0, token))
+        self.assertIn("503", d["verify"]["tail"])
+        with open(self.path("rolledback")) as f:
+            self.assertEqual(f.read().strip(), "1.2.3")
+        self.assertRegex(self.changelog()[-1], r"· rolled-back · 1\.2\.3 · ci · a note · verify exit 7 after 1 attempt\(s\) · rollback exit 0$")
+        self.assertEqual(self.cli("needs-you").stdout.strip(), "nothing red")
+        self.assertFalse(os.path.exists(os.path.join(self.home, "map", "shop.json")))   # the Map snapshot is for a published release
+
+    def test_done_rollback_failure_is_exit_4_and_one_needs_you_item(self):
+        self.configure(verify="false", rollback="echo cannot reach the host; exit 9")
+        token, _ = self.go()
+        r = self.done(token)
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.strip().splitlines()[-1].startswith("ROLLBACK FAILED"))
+        st = self.last()
+        self.assertEqual(st["last"]["verdict"], "rollback-failed")
+        self.assertNotIn("lockedBy", st)
+        self.assertEqual(json.loads(st["last"]["detail"])["rollback"]["rc"], 9)
+        items = json.loads(self.cli("needs-you", "--json").stdout)["items"]
+        self.assertEqual([(x["app"], x["journey"], x["criticality"]) for x in items], [("shop", "release", "critical")])
+        self.assertIn("the rollback command exited 9", items[0]["why"])
+        self.configure(verify="false")                                          # no rollback command: verify-failed, also exit 4
+        token, _ = self.go()
+        r = self.done(token, "--verify-attempts", "2", "--verify-wait", "0")
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        last = self.last()["last"]
+        self.assertEqual((last["verdict"], json.loads(last["detail"])["verify"]["attempts"]), ("verify-failed", 2))
+        self.assertIn("no rollback command", self.changelog()[-1])
+
+    def test_done_without_a_verify_command_is_exactly_as_before(self):
+        token, r = self.go()
+        self.assertEqual(r.stdout, "GO %s  (lock held; publish now, then: lodestar release shop --done %s --version VERSION --note 'a note')\n" % (token, token))
+        r = self.cli("release", "shop", "--who", "ci", "--done", token, "--version", "1")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(r.stdout, "Map snapshot written: %s\n" % os.path.join(self.home, "map", "shop.json"))
+        self.assertEqual(self.releases(), [("published", {"token": token})])
+        self.assertRegex(self.changelog()[-1], r"^- \S+ · published · 1 · ci · $")
+        self.assertFalse(self.locked())
+        self.assertEqual(self.lock_files(), [])
+
+    def test_done_with_a_wrong_token_or_twice_runs_nothing(self):
+        self.configure(verify="echo ran >> verified")
+        token, _ = self.go()
+        for bad in ("0", "nope", token + "0"):
+            r = self.done(bad)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("lock token mismatch", r.stderr)
+        self.assertFalse(os.path.exists(self.path("verified")))
+        self.assertTrue(self.locked())                                          # the lane is still held by the real token
+        self.assertEqual(self.releases(), [])
+        self.assertEqual(self.done(token).returncode, 0)
+        with open(self.path("verified")) as f:
+            self.assertEqual(f.read().split(), ["ran"])
+        # A second --done after the first finished finds no lock, but the token already has a verdict: refused,
+        # nothing run, nothing recorded.
+        before = self.releases()
+        r = self.done(token)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("this token already finished: published at ", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        with open(self.path("verified")) as f:
+            self.assertEqual(f.read().split(), ["ran"])                         # verify did not run a second time
+        self.assertEqual(self.releases(), before)
+
+    def test_repeat_done_after_exit_4_keeps_the_needs_you_item(self):
+        self.configure(verify="false", rollback="exit 7")
+        token, _ = self.go()
+        self.assertEqual(self.done(token).returncode, 4)
+        before = self.releases()
+        card = lambda: [(x["app"], x["journey"]) for x in json.loads(self.cli("needs-you", "--json").stdout)["items"]]
+        self.assertEqual(card(), [("shop", "release")])
+        r = self.done(token)                                                    # e.g. CI re-runs the failed step
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)     # one line
+        self.assertIn("this token already finished: rollback-failed at ", r.stderr)
+        self.assertEqual(self.releases(), before)                              # nothing recorded
+        self.assertEqual(card(), [("shop", "release")])                        # the still-live failure stays in front of a person
+        self.assertFalse(self.locked())
+
+    def test_done_for_a_token_never_seen_without_a_lock_is_as_before(self):
+        self.configure(verify="touch verified")
+        r = self.done("abc123")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.releases(), [("published", {"token": "abc123"})])
+        self.assertFalse(os.path.exists(self.path("verified")))               # nothing is run
+
+    def test_done_needs_the_app_to_load(self):
+        self.configure(verify="touch verified")
+        token, _ = self.go()
+        r = self.done(token, LODESTAR_APPS_PATH="")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("LODESTAR_APPS_PATH", r.stderr)
+        self.assertIn("Nothing was run and the lock is kept", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertTrue(self.locked())
+        self.assertFalse(os.path.exists(self.path("verified")))
+        self.assertEqual(self.releases(), [])
+        self.assert_done_usage_error(self.done(token, "--verify-timeout", "0"), "--verify-timeout")   # bad settings keep the lock too
+        self.assertEqual(self.done(token).returncode, 0)
+
+    def assert_done_usage_error(self, r, text):
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(text, r.stderr)
+        self.assertIn("the lock is kept", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertTrue(self.locked())
+
+    def test_a_verify_or_rollback_flag_given_at_go_is_not_dropped_at_done(self):
+        token, _ = self.go("--verify", "touch verified-by-flag; false", "--rollback", "touch rolledback-by-flag")
+        with open(os.path.join(self.home, "locks", "shop.lock")) as f:
+            lock = f.read()
+        self.assertNotIn("verified-by-flag", lock)                              # no command string is stored in the lock
+        self.assertNotIn("rolledback-by-flag", lock)
+        self.assertEqual(json.loads(lock)["flags"], ["rollback", "verify"])     # only that the flags were given
+        self.assert_done_usage_error(self.done(token), "Repeat --verify")
+        self.assert_done_usage_error(self.done(token, "--verify", "touch verified-again; false"), "Repeat --rollback")
+        self.assertFalse(os.path.exists(self.path("verified-again")))           # nothing ran while a flag was missing
+        self.assertEqual(self.releases(), [])
+        r = self.done(token, "--verify", "touch verified-again; false", "--rollback", "touch rolledback-again")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertTrue(os.path.exists(self.path("rolledback-again")))
+        self.assertFalse(os.path.exists(self.path("verified-by-flag")))         # the commands of the first call were never run
+        self.configure(verify="true", rollback="true")                          # app.json may supply what the flag did
+        token, _ = self.go("--verify", "false")
+        self.assertEqual(self.done(token).returncode, 0)
+
+    def test_done_is_refused_while_a_release_runs_its_own_publish_and_sigterm_ends_that_publish(self):
+        p = self.start("release", "shop", "--who", "ci", "--note", "a note", "--version", "1.2.3", "--verify", "touch verified", "--rollback", "touch rolledback",
+                       "--", "sh", "-c", "sleep 300 & echo $! > bg.pid; touch publishing; wait")
+        self.wait_file("publishing", p)
+        st = self.last()
+        self.assertEqual(st["stage"], "gate")
+        r = self.done(st["token"], "--verify", "touch verified", "--rollback", "touch rolledback")   # the token is readable from --status
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("runs its own publish command", r.stderr)
+        self.assertIn("the lock is kept", r.stderr)
+        self.assertTrue(self.locked())
+        self.assertEqual(self.releases(), [])
+        p.send_signal(signal.SIGTERM)                                           # a CI job being cancelled mid-publish
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 143, out + err)
+        self.assertTrue(out.strip().splitlines()[-1].startswith("PUBLISH FAILED: the gate was terminated (SIGTERM)"))
+        verdict, d = self.releases()[-1]
+        self.assertEqual((verdict, d["error"]), ("publish-failed", "terminated by SIGTERM during publish"))
+        self.assertFalse(self.locked())
+        self.assert_gone("bg.pid")
+        self.assertFalse(os.path.exists(self.path("verified")))
+        self.assertFalse(os.path.exists(self.path("rolledback")))               # a failed publish is not rolled back
+
+    def test_two_done_calls_abort_while_finishing_and_sigterm_on_the_done_path(self):
+        self.configure(verify="sleep 300 & echo $! > bg.pid; touch verifying; wait", rollback="touch rolledback")
+        token, _ = self.go()
+        p = self.start("release", "shop", "--who", "ci", "--done", token, "--version", "1.2.3")
+        self.wait_file("verifying", p)
+        st = self.last()
+        self.assertEqual(st["finishing"]["pid"], p.pid)                         # --status shows who is finishing
+        r = self.done(token)                                                    # a second --done with the same token
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("already finishing: pid %d" % p.pid, r.stderr)
+        self.assertIn("--abort %s" % token, r.stderr)
+        self.assertEqual(self.releases(), [])
+        r = self.cli("release", "shop", "--who", "ci", "--abort", token)        # --abort while that --done is still verifying
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("aborted while `--done %s` was finishing (pid %d" % (token, p.pid), r.stdout)
+        self.assertFalse(self.locked())
+        self.assertFalse(os.path.exists(self.marker(token)))
+        p.send_signal(signal.SIGTERM)
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 143, out + err)
+        last = out.strip().splitlines()[-1]
+        self.assertTrue(last.startswith("ROLLBACK FAILED: shop 1.2.3 was published, then the gate stopped (terminated by SIGTERM during verify)"), out)
+        self.assertIn("the lock was aborted while this ran", last)
+        (v1, d1), (v2, d2) = self.releases()                                    # two rows for one token, and both say why
+        self.assertEqual((v1, d1["finishing"]["pid"], v2, d2["aborted"], d2["token"]), ("aborted", p.pid, "verify-failed", True, token))
+        log = self.changelog()
+        self.assertIn("aborted while --done was finishing (pid %d)" % p.pid, log[-2])
+        self.assertIn("the lock was aborted while --done was finishing", log[-1])
+        self.assert_gone("bg.pid")
+        self.assertFalse(os.path.exists(self.path("rolledback")))
+        self.assertFalse(self.locked())
+        self.assertEqual(self.lock_files(), [])
+
+    def test_a_marker_left_by_a_killed_done_does_not_block_a_later_release(self):
+        self.configure(verify="touch verified")
+        token, _ = self.go()
+        with open(self.marker(token), "w") as f:                                # as a --done killed mid-verify leaves it
+            json.dump({"token": token, "pid": 4194000, "at": "2026-01-01T00:00:00Z"}, f)
+        r = self.done(token)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("already finishing: pid 4194000", r.stderr)
+        self.assertIn("since 2026-01-01T00:00:00Z", r.stderr)
+        self.assertIn("lodestar release shop --abort %s" % token, r.stderr)     # and how to clear it
+        self.assertEqual(self.last()["finishing"], {"pid": 4194000, "at": "2026-01-01T00:00:00Z"})
+        self.assertFalse(os.path.exists(self.path("verified")))
+        self.assertEqual(self.cli("release", "shop", "--who", "ci", "--abort", token).returncode, 0)
+        self.assertEqual(self.lock_files(), [])
+        with open(self.marker("abc123"), "w") as f:                             # a marker for some other, long-gone token
+            f.write("{}")
+        token, _ = self.go()
+        self.assertFalse(os.path.exists(self.marker("abc123")))                 # swept when the lane is taken
+        with open(self.marker("abc123"), "w") as f:
+            f.write("{}")
+        self.assertEqual(self.done(token).returncode, 0)                        # and it never blocks another token
+        self.assertTrue(os.path.exists(self.path("verified")))
+
+    def test_done_compares_the_token_again_under_its_marker(self):
+        r = self.py('''
+import os, time
+from lodestar import gate
+token = gate.acquire("shop", "ci", "n")
+gate.mark_go("shop", token)
+real = gate.settings
+def swap(*a):                       # between the first token check and the marker: the lock changes hands
+    os.remove(gate.lock_path("shop"))
+    time.sleep(0.005)
+    print("NEW", gate.acquire("shop", "other", "n2"))
+    return real(*a)
+gate.settings = swap
+try:
+    gate.release("shop", "ci", "", done=token, verify="touch verified")
+except SystemExit as e:
+    print("EXIT", e)
+print("MARKER", os.path.exists(gate.marker_path("shop", token)), "LOCK", gate.read_lock("shop")["token"])
+''')
+        out = dict(line.split(" ", 1) for line in r.stdout.strip().splitlines())
+        self.assertIn("was released while this call started", out["EXIT"], r.stdout + r.stderr)
+        self.assertEqual((out["MARKER"], r.stderr), ("False LOCK " + out["NEW"], ""))    # marker gone, the new holder's lock untouched
+        self.assertFalse(os.path.exists(self.path("verified")))
+        self.assertEqual(self.releases(), [])
+
+    # ---- release: a timeout for each of the three commands, and the whole process group goes
+    BG = "sleep 300 & echo $! > bg.pid; "              # a fake command that leaves a child behind and writes its pid down
+
+    def test_publish_timeout_is_publish_failed_124_and_kills_the_group(self):
+        t0 = time.time()
+        r = self.release("--publish-timeout", "1", "--verify", "touch verified", "--rollback", "touch rolledback", publish=("sh", "-c", self.BG + "wait"))
+        self.assertEqual(r.returncode, 124, r.stdout + r.stderr)
+        self.assertLess(time.time() - t0, 60)
+        self.assertIn("publish (limit 1s)", r.stdout)                           # the limit in force is printed when the command starts
+        self.assertTrue(r.stdout.strip().splitlines()[-1].startswith("PUBLISH FAILED: the publish command timed out after 1s"))
+        st = self.last()
+        self.assertEqual(st["last"]["verdict"], "publish-failed")
+        self.assertNotIn("lockedBy", st)
+        d = json.loads(st["last"]["detail"])
+        self.assertEqual((d["rc"], d["timedOut"], d["timeout"]), (None, True, 1))
+        self.assertIn("timed out after 1s", self.changelog()[-1])
+        self.assert_gone("bg.pid")
+        self.assertFalse(os.path.exists(self.path("verified")))                 # not verified and not rolled back
+        self.assertFalse(os.path.exists(self.path("rolledback")))
+        self.assertEqual(self.cli("needs-you").stdout.strip(), "nothing red")
+
+    def test_verify_timeout_is_a_failed_attempt_then_rolls_back(self):
+        r = self.release("--verify", self.BG + "echo trying; wait", "--verify-timeout", "1", "--verify-attempts", "2", "--verify-wait", "0",
+                         "--rollback", "touch rolledback")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("verify (attempt 2 of 2, limit 1s)", r.stdout)
+        self.assertTrue(r.stdout.strip().splitlines()[-1].startswith("ROLLED BACK: shop 1.2.3 failed verify (timed out after 1s after 2 attempt(s))"))
+        d = json.loads(self.last()["last"]["detail"])
+        self.assertEqual((d["verify"]["rc"], d["verify"]["timedOut"], d["verify"]["timeout"], d["verify"]["attempts"]), (124, True, 1, 2))
+        self.assertEqual((d["rollback"]["rc"], d["rollback"]["timedOut"], d["rollback"]["timeout"]), (0, False, 900))
+        self.assertIn("trying", d["verify"]["tail"])                               # the output so far is kept
+        self.assertIn("verify exit 124 after 2 attempt(s) (timed out after 1s) · rollback exit 0", self.changelog()[-1])
+        self.assert_gone("bg.pid")
+        self.assertTrue(os.path.exists(self.path("rolledback")))
+
+    def test_verify_timeout_kills_a_child_that_ignores_sigterm_after_the_command_itself_went(self):
+        # The command (sh, waiting) dies on SIGTERM; its child ignores SIGTERM. SIGKILL still goes to the group.
+        t0 = time.time()
+        r = self.release("--verify", "(trap '' TERM; exec sleep 300) & echo $! > bg.pid; wait", "--verify-timeout", "1")
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assert_gone("bg.pid", within=1)
+        self.assertLess(time.time() - t0, 60)
+        self.assertEqual(self.last()["last"]["verdict"], "verify-failed")
+
+    def test_rollback_timeout_is_rollback_failed_and_sigkill_ends_a_command_that_traps_sigterm(self):
+        # The one test that pays the full grace: the rollback ignores SIGTERM, so only the SIGKILL 5 s later ends it.
+        t0 = time.time()
+        r = self.release("--verify", "false", "--rollback", "trap '' TERM; echo $$ > bg.pid; echo stuck on the old host; sleep 300", "--rollback-timeout", "1")
+        took = time.time() - t0
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertGreater(took, 5)
+        self.assertTrue(r.stdout.strip().splitlines()[-1].startswith("ROLLBACK FAILED: shop 1.2.3 failed verify (exit 1) and the rollback command timed out after 1s"))
+        st = self.last()
+        self.assertEqual(st["last"]["verdict"], "rollback-failed")
+        self.assertNotIn("lockedBy", st)
+        d = json.loads(st["last"]["detail"])
+        self.assertEqual((d["rollback"]["rc"], d["rollback"]["timedOut"], d["rollback"]["timeout"]), (124, True, 1))
+        self.assertIn("stuck on the old host", d["rollback"]["tail"])
+        self.assert_gone("bg.pid")
+        items = json.loads(self.cli("needs-you", "--json").stdout)["items"]
+        self.assertEqual([(x["app"], x["journey"]) for x in items], [("shop", "release")])
+        self.assertIn("the rollback command timed out after 1s", items[0]["why"])
+
+    def test_timeouts_come_from_app_json_and_a_flag_wins(self):
+        self.configure(verify=self.BG + "wait", rollback="touch rolledback", timeouts={"verify": 1, "rollback": 30})
+        r = self.release()
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("verify (attempt 1 of 1, limit 1s)", r.stdout)
+        self.assertIn("rolling back (limit 30s)", r.stdout)
+        self.assert_gone("bg.pid")
+        self.configure(verify="echo limit=$LODESTAR_RELEASE_TIMEOUT", timeouts={"verify": 1})
+        r = self.release("--verify-timeout", "45")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("limit=45", r.stdout)                                     # the flag wins, and the command is told its limit
+
+    def test_bad_timeouts_are_usage_errors_before_the_lock(self):
+        for flag in ("--publish-timeout", "--verify-timeout", "--rollback-timeout"):
+            self.assert_usage_error(self.release(flag), flag + " needs a value")
+            for bad in ("0", "-1", "nan", "inf", "soon"):
+                self.assert_usage_error(self.release("--verify", "false", "--rollback", "touch rolledback", flag, bad), "-timeout")
+        for bad, text in (({"verify": "5"}, "release.timeouts.verify"), ({"publish": 0}, "release.timeouts.publish"), ({"rollback": True}, "release.timeouts.rollback"),
+                          ({"verfy": 5}, "release.timeouts must be"), ([5], "release.timeouts must be")):
+            self.configure(timeouts=bad)
+            self.assert_usage_error(self.release(), text)
+        self.assertFalse(os.path.exists(self.path("rolledback")))
+
+    def test_verify_or_rollback_that_cannot_start_counts_as_failed(self):
+        r = self.release("--verify", "no-such-binary-xyz --check", "--rollback", "touch rolledback")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)                  # the shell reports 127: a failed attempt, then the rollback
+        self.assertEqual(json.loads(self.last()["last"]["detail"])["verify"]["rc"], 127)
+        r = self.py('''
+import os
+from lodestar import gate
+print("PUBLISH", gate.run_cmd(["no-such-binary-xyz"], dict(os.environ), 5))
+def cannot(*a, **k):
+    raise OSError("sh is gone")
+gate.subprocess.Popen = cannot
+detail = {}
+print("VERDICT", gate.after_publish("check", "undo", 1, 0, dict(os.environ), detail))
+print("DETAIL", detail["verify"]["rc"], detail["verify"]["error"], "/", detail["rollback"]["rc"], detail["rollback"]["error"])
+print("LEFT", [n for n in os.listdir(gate.tempfile.gettempdir()) if n.startswith("lodestar-release-") and str(os.getpid()) in n])
+''')
+        self.assertEqual(r.stderr, "")
+        self.assertNotIn("Traceback", r.stdout)
+        self.assertIn("'rc': 127", r.stdout)
+        self.assertIn("no-such-binary-xyz", r.stdout)
+        self.assertIn("VERDICT rollback-failed", r.stdout)                      # verify could not start, then neither could the rollback
+        self.assertIn("DETAIL 127 OSError: sh is gone / 127 OSError: sh is gone", r.stdout)
+
+    def test_the_output_file_is_private_and_removed(self):
+        r = self.py('''
+import os, stat, tempfile
+from lodestar import gate
+tempfile.tempdir = os.path.join(os.getcwd(), "outfiles")
+os.mkdir(tempfile.tempdir)
+print("MODE", gate.shell("stat -c %a outfiles/* 2>/dev/null || stat -f %Lp outfiles/*", dict(os.environ))[1].strip())
+print("LEFT", os.listdir(tempfile.tempdir))
+gate.shell("sleep 300 & echo $! > bg.pid; wait", dict(os.environ, LODESTAR_RELEASE_TIMEOUT="0.3"))
+print("LEFT", os.listdir(tempfile.tempdir))
+''')
+        self.assertEqual(r.stderr, "")
+        self.assertIn("MODE 600", r.stdout)
+        self.assertEqual(r.stdout.count("LEFT []"), 2, r.stdout)                # removed after a normal end and after a timeout
+        self.assert_gone("bg.pid")
+
+    # ---- release: SIGTERM and SIGHUP after the publish exited 0 still leave a verdict and a free lane
+    def signalled(self, sig, wait_for, *flags, publish=("touch", "published"), ignore=None):
+        p = self.start("release", "shop", "--who", "ci", "--note", "a note", "--version", "1.2.3", *flags, "--", *publish, ignore=ignore)
+        self.wait_file(wait_for, p)
+        t0 = time.time()
+        p.send_signal(sig)
+        out, err = p.communicate(timeout=60)
+        return p.returncode, out, err, time.time() - t0
+
+    def test_sigterm_during_verify_records_verify_failed_and_frees_the_lane(self):
+        rc, out, err, took = self.signalled(signal.SIGTERM, "verifying", "--verify", self.BG + "touch verifying; wait", "--rollback", "touch rolledback")
+        self.assertEqual(rc, 143, out + err)
+        self.assertNotIn("Traceback", err)
+        self.assertLess(took, 4)                                                # well inside what a CI runner allows before SIGKILL
+        self.assertTrue(out.strip().splitlines()[-1].startswith("ROLLBACK FAILED: shop 1.2.3 was published, then the gate stopped (terminated by SIGTERM during verify)"), out)
+        st = self.last()
+        self.assertEqual(st["last"]["verdict"], "verify-failed")
+        self.assertNotIn("lockedBy", st)
+        d = json.loads(st["last"]["detail"])
+        self.assertEqual((d["error"], d["rollback"]), ("terminated by SIGTERM during verify", None))
+        self.assertIn("terminated by SIGTERM during verify", self.changelog()[-1])
+        self.assert_gone("bg.pid")
+        self.assertFalse(os.path.exists(self.path("rolledback")))
+        items = json.loads(self.cli("needs-you", "--json").stdout)["items"]
+        self.assertEqual([(x["app"], x["journey"]) for x in items], [("shop", "release")])
+        self.assertIn("terminated by SIGTERM", items[0]["why"])
+
+    def test_sighup_during_rollback_records_rollback_failed(self):
+        rc, out, err, _ = self.signalled(signal.SIGHUP, "rolling", "--verify", "false", "--rollback", self.BG + "touch rolling; wait")
+        self.assertEqual(rc, 129, out + err)
+        st = self.last()
+        self.assertEqual(st["last"]["verdict"], "rollback-failed")
+        self.assertNotIn("lockedBy", st)
+        self.assertEqual(json.loads(st["last"]["detail"])["error"], "terminated by SIGHUP during rollback")
+        self.assert_gone("bg.pid")
+
+    def test_an_ignored_sighup_stays_ignored(self):
+        rc, out, err, _ = self.signalled(signal.SIGHUP, "verifying", "--verify", "touch verifying; sleep 1; touch verified", ignore=signal.SIGHUP)   # as under nohup
+        self.assertEqual(rc, 0, out + err)
+        self.assertTrue(os.path.exists(self.path("verified")))
+        self.assertEqual(self.last()["last"]["verdict"], "published")
+
+    def test_a_publish_that_exits_0_is_never_publish_failed_because_of_a_signal(self):
+        # The publish traps SIGTERM and still exits 0: it went out. The gate was told to stop, so verify did not run.
+        rc, out, err, _ = self.signalled(signal.SIGTERM, "publishing", "--verify", "touch verified", "--rollback", "touch rolledback",
+                                         publish=("sh", "-c", "trap 'echo finishing the upload; exit 0' TERM; " + self.BG + "touch publishing; wait"))
+        self.assertEqual(rc, 143, out + err)
+        st = self.last()
+        self.assertEqual(st["last"]["verdict"], "verify-failed")               # still live and unchecked: a person has to look
+        self.assertNotIn("lockedBy", st)
+        d = json.loads(st["last"]["detail"])
+        self.assertEqual((d["rc"], d["error"]), (0, "terminated by SIGTERM during verify"))
+        self.assertIn("finishing the upload", out)
+        self.assert_gone("bg.pid")
+        self.assertFalse(os.path.exists(self.path("verified")))
+        self.assertEqual(len(json.loads(self.cli("needs-you", "--json").stdout)["items"]), 1)
+
+    def test_a_signal_while_the_verdict_is_recorded_changes_nothing(self):
+        r = self.py('''
+import json, signal
+from lodestar import gate
+real_record, real_now, state = gate.record, gate.now_iso, {"recording": False, "signals": 0}
+def now(*a):
+    if state["recording"]:          # the handler runs in the middle of the insert and of the changelog line
+        gate._on_signal(signal.SIGTERM, None)
+        state["signals"] += 1
+    return real_now(*a)
+def record(*a):
+    state["recording"] = True
+    try:
+        return real_record(*a)
+    finally:
+        state["recording"] = False
+gate.now_iso, gate.record = now, record
+rc = gate.release("shop", "ci", "a note", version="1.2.3", cmd=["true"], verify="true", rollback="touch rolledback")
+print("RESULT", json.dumps([rc, state["signals"], gate.SIG.flag == signal.SIGTERM, signal.getsignal(signal.SIGTERM) is signal.SIG_DFL]))
+''')
+        result = [l for l in r.stdout.splitlines() if l.startswith("RESULT ")]
+        self.assertEqual(json.loads(result[0][7:]), [0, 2, True, True], r.stdout + r.stderr)   # exit 0, flag seen, old handler back
+        self.assertEqual(r.stderr, "")
+        self.assertEqual([v for v, _ in self.releases()], ["published"])        # one row, the verdict that was decided
+        self.assertEqual(len(self.changelog()), 1)
+        self.assertFalse(self.locked())
+        self.assertFalse(os.path.exists(self.path("rolledback")))
+
+    def test_sigterm_during_the_gate_checks_frees_the_lane_and_publishes_nothing(self):
+        r = self.py('''
+import os, signal
+from lodestar import gate
+def checks(app):                    # the signal lands while the release-critical checks run
+    os.kill(os.getpid(), signal.SIGTERM)
+    raise AssertionError("the handler should have stopped the checks")
+gate.evaluate = checks
+print("RC", gate.release("shop", "ci", "n", cmd=["touch", "published"]), os.path.exists(gate.lock_path("shop")))
+''')
+        self.assertIn("RC 143 False", r.stdout, r.stdout + r.stderr)
+        self.assertIn("nothing was published and the lock is free", r.stderr)
+        self.assertFalse(os.path.exists(self.path("published")))
+        self.assertEqual(self.releases(), [])
+
+    # ---- release: text for people is one line, and caller text never reaches a command string
+    NASTY = "1.9 fix\nsecond line\r\x1b[31mred\x1b[0m ‮evil end $(touch injected) `touch injected` '; touch injected; '"
+
+    def test_note_and_version_with_control_characters_stay_one_line(self):
+        before = 0
+        r = self.cli("release", "shop", "--who", "ci\x1b[2J", "--note", self.NASTY, "--version", "1.9\n2.0\x07", "--verify", "printf 'bad\\033[31m\\nrow\\r\\n'; false",
+                     "--", "sh", "-c", 'printf %s "$LODESTAR_RELEASE_NOTE" > note.txt')
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        with open(self.path("note.txt"), newline="") as f:
+            self.assertEqual(f.read(), self.NASTY)                              # the command gets the caller's text as it was, in a variable
+        self.assertFalse(os.path.exists(self.path("injected")))
+        with open(os.path.join(self.home, "changelog", "shop.md")) as f:
+            log = f.read()
+        self.assertEqual(log.count("\n"), before + 1)                           # one changelog line
+        last = r.stdout.strip().splitlines()[-1]
+        items = json.loads(self.cli("needs-you", "--json").stdout)["items"]
+        self.assertEqual(len(items), 1)
+        for text in (log.rstrip("\n"), last, items[0]["title"], items[0]["why"], items[0]["subject"]):
+            self.assertNotRegex(text, "[\x00-\x1f\x7f-\x9f  ‪-‮]")
+        self.assertIn("1.9 2.0", items[0]["title"])
+        self.assertIn("bad", items[0]["why"])
+        self.assertIn("· 1.9 2.0 · ci [2J · 1.9 fix second line", log)
+
+    def test_the_paste_ready_done_line_quotes_the_note(self):
+        import shlex
+        token, r = self.go(note=self.NASTY)
+        lines = r.stdout.splitlines()
+        self.assertEqual(len(lines), 1)                                         # GO is one line whatever the note holds
+        self.assertNotRegex(lines[0], "[\x00-\x1f\x7f-\x9f  ‪-‮]")
+        words = shlex.split(lines[0][lines[0].index("lodestar release"):].rstrip(")"))
+        self.assertEqual(words[:7], ["lodestar", "release", "shop", "--done", token, "--version", "VERSION"])
+        self.assertEqual(words[7], "--note")                                    # the placeholder is one plain word
+        self.assertEqual(words[-2], "--note")                                   # the whole note is one shell word: nothing in it runs
+        self.assertTrue(words[-1].startswith("1.9 fix second line"))
+        self.assertIn("$(touch injected)", words[-1])
+        self.cli("release", "shop", "--abort", token)
+
+    def test_text_read_back_from_lock_and_owner_files_is_cleaned(self):
+        token, _ = self.go()
+        lock = os.path.join(self.home, "locks", "shop.lock")
+        with open(lock) as f:
+            L = json.load(f)
+        with open(lock, "w") as f:
+            json.dump(dict(L, who="mallory\n\x1b[2JGO fake"), f)
+        for r, text in ((self.go_raw(), "mallory [2JGO fake holds"), (self.done("0"), "held by mallory [2JGO fake (")):   # lane busy; token mismatch
+            self.assertEqual(r.returncode, 1)
+            self.assertIn(text, r.stderr)
+            self.assertNotRegex(r.stderr.rstrip("\n"), "[\x00-\x09\x0b-\x1f\x7f-\x9f]|\n.*\n")
+        self.cli("release", "shop", "--abort", token)
+        with open(os.path.join(self.home, "locks", "shop.owner.json"), "w") as f:
+            json.dump({"who": "owner\x1b[31m", "at": "now\r", "rule": "one\nlane", "notes": "the\x07notes"}, f)
+        r = self.go_raw()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("owned by owner [31m since now (one lane)", r.stderr)
+        self.assertNotRegex(r.stderr.rstrip("\n"), "[\x00-\x1f\x7f-\x9f]")
+        r = self.py('''
+from lodestar import gate
+for kw in ({"who": "a\\x00b"}, {"note": "a\\x00b"}, {"version": "1\\x00"}):
+    try:
+        gate.release("shop", kw.get("who", "owner\\x1b[31m"), kw.get("note", "n"), version=kw.get("version"), cmd=["touch", "published"])
+    except SystemExit as e:
+        print("EXIT", e)
+print("LOCKED", gate.read_lock("shop"))
+''')
+        self.assertEqual(r.stdout.count("must not contain a NUL byte"), 3, r.stdout + r.stderr)   # refused before the lock is taken
+        self.assertIn("LOCKED None", r.stdout)
+        self.assertFalse(os.path.exists(self.path("published")))
+
+    def go_raw(self):
+        return self.cli("release", "shop", "--who", "ci", "--note", "n")
 
 
 if __name__ == "__main__":

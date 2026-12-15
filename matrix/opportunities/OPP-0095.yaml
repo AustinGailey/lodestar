@@ -1,0 +1,25 @@
+id: OPP-0095
+title: "Release gate: should a publish that timed out or was terminated raise a
+  Needs-you item?"
+type: build
+pillar: security-stability
+status: candidate
+summary: "Since OPP-0057 (decision 0026) a publish command that runs over its
+  timeout, or is stopped because the gate received SIGTERM or SIGHUP, is killed
+  with its process group and recorded as publish-failed. Like every failed
+  publish it is not rolled back and raises no Needs-you item (decision 0012,
+  item 5: nothing is assumed to be live). A publish that was killed part-way may
+  be partly live, though: the gate's last line and the changelog say so, but
+  nobody is asked to look. The plan review of OPP-0057 left this to the human:
+  should a killed publish (detail.timedOut, or detail.error 'terminated by ...
+  during publish') show under Needs you until a later release is published or
+  rolled back, and should the gate offer to run the rollback command for it?
+  Either answer changes decision 0012 item 5. Evidence:
+  reliability/lodestar/gate.py (publish-failed paths),
+  docs/decisions/0026-release-gate-done-path-and-timeouts.md ('Open to the
+  human')."
+source:
+  - OPP-0057
+depends_on: []
+agent_mode: human-led
+acceptance: []

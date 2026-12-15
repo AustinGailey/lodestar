@@ -8,7 +8,7 @@
 import { createHmac } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { kindOf, type QueuedPost } from '../bus/posts.ts';
+import { kindOf, SAFE_ID, type QueuedPost } from '../bus/posts.ts';
 import { isModuleUse, loadChannelAdapter, loadModuleAdapter } from '../channels/adapters.ts';
 import { CHANNELS_FILE, loadChannels } from '../channels/registry.ts';
 import { canPublish, type AdapterConfig, type ChannelAdapter, type PostingAdapter } from '../channels/types.ts';
@@ -34,8 +34,7 @@ export class UncertainSendError extends Error {
 export const isUncertain = (e: unknown): boolean => !!e && typeof e === 'object' && (e as { uncertain?: unknown }).uncertain === true;
 
 export const OUTBOX_DIR = join('.lodestar', 'outbox');
-/** A post id that is safe to use as a file name. Ids come from bus records, which agents write. */
-export const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export { SAFE_ID } from '../bus/posts.ts';
 
 /** Sends nothing. Writes what would go out to `.lodestar/outbox/<id>.json` (gitignored). */
 export const dryRunAdapter: PostingAdapter = {
