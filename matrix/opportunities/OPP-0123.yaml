@@ -36,5 +36,5 @@ acceptance:
 actuals:
   effort: 2
   completed_at: '2026-12-15'
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/51
   notes: "humansOf drops the bare `human` pass; requireHuman(view, agent, what) in src/bus/agents.ts runs inside the transaction of every human-only write (heading, spend cap and lift, automation level, assign, recall, dispatch reset). The Observatory gate set and openAsks default no longer add `human`; `--to human` addressing unchanged. Decision 0061; docs/autonomy.md, publishing.md, observatory.md, collaboration.md updated. Tests: test/bare-human.test.ts, plus the bare id in the pi select/reject and sprint accept CLI loops; fixtures in autonomy, dispatch and human-claims tests register their human (test/helpers.ts registerHuman). Follow-up OPP-0129: role-only passes that do not read humansOf."
