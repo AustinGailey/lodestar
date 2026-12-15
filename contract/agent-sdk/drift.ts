@@ -11,6 +11,7 @@
  * `contract.ts` carries no directive and must compile in the same run. The controls at the top show
  * that the helpers used to build the wrong copies leave a type that still passes when nothing changed.
  */
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AgentSdkModule,
   PreToolUseInput,
@@ -27,6 +28,7 @@ import type {
   ModuleMatches,
   OptionsMatch,
   QueryParamsMatch,
+  QueryReturnMatches,
   ResultSubtypeKnown,
   Sdk,
   ServerMatches,
@@ -50,6 +52,9 @@ type ContentItem = SdkToolResult['content'][number];
 type SdkToolArgs = Parameters<Sdk['tool']>;
 type SdkServerArgs = Parameters<Sdk['createSdkMcpServer']>;
 type SdkQueryArgs = Parameters<Sdk['query']>;
+/** What the SDK's `query` returns (`Query`), and what the driver's local `query` declares. */
+type SdkQueryReturn = ReturnType<Sdk['query']>;
+type LocalQueryReturn = ReturnType<AgentSdkModule['query']>;
 
 // ---- Controls: rebuilt with nothing changed, each still passes (no directive) ----
 
@@ -72,6 +77,11 @@ export type Controls = [
   Expect<QueryParamsMatch<QueryParams, SdkQueryArgs>>,
   Expect<ServerMatches<ServerOptions, [...SdkServerArgs, transport?: string]>>,
   Expect<QueryParamsMatch<QueryParams, [...SdkQueryArgs, session?: string]>>,
+  // The SDK's return type passed explicitly, and an async generator of its messages.
+  Expect<QueryReturnMatches<LocalQueryReturn, SdkQueryReturn>>,
+  Expect<QueryReturnMatches<LocalQueryReturn, AsyncGenerator<SDKMessage, void>>>,
+  // The driver passing a fifth argument of the type the SDK takes there.
+  Expect<ToolCallMatches<(...args: [...ToolArgs, extras: SdkToolArgs[4]]) => unknown>>,
 ];
 
 // ---- Session options ----
@@ -158,6 +168,12 @@ export type D26 = Expect<ToolCallMatches<LocalTool, Required<SdkToolArgs>>>;
 // @ts-expect-error `tool` without the handler parameter: the driver passes one argument too many
 export type D27 = Expect<ToolCallMatches<LocalTool, [SdkToolArgs[0], SdkToolArgs[1], SdkToolArgs[2]]>>;
 
+// @ts-expect-error the driver passing a fifth argument of a type the SDK does not take there
+export type D34 = Expect<ToolCallMatches<(...args: [...ToolArgs, extras: number]) => unknown>>;
+
+// @ts-expect-error a tool name the driver passes as a number
+export type D35 = Expect<ToolCallMatches<(name: number, description: string, shape: ToolArgs[2], handler: ToolArgs[3]) => unknown>>;
+
 // @ts-expect-error `createSdkMcpServer` with a required second parameter
 export type D28 = Expect<ServerMatches<ServerOptions, [...SdkServerArgs, transport: string]>>;
 
@@ -165,6 +181,18 @@ export type D28 = Expect<ServerMatches<ServerOptions, [...SdkServerArgs, transpo
 export type D29 = Expect<QueryParamsMatch<QueryParams, [...SdkQueryArgs, session: string]>>;
 
 // ---- The query and its messages ----
+
+// @ts-expect-error `query` returning a promise of the query (an async `query`): not async-iterable
+export type D30 = Expect<QueryReturnMatches<LocalQueryReturn, Promise<SdkQueryReturn>>>;
+
+// @ts-expect-error `query` returning a synchronous iterable of messages
+export type D31 = Expect<QueryReturnMatches<LocalQueryReturn, Iterable<SDKMessage>>>;
+
+// @ts-expect-error `query` returning `Promise<void>`
+export type D32 = Expect<QueryReturnMatches<LocalQueryReturn, Promise<void>>>;
+
+// @ts-expect-error `query` returning `void`
+export type D33 = Expect<QueryReturnMatches<LocalQueryReturn, void>>;
 
 // @ts-expect-error a renamed query parameter: `prompt` -> `input`
 export type D21 = Expect<QueryParamsMatch<Change<QueryParams, { input: string }, 'prompt'>>>;

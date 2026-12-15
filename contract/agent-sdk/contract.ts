@@ -48,6 +48,8 @@ export type Expect<T extends true> = T;
 export type All<T extends readonly boolean[]> = [T[number]] extends [true] ? true : false;
 export type IsAny<T> = 0 extends 1 & T ? true : false;
 export type NotAny<T> = IsAny<T> extends true ? false : true;
+/** False for `never`: a type inferred from something that no longer has the expected shape. */
+export type NotNever<T> = [T] extends [never] ? false : true;
 export type Assignable<From, To> = [From] extends [To] ? true : false;
 export type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 /** Every key the local type names is a declared key of the SDK's type. */
@@ -62,6 +64,13 @@ export type Named<T> = { [K in keyof T as string extends K ? never : number exte
 export type CallComplete<LArgs extends readonly unknown[], RArgs extends readonly unknown[]> = Assignable<
   { [K in keyof LArgs]: K extends keyof RArgs ? RArgs[K] : never },
   RArgs
+>;
+/**
+ * Each argument the driver passes is one the SDK takes at that position, for every position the
+ * driver passes. Positions in `Skip` are compared another way.
+ */
+export type ArgsAssignable<LArgs extends readonly unknown[], RArgs extends readonly unknown[], Skip = never> = All<
+  [...{ [K in keyof LArgs]: K extends Skip ? true : K extends keyof RArgs ? Assignable<LArgs[K], RArgs[K]> : false }]
 >;
 /** An interface as a plain object type (an interface is not assignable to a type with an index signature). */
 export type Plain<T> = { [K in keyof T]: T[K] };
@@ -80,7 +89,10 @@ type SdkServerArgs = Parameters<Sdk['createSdkMcpServer']>;
 type SdkServerOptions = SdkServerArgs[0];
 type SdkQueryArgs = Parameters<Sdk['query']>;
 type SdkQueryParams = SdkQueryArgs[0];
-type SdkYield = ReturnType<Sdk['query']> extends AsyncIterable<infer M> ? M : never;
+type SdkQueryReturn = ReturnType<Sdk['query']>;
+/** What a `for await` over the return yields; `never` when the return is not an async iterable. */
+type YieldOf<R> = R extends AsyncIterable<infer M> ? M : never;
+type SdkYield = YieldOf<SdkQueryReturn>;
 
 export type SdkTypesResolved = All<
   [
@@ -107,7 +119,11 @@ export type SdkTypesResolved = All<
     NotAny<SdkServer['instance']>,
     NotAny<SdkServerOptions>,
     NotAny<SdkQueryParams>,
+    NotAny<SdkQueryReturn>,
     NotAny<SdkYield>,
+    // Without this, a `query` that stops returning an async iterable makes `SdkYield` `never`, and
+    // every comparison from `never` holds.
+    NotNever<SdkYield>,
     NotAny<SDKMessage>,
     NotAny<SDKResultMessage>,
     NotAny<SDKResultSuccess>,
@@ -196,9 +212,8 @@ type ContentOf<L> = L extends { content: Array<infer C> } ? C : never;
 export type ToolCallMatches<LTool extends (...args: never[]) => unknown, RArgs extends readonly unknown[] = SdkToolArgs> = All<
   [
     CallComplete<Parameters<LTool>, RArgs>,
-    Assignable<Parameters<LTool>[0], Parameters<SdkTool>[0]>,
-    Assignable<Parameters<LTool>[1], Parameters<SdkTool>[1]>,
-    Assignable<Parameters<LTool>[2], Parameters<SdkTool>[2]>,
+    // Every position but the handler's (compared below, from the SDK's side), however many the driver passes.
+    ArgsAssignable<Parameters<LTool>, RArgs, '3'>,
     // The SDK calls the handler with the parsed arguments: the driver's handler must accept them.
     Assignable<Parameters<SdkToolHandler>[0], Parameters<Extract<Parameters<LTool>[3], (...args: never[]) => unknown>>[0]>,
   ]
@@ -220,6 +235,16 @@ export type ServerMatches<LServerOptions, RArgs extends readonly unknown[] = Sdk
 >;
 
 // ---- Messages: SDK -> driver ----
+
+/**
+ * What `query` returns is what the driver's local `query` declares: an async iterable, which the
+ * driver consumes with `for await`. `RReturn` is the SDK's return type; only `drift.ts` passes another
+ * one. The not-`never` line stops a return that is no longer an async iterable from passing
+ * `MessagesMatch` vacuously.
+ */
+export type QueryReturnMatches<LReturn, RReturn = SdkQueryReturn> = All<
+  [Assignable<RReturn, LReturn>, Assignable<RReturn, AsyncIterable<unknown>>, NotNever<YieldOf<RReturn>>]
+>;
 
 /** Everything `query` yields can be read as the driver's message type. */
 export type MessagesMatch<LMessage> = All<[Assignable<SdkYield, LMessage>, Assignable<SDKMessage, LMessage>]>;
@@ -254,6 +279,7 @@ export type Contract = [
   Expect<ToolCallMatches<LocalTool>>,
   Expect<HandlerExtraIsUnknown>,
   Expect<ServerMatches<Parameters<AgentSdkModule['createSdkMcpServer']>[0]>>,
+  Expect<QueryReturnMatches<ReturnType<AgentSdkModule['query']>>>,
   Expect<MessagesMatch<SdkMessage>>,
   Expect<ResultMessagesMatch>,
 ];
