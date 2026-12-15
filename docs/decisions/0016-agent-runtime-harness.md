@@ -71,10 +71,46 @@ log are a separate item (OPP-0016), so this item also had to define the seam the
 - The SDK path is not run in CI. It is covered offline by a stand-in module that checks the options
   the driver builds and, checking input before the handler as the real SDK does, that every attempt
   makes one dispatcher pass and that overlapping calls each get their own result and record. A renamed SDK option shows up only in
-  the manual smoke run (`docs/runtime.md`), until OPP-0068 adds a typings check. Bump the pin on purpose.
+  the manual smoke run (`docs/runtime.md`), until OPP-0068 adds a typings check (it did: see the
+  amendment below). Bump the pin on purpose.
 - The driver describes the SDK surface it uses with local types, read from the published typings of
-  the pinned version. They must be re-read on every bump.
+  the pinned version. They must be re-read on every bump (now by the contract check, see the amendment).
 - The audit recorder is in memory. The `Governance` interface is the seam for the vault and the
   persistent log (OPP-0016) and may widen then.
 - Out of scope here: a CLI command, real connectors, the product Buddies, spend tracking (OPP-0050),
   remote MCP transports.
+
+## Amendment (OPP-0068), 2026-12-15: a typings contract check, in its own install root
+
+- **Decided by:** the builder (builder-d068) proposed the plan on the bus; the reviewer (reviewer-5a7d)
+  approved it with eight conditions and chose an amendment here over a new record, so that whoever
+  bumps the pin reads one record. The plan check was `auto` at the autopilot level. A human can veto it.
+- **What stays true.** The SDK path is still not run in CI: no model call, no key, no platform binary.
+  The SDK stays an optional peer, pinned exactly, loaded by dynamic import, and
+  `npm ci && npm run check` still work with it absent.
+- **What is added.** `npm run check:agent-sdk` (CI job `agent-sdk-contract`) typechecks the driver's
+  local types against the published typings of the pinned version. `contract/agent-sdk/contract.ts`
+  compares them piece by piece, in the direction each value flows, and requires every key the driver
+  names to be declared on the SDK side. `contract/agent-sdk/drift.ts` feeds the same comparisons
+  deliberately wrong copies, one `@ts-expect-error` per mismatch, so the same compile proves the check
+  can fail. A renamed, removed or retyped option, field or export now fails a check before a bump merges.
+- **Why its own install root.** The platform binary is an optional dependency of the SDK, so
+  `npm ci --omit=optional --ignore-scripts` installs the typings without it (about 72 MB; the binary alone is about 313 MB
+  on linux-x64). At the repo root that flag skips the SDK itself, because the root lists it as an optional
+  peer, and prunes the platform package `tsx` needs. So `contract/agent-sdk/` has its own
+  `package.json` and committed lockfile (the SDK and `@anthropic-ai/sdk`, both exact), is not a
+  workspace, and the root install, lockfile and `npm run check` are untouched. A test in
+  `npm run check` reads the files and fails when the nested pin, its lockfile, `AGENT_SDK_VERSION` and
+  the root peer pin disagree.
+- **Why not a direct "the module is assignable to `AgentSdkModule`".** It does not hold, by design of
+  the local types: they use `unknown` for values the driver only passes through, and the tool result
+  is an interface while `CallToolResult` has an index signature. The driver's types were left as they
+  are; tightening them is a separate choice.
+- **What it does not cover.** It is type-level only. Behaviour that changes behind an unchanged type
+  is invisible to it, so the manual smoke run stays in the bump procedure (`docs/runtime.md`).
+- **`skipLibCheck: false` in the contract's tsconfig stays.** With it on, an import the SDK's typings
+  cannot resolve would turn into `any` and pass. Turning it on later is a weaker check: it needs its
+  own reviewed PR that says why, never a quiet fallback.
+- **In CI** the job keeps the workflow's `contents: read` token, runs on `pull_request` (never
+  `pull_request_target`), sets no secret and no key, and fails when a `claude-agent-sdk-*` platform
+  package is installed or the SDK's typings are missing.

@@ -1,7 +1,7 @@
 name: ci
 
-# Runs `npm run check` (typecheck, tests, matrix validation) and the reliability tests (stdlib Python) on every PR
-# and on pushes to main.
+# Runs `npm run check` (typecheck, tests, matrix validation), the reliability tests (stdlib Python) and the
+# Agent SDK contract check (typings only) on every PR and on pushes to main.
 # Unlike review-gate, this checks out and runs the PR's own code, so it uses `pull_request`
 # (read-only token, no secrets) and never `pull_request_target`.
 
@@ -38,3 +38,30 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m unittest discover -s reliability/tests
+
+  # Typechecks the Agent SDK driver's local types against the published typings of the pinned SDK
+  # (docs/runtime.md). The SDK is installed in its own root, contract/agent-sdk, from the committed
+  # lockfile, without optional packages (the platform binary) and without install scripts. Nothing is
+  # run against a model: no key, no secret.
+  agent-sdk-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check:agent-sdk
+      - name: The install holds the SDK's typings and no platform binary
+        run: |
+          sdk=contract/agent-sdk/node_modules/@anthropic-ai/claude-agent-sdk
+          if [ ! -s "$sdk/sdk.d.ts" ]; then
+            echo "::error::$sdk/sdk.d.ts is missing or empty: the check compared against nothing"
+            exit 1
+          fi
+          found=$(find contract/agent-sdk/node_modules -type d -name 'claude-agent-sdk-*')
+          if [ -n "$found" ]; then
+            echo "::error::a platform package was installed: $found"
+            exit 1
+          fi

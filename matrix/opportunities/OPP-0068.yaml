@@ -2,7 +2,7 @@ id: OPP-0068
 title: Contract check for the Agent SDK driver against the pinned SDK typings
 type: build
 pillar: agility-accessibility
-status: scored
+status: done
 summary: "The Agent SDK driver (OPP-0017) describes the SDK surface it uses with
   local types, and CI never installs the SDK, so a renamed option in a new SDK
   release shows up only in a manual smoke run. A job that installs the pinned
@@ -45,3 +45,14 @@ rationale:
     the guide; some trial and error on the install is likely. Confidence medium.
     Evidence: src/runtime/drivers/agent-sdk.ts, .github/workflows/ci.yml,
     OPP-0017, OPP-0004."
+actuals:
+  effort: 3
+  completed_at: 2026-12-15
+  pr: PENDING
+  notes: "contract/agent-sdk is its own install root (the SDK and @anthropic-ai/sdk, exact, lockfile
+    committed), installed with npm ci --omit=optional --ignore-scripts, so the typings arrive without
+    the platform binary; the flag cannot be used at the repo root. contract.ts compares the driver's
+    local types with the pinned typings piece by piece and by declared keys; drift.ts proves it fails
+    on 23 single mismatches. npm run check:agent-sdk and the CI job agent-sdk-contract run it; a
+    files-only test in npm run check keeps the four pins equal. No drift found at 0.3.347. Type-level
+    only: the manual smoke run stays in the bump procedure. Decision 0016 amended, no new record."
