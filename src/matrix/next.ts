@@ -1,5 +1,6 @@
 import { isStale, type Claim } from '../bus/claims.ts';
 import { fits, pinned, type Heading } from './heading.ts';
+import { blockLabel, type ExternalDeps } from './ids.ts';
 import { rank, readiness, type Ranked } from './score.ts';
 import type { Opportunity } from './schema.ts';
 
@@ -24,6 +25,11 @@ export interface NextOptions {
    * even before a PR has put it in the matrix; once it is there, the matrix's copy is the one used.
    */
   incidents?: { item: Opportunity }[];
+  /**
+   * What each cross-repo dependency resolved to (`resolveExternal`). Absent, every item with such a
+   * dependency stays blocked.
+   */
+  external?: ExternalDeps;
 }
 
 /**
@@ -36,12 +42,12 @@ export interface NextOptions {
  * is closed. The rest holds for it as for any item: it must be ready, not human-led and unclaimed,
  * a rejected or finished one is never offered, and one the heading's `exclude` names is not put first.
  */
-export function nextReady(opps: Opportunity[], claims: Claim[], { any = false, limit = 5, now = Date.now(), selectAuto = false, heading = {}, incidents = [] }: NextOptions = {}): Next[] {
+export function nextReady(opps: Opportunity[], claims: Claim[], { any = false, limit = 5, now = Date.now(), selectAuto = false, heading = {}, incidents = [], external }: NextOptions = {}): Next[] {
   const claimed = new Set(claims.filter((c) => !isStale(c, now)).map((c) => c.opp));
   const onMatrix = new Set(opps.map((o) => o.id));
   const fixes = new Set(incidents.map((i) => i.item.id).filter((id) => !heading.exclude?.includes(id)));
   const all = [...opps, ...incidents.map((i) => i.item).filter((item, n, items) => fixes.has(item.id) && !onMatrix.has(item.id) && items.findIndex((x) => x.id === item.id) === n)];
-  const ready = rank(all).filter((r) => r.readiness.ready && r.opp.agent_mode !== 'human-led' && !claimed.has(r.opp.id));
+  const ready = rank(all, { external }).filter((r) => r.readiness.ready && r.opp.agent_mode !== 'human-led' && !claimed.has(r.opp.id));
   const via = (r: Ranked): Via | null =>
     fixes.has(r.opp.id)
       ? 'incident'
@@ -74,12 +80,12 @@ export function nextReady(opps: Opportunity[], claims: Claim[], { any = false, l
  * heading pins or fits it. The fix item of an open incident may be picked wherever `next` puts it
  * first. Claims are not looked at here; `claim` settles those.
  */
-export function pickVerdict(o: Opportunity, opps: Opportunity[], { selectAuto = false, heading = {}, incidents = [] }: Pick<NextOptions, 'selectAuto' | 'heading' | 'incidents'> = {}): { ok: boolean; reason: string } {
+export function pickVerdict(o: Opportunity, opps: Opportunity[], { selectAuto = false, heading = {}, incidents = [], external }: Pick<NextOptions, 'selectAuto' | 'heading' | 'incidents' | 'external'> = {}): { ok: boolean; reason: string } {
   const no = (reason: string) => ({ ok: false, reason });
   if (o.agent_mode === 'human-led') return no(`${o.id} is human-led: it stays with a human at every level`);
-  const r = readiness(o, new Map(opps.map((x) => [x.id, x])));
+  const r = readiness(o, new Map(opps.map((x) => [x.id, x])), external);
   if (!r.ready) {
-    if (r.reason === 'dependencies') return no(`${o.id} is blocked by ${r.blockedBy.join(', ')}`);
+    if (r.reason === 'dependencies') return no(`${o.id} is blocked by ${r.blockedBy.map((d) => blockLabel(d, external)).join(', ')}`);
     if (r.reason === 'feasibility') return no(`${o.id} is below the feasibility floor`);
     return no(`${o.id} is ${o.status}: only scored or selected items can be picked`);
   }

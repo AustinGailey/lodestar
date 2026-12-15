@@ -91,6 +91,15 @@ cost in the period, the cost per shipped item, and whether an optional weekly ca
 `npx lodestar report ../app ../site --days 7 --out weekly.md`. It only reads; schedule it however
 you like (cron, CI, an agent session) and send the file wherever you read things.
 
+### Depending on another project
+
+An item can wait for an item in another Lodestar repo: `depends_on: [beta/OPP-0003]`. A portfolio
+index, one YAML file kept outside the repo (`--index FILE`, `LODESTAR_INDEX` or
+`~/.lodestar/index.yaml`), says where each project's matrix lives. `validate` reports an unknown
+project or item, and `rank`, `next` and `dispatch` hold the item back until the other one is done.
+`npx lodestar report --index` reports on every project in the index that has a local path. No
+command prints where a project lives. See [docs/portfolio.md](docs/portfolio.md).
+
 ### Due dates
 
 Any item can carry a `due` day and an `owner` (a role such as `human`, `counsel` or `ops`), and

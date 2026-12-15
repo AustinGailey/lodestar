@@ -2,7 +2,7 @@ id: OPP-0048
 title: Project-qualified item ids, cross-repo depends_on and a portfolio index
 type: build
 pillar: existing-systems
-status: scored
+status: done
 summary: "Each repo on Lodestar is an island: its own bus, its own item ids, and no way for an item
   in one project to depend on a feature in another. Introduce project-qualified ids
   (`project/OPP-0001`), let `depends_on` name an item in another repo, and add a portfolio index:
@@ -32,3 +32,15 @@ acceptance:
   - An item whose cross-repo dependency is not done is not ready and never appears in `next`
   - "`lodestar report` can read its project list from the index"
   - With no index present every existing command and test behaves as before
+actuals:
+  effort: 8
+  completed_at: "2026-12-15"
+  pr: "https://github.com/AustinGailey/lodestar/pull/14"
+  notes: "Qualified ids are a reference form for depends_on only; the index lives outside the repo
+    (--index, LODESTAR_INDEX, ~/.lodestar/index.yaml). Resolution fails closed and fetches into a
+    throwaway bare repo. Took migration 0004 and decision 0021, the numbers no open PR held.
+    Smaller than estimated: readiness already blocked on any dependency it could not find, so
+    unwired callers were safe without changes. Review found two leaks, both fixed: an inherited
+    GIT_DIR sent the throwaway fetch into the current repo (the read now pins GIT_DIR and drops
+    every GIT_* variable outside an allowlist), and report --index repeated git errors that quote
+    a remote (warnings for an index project are now fixed text)."
