@@ -18,6 +18,8 @@ acceptance:
   - "`lodestar validate --bus` fails and lists every malformed record"
   - an unreadable review verdict that could be on the current head never lets
     the gate report success
+  - skipping never changes who counts as human or which level applies, and
+    never opens a gate main would keep closed
   - tests break one file per record kind
 scores:
   value: 5
@@ -49,4 +51,4 @@ actuals:
   effort: 3
   completed_at: '2026-12-15'
   pr: https://github.com/AustinGailey/lodestar/pull/23
-  notes: "listClaims, listAgents, listMessages, listReviews and readRequest skip a file that does not parse or has the wrong shape (src/bus/malformed.ts) and take an optional collector. The CLI names each skipped record once on stderr when it exits; `lodestar validate --bus` reads the whole bus and fails with the list, plain validate stays offline. The gate goes through gateOf: an unreadable verdict that could be on the current head keeps it PENDING, since it might be a request-changes. Single-record reads by path still throw (OPP-0088). No decision record: the behaviour is written up in docs/collaboration.md. Effort as scored."
+  notes: "listClaims, listAgents, listMessages, listReviews and readRequest skip a file that does not parse or has the wrong shape (src/bus/malformed.ts) and take an optional collector. The CLI names each skipped record once on stderr when it exits; `lodestar validate --bus` reads the whole bus and fails with the list, plain validate stays offline. The gate goes through gateOf: an unreadable verdict that could be on the current head keeps it PENDING, since it might be a request-changes. After review, skipping fails closed: a skipped verdict that parses is judged by its content and by its file name only when it does not; humansOf (src/bus/agents.ts, one copy for the CLI, the Observatory and dispatch) keeps the id and role of a skipped presence record that still shows them and otherwise refuses, naming the file, so the automation level, spend cap, heading, plan, order, publish and legal checks never answer without a human they cannot see; the plan check never passes over an unreadable message; review request refuses to write over an unreadable request. Single-record reads by path still throw (OPP-0088). No decision record: the behaviour is written up in docs/collaboration.md. Effort as scored."

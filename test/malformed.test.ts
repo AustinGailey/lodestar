@@ -151,7 +151,7 @@ test('CLI: commands warn about skipped records on stderr and keep working; valid
 
   plant(a!, {
     'claims/OPP-0002.json': '{',
-    'agents/broken.json': '{"id": 3}',
+    'agents/broken.json': '{"id": "broken", "role": "builder"}',
     'messages/20260101T000000000Z-x-0001.md': 'junk',
     'reviews/pr-7/20260101T000000000Z-reviewer-r-aaaaaaaaaaaa.json': '{',
   });

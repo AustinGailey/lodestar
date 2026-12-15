@@ -13,7 +13,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listAgents, type Agent } from '../bus/agents.ts';
+import { humansOf, type Agent } from '../bus/agents.ts';
 import { BusConflict, fetchBus, type BusView } from '../bus/bus.ts';
 import { listClaims, type Claim } from '../bus/claims.ts';
 import {
@@ -157,13 +157,8 @@ interface World {
   canSetReason?: string;
 }
 
-/** Same rule as the CLI: registered human identities, plus the bare id "human" unless another role took it. */
-export function humansOf(view: BusView | null): Set<string> {
-  const agents = view ? listAgents(view) : [];
-  const out = new Set(agents.filter((a) => a.role === 'human').map((a) => a.id));
-  if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.add('human');
-  return out;
-}
+/** Same rule as the CLI (src/bus/agents.ts); re-exported for the callers that import it from here. */
+export { humansOf };
 
 /** A broken lodestar.yaml key is the validator's to report; the panel just shows no file default. */
 const quiet = <T>(read: () => T | null): T | null => {

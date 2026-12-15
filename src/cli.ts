@@ -6,9 +6,9 @@ import { parseArgs } from 'node:util';
 import YAML from 'yaml';
 import { git, repoRoot } from './git.ts';
 import { BUS_BRANCH, BusConflict, fetchBus, transact, type BusView } from './bus/bus.ts';
-import { agentPath, ensureRegistered, hello, identityOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
+import { agentPath, ensureRegistered, hello, humansOf, identityOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
 import { branchFor, claim, claimRefusal, heartbeat, isStale, listClaims, release, type Claim } from './bus/claims.ts';
-import { inbox, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
+import { inbox, listMessages, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
 import { crossCheckExternal, loadMatrix, MATRIX_DIR } from './matrix/load.ts';
@@ -34,7 +34,7 @@ import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, next
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, statusOnMain } from './matrix/durable.ts';
 import { gateOf, prHead, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
-import { skippedRecords } from './bus/malformed.ts';
+import { skippedRecords, type Skipped } from './bus/malformed.ts';
 import { checkBus } from './bus/check.ts';
 import { openPulls, setStatus } from './review/github.ts';
 import { githubIssues } from './sync/github-issues.ts';
@@ -352,14 +352,6 @@ function parseHoldHours(raw: string): number | Partial<Record<HoldableCheck, num
   return out;
 }
 
-function humansOf(view: BusView | null): Set<string> {
-  const agents = view ? listAgents(view) : [];
-  const out = new Set(agents.filter((a) => a.role === 'human').map((a) => a.id));
-  // The bare id "human" counts too, unless something registered under it with another role.
-  if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.add('human');
-  return out;
-}
-
 function reviewersOf(view: BusView): Set<string> {
   return new Set(listAgents(view).filter((a) => a.role === 'reviewer').map((a) => a.id));
 }
@@ -422,6 +414,12 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
         case 'plan': {
           const opp = (flags.opp as string) ?? fail('autonomy check plan needs --opp');
           v = planVerdict(policy, thread(view, opp), opp, agent.id, humans, Date.now(), reviewersOf(view));
+          // A skipped message might be a human's "Not yet", or a newer plan: it never lets a plan pass.
+          const unread: Skipped[] = [];
+          listMessages(view, unread);
+          if (v.ok && unread.length) {
+            v = { ok: false, reason: `unreadable message(s) on the bus might be a decision on this plan: ${unread.map((s) => s.path).join(', ')}. A human must repair or remove them` };
+          }
           break;
         }
         case 'merge': {

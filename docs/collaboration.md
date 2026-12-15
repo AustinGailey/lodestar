@@ -120,12 +120,28 @@ or has the wrong shape. The list functions for claims, presence, messages and re
 stderr (`warning: skipped malformed bus record <path> (<why>)`), and `lodestar validate --bus` reads
 the whole bus and fails with the list. Plain `validate` stays offline.
 
-Skipping is not always harmless, so two cases stay closed:
+The rule for skipping: it never makes a check answer more permissively than refusing would. It
+never changes who counts as a human or which automation level applies, and it never opens a gate.
+So these cases stay closed:
 
-- A review record that cannot be read might be a `request-changes`. If it could be a verdict on the
-  PR's current head (its file name carries that commit, or no commit at all), the gate stays
-  `PENDING` and names the file until it is repaired or removed, or a new push makes it outdated. An
-  unreadable `request.json` reads as "no review requested".
+- A review record that cannot be read might be a `request-changes`. When the file still parses, its
+  content decides, as for any verdict: unless its `sha` names another commit, the gate stays
+  `PENDING` and names the file until it is repaired or removed, or a new push makes it outdated.
+  When it does not parse, only the file name is left (`<stamp>-<agent>-<first 12 of the sha>.json`):
+  a name that carries the head, or no commit at all, keeps the gate `PENDING`. A file that neither
+  parses nor kept the name the CLI gave it is not covered.
+- An unreadable `request.json` reads as "no review requested" and keeps the gate `PENDING`.
+  `review request` refuses to write over it: its author cannot be read, so a new request could
+  change who the author is. A human repairs or removes it.
+- Who is human decides the automation level, the spend cap, the heading, plan approvals, orders and
+  the publish and legal checks. A skipped presence record that still shows its `id` and a known
+  `role` keeps both, so nothing changes. One that does not could be a human whose settings would
+  stop counting, or another role registered under the id `human`: every command that needs to know
+  who is human (`autonomy`, `next`, `claim`, `spend`, `heading`, `publish`, ...) refuses with
+  `cannot tell who is a human` and the file's path until it is repaired or removed. Commands that
+  do not need it (`status`, `inbox`, `review status`) keep working.
+- `autonomy check plan` never says `GO` while any message on the bus is unreadable: it might be a
+  human's "Not yet", or a newer plan.
 - A skipped claim shows its item as unclaimed in lists, but `claim` on that item still fails on the
   bad file rather than taking it over.
 
