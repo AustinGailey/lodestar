@@ -1,0 +1,94 @@
+{
+  "about": "Synthetic. A made-up organisation in the shape of GitHub REST API responses, written by hand for the Discovery tests. No real organisation, account or repository was read to make it. Keys are the request path and query; `body` is JSON, `text` is a raw body.",
+  "routes": {
+    "/orgs/acme-example/repos?type=all&per_page=2&page=1": {
+      "body": [
+        { "id": 1001, "name": "web", "full_name": "acme-example/web", "private": true, "visibility": "private", "html_url": "https://github.com/acme-example/web", "description": "The storefront", "fork": false, "archived": false, "default_branch": "main", "language": "TypeScript", "pushed_at": "2026-12-01T10:00:00Z" },
+        { "id": 1002, "name": "api", "full_name": "acme-example/api", "private": true, "visibility": "private", "html_url": "https://github.com/acme-example/api", "description": "Orders and stock", "fork": false, "archived": false, "default_branch": "release/2026", "language": "Go", "pushed_at": "2026-12-10T08:30:00Z" }
+      ]
+    },
+    "/orgs/acme-example/repos?type=all&per_page=2&page=2": {
+      "body": [
+        { "id": 1003, "name": "docs-site", "full_name": "acme-example/docs-site", "private": false, "visibility": "public", "html_url": "https://github.com/acme-example/docs-site", "description": null, "fork": false, "archived": true, "default_branch": "main", "language": "HTML", "pushed_at": "2024-03-02T12:00:00Z" },
+        { "id": 1004, "name": "legacy-tools", "full_name": "acme-example/legacy-tools", "private": true, "visibility": "internal", "html_url": "https://github.com/acme-example/legacy-tools", "description": "Old scripts", "fork": true, "archived": false, "default_branch": "master", "language": "Ruby", "pushed_at": "2023-07-19T09:15:00Z" }
+      ]
+    },
+    "/orgs/acme-example/repos?type=all&per_page=2&page=3": {
+      "body": [
+        { "id": 1005, "name": "empty-repo", "full_name": "acme-example/empty-repo", "private": true, "html_url": "https://github.com/acme-example/empty-repo", "description": null, "fork": false, "archived": false, "default_branch": "main", "language": null, "pushed_at": null }
+      ]
+    },
+
+    "/repos/acme-example/web/languages": { "body": { "TypeScript": 182340, "CSS": 20110, "JavaScript": 4020 } },
+    "/repos/acme-example/web/git/trees/main?recursive=1": {
+      "body": {
+        "sha": "1111111111111111111111111111111111111111",
+        "truncated": false,
+        "tree": [
+          { "path": ".github", "mode": "040000", "type": "tree", "sha": "a1" },
+          { "path": ".github/CODEOWNERS", "mode": "100644", "type": "blob", "sha": "a2", "size": 120 },
+          { "path": ".github/workflows", "mode": "040000", "type": "tree", "sha": "a3" },
+          { "path": ".github/workflows/ci.yml", "mode": "100644", "type": "blob", "sha": "a4", "size": 900 },
+          { "path": ".github/workflows/deploy.yaml", "mode": "100644", "type": "blob", "sha": "a5", "size": 700 },
+          { "path": "Dockerfile", "mode": "100644", "type": "blob", "sha": "a6", "size": 300 },
+          { "path": "package.json", "mode": "100644", "type": "blob", "sha": "a7", "size": 800 },
+          { "path": "src/index.ts", "mode": "100644", "type": "blob", "sha": "a8", "size": 1200 },
+          { "path": "vercel.json", "mode": "100644", "type": "blob", "sha": "a9", "size": 80 },
+          { "path": "vendor/widgets", "mode": "160000", "type": "commit", "sha": "aa" }
+        ]
+      }
+    },
+    "/repos/acme-example/web/contents/.github/CODEOWNERS?ref=main": {
+      "text": "# Who reviews what\n*            @acme-example/web-team\n/src/checkout/ @acme-example/payments @sam-example  # money\n/docs/       docs@acme.example\n/generated/\n"
+    },
+
+    "/repos/acme-example/api/languages": { "body": { "Go": 410200, "HCL": 15300, "Dockerfile": 900 } },
+    "/repos/acme-example/api/git/trees/release%2F2026?recursive=1": {
+      "body": {
+        "sha": "2222222222222222222222222222222222222222",
+        "truncated": true,
+        "tree": [
+          { "path": ".circleci/config.yml", "mode": "100644", "type": "blob", "sha": "b1", "size": 600 },
+          { "path": "CODEOWNERS", "mode": "100644", "type": "blob", "sha": "b2", "size": 40 },
+          { "path": "docs/CODEOWNERS", "mode": "100644", "type": "blob", "sha": "b3", "size": 40 },
+          { "path": "Jenkinsfile", "mode": "100644", "type": "blob", "sha": "b4", "size": 500 },
+          { "path": "cmd/server/main.go", "mode": "100644", "type": "blob", "sha": "b5", "size": 2200 },
+          { "path": "deploy/Dockerfile.worker", "mode": "100644", "type": "blob", "sha": "b6", "size": 300 },
+          { "path": "deploy/docker-compose.yml", "mode": "100644", "type": "blob", "sha": "b7", "size": 400 },
+          { "path": "deploy/k8s/kustomization.yaml", "mode": "100644", "type": "blob", "sha": "b8", "size": 200 },
+          { "path": "infra/main.tf", "mode": "100644", "type": "blob", "sha": "b9", "size": 1500 },
+          { "path": "infra/variables.tf", "mode": "100644", "type": "blob", "sha": "ba", "size": 300 }
+        ]
+      }
+    },
+    "/repos/acme-example/api/contents/CODEOWNERS?ref=release%2F2026": { "text": "* @acme-example/backend\r\n*.tf @acme-example/platform\r\n" },
+
+    "/repos/acme-example/docs-site/languages": { "body": { "HTML": 9000 } },
+    "/repos/acme-example/docs-site/git/trees/main?recursive=1": {
+      "body": {
+        "sha": "3333333333333333333333333333333333333333",
+        "truncated": false,
+        "tree": [
+          { "path": "index.html", "mode": "100644", "type": "blob", "sha": "c1", "size": 9000 },
+          { "path": "netlify.toml", "mode": "100644", "type": "blob", "sha": "c2", "size": 60 }
+        ]
+      }
+    },
+
+    "/repos/acme-example/legacy-tools/languages": { "status": 403, "body": { "message": "Resource not accessible by personal access token" } },
+    "/repos/acme-example/legacy-tools/git/trees/master?recursive=1": {
+      "body": {
+        "sha": "4444444444444444444444444444444444444444",
+        "truncated": false,
+        "tree": [
+          { "path": ".travis.yml", "mode": "100644", "type": "blob", "sha": "d1", "size": 100 },
+          { "path": "Procfile", "mode": "100644", "type": "blob", "sha": "d2", "size": 30 },
+          { "path": "bin/run.rb", "mode": "100755", "type": "blob", "sha": "d3", "size": 700 }
+        ]
+      }
+    },
+
+    "/repos/acme-example/empty-repo/languages": { "body": {} },
+    "/repos/acme-example/empty-repo/git/trees/main?recursive=1": { "status": 409, "body": { "message": "Git Repository is empty." } }
+  }
+}

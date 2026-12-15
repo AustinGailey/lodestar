@@ -57,6 +57,12 @@ Postgres copy inside the CLI process (no server, no network), with pgvector for 
 every opportunity file comes back byte for byte. Guide: [docs/database.md](docs/database.md).
 Credentials can be kept encrypted in a vault, where every use is recorded: [docs/vault.md](docs/vault.md).
 
+**Discovery, read-only.** `npx lodestar discover vcs --org NAME --embedded --data-dir .lodestar/db` inventories an
+organisation's repositories (languages, CI, code owners, deploy configs) and writes Systems and Connections to the local
+database. It only sends GET requests, GitHub first, behind an interface any version control tool can implement.
+A read that fails or is cut short is unknown, never empty: earlier rows are kept and the command exits 2.
+Guide: [docs/discovery.md](docs/discovery.md).
+
 ### The Observatory
 
 `npx lodestar observatory` opens a live 3D sky of the whole operation, built on three.js. You are

@@ -1,0 +1,13 @@
+id: OPP-0084
+title: "PI proposals: chain items blocked only by a proposed item"
+type: build
+pillar: risks-opportunities
+status: candidate
+summary: Let pi propose include an item whose only open dependency is itself in
+  the same proposal, ordered after it. Today such an item goes to not_fitting
+  with reason dependency (decision 0022).
+source:
+  - OPP-0009
+depends_on: []
+agent_mode: agent+review
+acceptance: []

@@ -4,8 +4,9 @@ One YAML file per opportunity in `opportunities/`, named `<id>.yaml`. Schema: `s
 `npx lodestar validate` checks every file and the dependency graph; CI will run it on every PR.
 
 ## Lifecycle
-`candidate` → `scored` → `selected` (a human picks it for the PI) → `done` (set in the PR that
-completes it, with `actuals`). Also `rejected`. *In progress* is derived from bus claims.
+`candidate` → `scored` → `selected` (a human picks it for the PI, see "PI proposals") → `done`
+(set in the PR that completes it, with `actuals`). Also `rejected`. *In progress* is derived from
+bus claims.
 
 Selection is optional where the heading selects. At automation level `autopilot` or `full` (the
 `select` check is auto, see `docs/autonomy.md`), `lodestar next` offers `selected` items first and
@@ -112,6 +113,103 @@ point: the raw guess times the factor for that type (if it has at least 3 finish
 the pillar, else everything finished), snapped to the effort scale. Say so in `rationale.effort`
 when the correction changed the number. So record `actuals.effort` as the work felt, not as it
 was estimated: an echoed estimate teaches the calibration nothing.
+
+## PI proposals
+`npx lodestar pi propose --weeks 6` offers calculated objectives for the next PI. It writes one new
+file, `matrix/pis/PI-NN.yaml` (the next free number), and nothing else: no item, score, heading,
+`lodestar.yaml`, claim or bus write, at any automation level, and never over an existing file.
+`--dry-run` prints the file instead of writing it. It reads the matrix only (no bus, no network, no model),
+so the same matrix, `--date` (default: today, UTC) and flags give the same bytes.
+
+How it is calculated:
+- **Estimated capacity** is points finished per week over the velocity window (the last 8 weeks,
+  `--velocity-weeks M`) times `--weeks`. It is an estimate from past work, never a promise. The file
+  records the window, the finished items and points in it and the number of weeks with no finished
+  work, and carries a `warnings` list (also printed) when the window has fewer than 3 finished
+  items, when half or more of its weeks are empty, or when one week holds more than half of the
+  points. With no finished work in the window the estimated capacity is 0 and nothing new is proposed.
+- **Cost** of an item is its `scores.effort` corrected by past estimate error (the same correction
+  as `lodestar velocity --estimate`, unrounded). Each item records the raw `effort`, the `cost` and
+  the `basis` of the correction; basis `none` means there was too little history and the raw
+  estimate was used.
+- Items already `selected` come first, marked `committed`, and use capacity first. If they cost
+  more than the estimated capacity, the file says so and nothing new is proposed.
+- Then ready `scored` items in WSJF order, each taken when its cost fits what is left. Only ready
+  items are proposed: every dependency `done`, `feasibility` at or over the floor, acceptance
+  criteria written.
+- **Objectives** are calculated, not written: one per pillar, naming its items, their points and
+  their summed cost of delay, highest first.
+- `not_fitting` lists up to 10 ranked items that were left out, each with a reason: `capacity`,
+  `dependency` (with the ids it waits on, also when the blocker is itself proposed, and always for
+  a dependency in another project), `feasibility`, `acceptance` (no acceptance criteria) or
+  `human-led`. Human-led items are never proposed and never count against capacity.
+  `not_fitting_omitted` counts the rest.
+
+The heading and its `exclude` are not applied: a proposal is the same whoever runs it. The human
+drops what is off course when selecting.
+
+**Selecting is a human's decision.** A PI file is `proposed`, `selected` or `rejected`.
+- `npx lodestar pi select PI-01 [--only OPP,OPP] [--drop OPP,OPP] [--note TEXT]` records the
+  decision in the PI file (`decision: { by, on, items, note }`) and sets the chosen `scored` items
+  to `selected`, changing their status line and nothing else.
+- `npx lodestar pi reject PI-01 [--note TEXT]` records the same block with no items. It touches no item.
+
+Both are refused unless the caller is a human registered on the bus, and refused when the bus
+cannot be read. They refuse a PI that is not `proposed`, an id that is not in the proposal's
+`items`, and a chosen item that is no longer `scored`, has no acceptance criteria or is
+`human-led`. The note is stored as one line. The files reach `main` through a PR and the review
+gate like any matrix change.
+
+`lodestar validate` checks structure only: the file is named after its id, no id is used twice,
+status and decision block agree, and objectives and the decision name only items of the proposal
+that exist in the matrix. It cannot prove who decided: a decision block is text in a file.
+Authority is checked in review. An agent's PR that adds or changes a PI decision block, sets a PI
+to `selected` or `rejected`, or flips an item to `selected` is blocking unless the PR body
+quotes the human's decision and where it was made, `by` is that human, and the diff does exactly
+that and no more. That is the only way an agent carries a selection; an agent never runs
+`pi select` under a human identity.
+
+## Sprints and burndown
+A sprint file, `matrix/sprints/SPRINT-NN.yaml`, is a plan: a `start` day, an `end` day (both UTC,
+both included, at most 92 days), an optional one-line `goal` and the `items` in scope. It holds no
+points and no record of what is finished. A sprint is `draft` or `accepted`.
+
+- `npx lodestar sprint draft --start 2027-03-01 --end 2027-03-12 --items OPP-0101,OPP-0102 [--goal TEXT]`
+  writes one new file (the next free number) and nothing else, never over an existing file.
+  `--dry-run` prints it. It refuses an item that is not in the matrix, has no estimate, or is
+  already `done` or `rejected`. A draft decides nothing and changes no item.
+- `npx lodestar sprint accept SPRINT-01 [--note TEXT] [--date YYYY-MM-DD]` records a human's
+  acceptance in the file (`decision: { by, on, note }`). It touches no item: a sprint does not
+  select work (that is a PI's job, see "PI proposals"). It is refused unless the caller is a human
+  registered on the bus, and refused when the bus cannot be read. The goal and the note are stored
+  as one line.
+- `npx lodestar sprint burndown [SPRINT-01] [--date YYYY-MM-DD] [--ref REF] [--json]` renders the
+  points remaining at the end of each day of the sprint (default: the highest-numbered sprint),
+  next to the straight "ideal" line. Days after `--date` (default: today, UTC) show `-`.
+
+**The burndown is read from git history, never tallied by hand.** Everything comes from one commit,
+`--ref` (a branch, a tag or a commit id; default `HEAD`), and the sprint file:
+- An item's **points** are its `scores.effort` in the item file at that commit. The scope is their sum.
+- An item's **finish day** is the UTC day (committer date) of the commit that set its file to
+  `status: done`, looking only at that commit's first-parent history. On `main` that is the merge
+  of the PR that finished it, not the day the work was committed on a branch. An item reopened and
+  finished again counts from the later day. `actuals.completed_at` is not read.
+- The working tree's item files are not read, only the sprint file. An item that is not a valid
+  item file at the commit is an error, not a guess.
+
+It is read-only and offline (no bus, no network, no model), so the same sprint file, commit and
+`--date` give the same output. Use `--ref origin/main` for what has merged; on a work branch
+`HEAD` also counts that branch's own commits. In a shallow clone the older commits are missing, so
+a finish day can be later than the real one: the output says so, and `git fetch --unshallow` fixes it.
+Notes under the table also name items with no estimate (counted as 0), items finished before the
+sprint started or after it ended, and a sprint that is still a draft.
+
+`lodestar validate` checks structure only: the file is named after its id, no id is used twice,
+dates make a sprint, status and decision block agree, and every item exists in the matrix. It
+works with no `matrix/sprints/` directory. It cannot prove who accepted: a decision block is text
+in a file. Authority is checked in review. An agent's PR that adds or changes a sprint decision
+block or sets a sprint to `accepted` is blocking unless the PR body quotes the human's decision and where it was made
+and `by` is that human. An agent never runs `sprint accept` under a human identity.
 
 ## GitHub Issues mirror
 `.github/workflows/issues-sync.yml` runs `lodestar issues sync` whenever the matrix changes on

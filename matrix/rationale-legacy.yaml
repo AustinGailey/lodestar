@@ -5,10 +5,7 @@
 # holds the original ten). OPP-0077 gets each one a rationale; OPP-0019 is human-led, so its
 # rationale comes from the human.
 ids:
-  - OPP-0009
-  - OPP-0010
   - OPP-0014
-  - OPP-0018
   - OPP-0019
   - OPP-0020
   - OPP-0022
