@@ -39,4 +39,5 @@ acceptance:
 actuals:
   effort: 8
   completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/5
   notes: Built to the approved plan with the reviewer's conditions. Only names declared under `signals:` in lodestar.yaml are accepted (the reviewer's choice over the plan's recommendation). Signals are their own bus records; one warning event per crossing. The intake skill (OPP-0007) is not built, so its read path (`signal list --json`) is documented and tested on its own. Not built - the counts step inside any product, charts, Observatory visuals, pruning (OPP-0070).
