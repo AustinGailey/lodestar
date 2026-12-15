@@ -2,7 +2,7 @@ id: OPP-0025
 title: Bus tolerates malformed records
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: One malformed JSON or message file on the bus currently throws in
   listClaims, listMessages and listReviews for every agent. Skip and report bad
   records instead of failing, and have validate-style tooling flag them. Found
@@ -12,3 +12,29 @@ source:
 depends_on: []
 agent_mode: autonomous
 acceptance: []
+scores:
+  value: 5
+  time_criticality: 3
+  risk_reduction: 6
+  feasibility: 9
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "Every agent's status, claim and review commands depend on these lists,
+    but no bad record has been seen on the bus yet, so it is protection, not a
+    daily gain. Confidence medium. Evidence: src/bus/claims.ts,
+    src/review/review.ts."
+  time_criticality: "Open since the bootstrap review with no incident; nothing
+    waits on it. Confidence high. Evidence: OPP-0002."
+  risk_reduction: "One unparsable file stops listClaims, listAgents and
+    listReviews for everyone, and with it the merge gate, until someone repairs
+    the bus by hand; rare because only the CLI writes there. Confidence medium.
+    Evidence: src/bus/bus.ts, src/bus/claims.ts, src/review/review.ts."
+  feasibility: "The skip-and-report pattern already exists for events, incidents,
+    posts and spend; the same applies to claims, agents, reviews and messages.
+    Confidence high. Evidence: src/bus/events.ts, src/bus/spend.ts,
+    src/bus/posts.ts."
+  effort: "Four list functions, a place to report the skipped records, and tests
+    with a broken file per kind; more than the 2 of a single-module fix.
+    Confidence medium. Evidence: src/bus/claims.ts, src/bus/agents.ts,
+    src/bus/messages.ts, src/review/review.ts, OPP-0006."

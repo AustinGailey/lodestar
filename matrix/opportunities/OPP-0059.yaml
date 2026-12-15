@@ -2,7 +2,7 @@ id: OPP-0059
 title: "Publishing: a lock so two runners cannot send the same post at once"
 type: build
 pillar: golden-path
-status: candidate
+status: scored
 summary: "posts run has no lock: two runners started at the same moment can both
   send a due post before either records it (docs/publishing.md, Limits). Take a
   per-post or per-run lock on the bus before the adapter is called, so delivery
@@ -13,3 +13,29 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 3
+  risk_reduction: 6
+  feasibility: 7
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "Lets posts run be started from more than one place; today the guide's
+    answer is to run it from one place, which works. Confidence medium.
+    Evidence: docs/publishing.md, src/publish/run.ts."
+  time_criticality: "Matters once a scheduler or a second machine runs posts;
+    publishing is on hold at this level and no second runner exists. Confidence
+    medium. Evidence: lodestar.yaml, docs/publishing.md."
+  risk_reduction: "A double post is public and cannot be taken back, which is why
+    it is not a 4; it needs two runners in the same moment, which is why it is
+    not an 8. Confidence medium. Evidence: docs/publishing.md,
+    src/publish/run.ts."
+  feasibility: "The bus already gives compare-and-set writes (claims use them) and
+    the run re-reads each post before sending; a lock left behind by a crashed
+    runner is the hard part. Confidence medium. Evidence: src/bus/claims.ts,
+    src/bus/posts.ts, src/publish/run.ts."
+  effort: "A lock record on the bus taken before the adapter call and freed after
+    the result, a rule for a stale lock, tests with two runners, and the Limits
+    note in the guide. Confidence medium. Evidence: src/publish/run.ts,
+    src/bus/posts.ts, test/publish.test.ts, OPP-0042."

@@ -2,7 +2,7 @@ id: OPP-0071
 title: "Dispatch scheduler: run dispatch passes on a timer"
 type: automation
 pillar: golden-path
-status: candidate
+status: scored
 summary: Dispatch runs one pass per call. Add a scheduled workflow (or a
   documented cron setup) that calls it, so sessions stay supplied once a human
   has turned dispatch on. It must stay inert while dispatch.max_agents is 0.
@@ -11,3 +11,29 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 5
+  time_criticality: 2
+  risk_reduction: 2
+  feasibility: 6
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "Would keep agent sessions supplied without someone calling dispatch by
+    hand, but only once a human turns dispatch on; it is off here. Confidence
+    medium. Evidence: lodestar.yaml, docs/dispatch.md."
+  time_criticality: "Dispatch is at max_agents 0 and turning it on is the human's
+    call; until then a timer does nothing. Confidence high. Evidence:
+    lodestar.yaml."
+  risk_reduction: "It removes no risk; a timer that launches sessions adds spend
+    exposure, which the cap and the off switch already bound. Confidence medium.
+    Evidence: docs/dispatch.md, OPP-0050."
+  feasibility: "A pass is one command and the guide already names cron as the way,
+    but a hosted workflow needs a launch command and credentials on the runner,
+    which only a human can set up, and inert-at-zero has to be shown. Confidence
+    medium. Evidence: docs/dispatch.md, src/dispatch/dispatch.ts,
+    .github/workflows/branches-prune.yml."
+  effort: "A scheduled workflow or a documented cron setup, a test that a pass at
+    max_agents 0 launches nothing from it, and the guide; like OPP-0051's weekly
+    workflow. Confidence medium. Evidence: docs/dispatch.md,
+    src/dispatch/config.ts, OPP-0051, OPP-0012."

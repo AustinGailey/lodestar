@@ -3,7 +3,7 @@ title: "Signals: notice a declared signal whose job has gone quiet, and archive
   old signal records"
 type: build
 pillar: risks-opportunities
-status: candidate
+status: scored
 summary: A declared signal that stops being recorded keeps showing its last
   value with no hint that it is stale, and signal records on the bus are never
   pruned. Flag a signal with no new period for longer than its granularity
@@ -14,3 +14,27 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 4
+  feasibility: 8
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "A stale signal would stop passing for a current one; this repo declares
+    no signals yet, so nobody sees the gain until one is declared. Confidence
+    medium. Evidence: lodestar.yaml, docs/signals.md."
+  time_criticality: "No signal is declared and the bus holds no signal records to
+    prune. Confidence high. Evidence: lodestar.yaml."
+  risk_reduction: "Intake reads signals for ideas, so a quiet job would feed it an
+    old number as if new; records growing without limit is slow, not urgent.
+    Confidence medium. Evidence: src/signals/signals.ts, docs/signals.md."
+  feasibility: "Each record carries its period and the period format gives the
+    granularity, and the reaper already archives messages by age the same way.
+    Confidence high. Evidence: src/signals/signals.ts, src/bus/reaper.ts,
+    test/signals.test.ts."
+  effort: "A staleness rule shown in two places (signal list, report), an archive
+    step in the reaper that keeps each name's latest periods, tests and the
+    guide. Confidence medium. Evidence: src/signals/signals.ts,
+    src/bus/reaper.ts, src/report/report.ts, OPP-0046, OPP-0006."

@@ -2,7 +2,7 @@ id: OPP-0077
 title: Write the missing score rationale for the nine legacy open items
 type: skill
 pillar: risks-opportunities
-status: candidate
+status: scored
 summary: "Nine open items scored before the rationale rule (OPP-0008) lack a
   reason for each score and are exempt through matrix/rationale-legacy.yaml:
   OPP-0009, 0010, 0014, 0016, 0018, 0019, 0020, 0021, 0022. Dig into each (code
@@ -18,3 +18,31 @@ depends_on:
   - OPP-0008
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 4
+  risk_reduction: 3
+  feasibility: 7
+  effort: 2
+  toil_hours_per_week: 0
+rationale:
+  value: "Lets the legacy exemption list be deleted so every open score has a
+    reason; the list is down to five of the nine named, because four have since
+    finished. Confidence high. Evidence: matrix/rationale-legacy.yaml,
+    OPP-0008."
+  time_criticality: "A rationale is only worth writing while an item is open: two
+    of the five are claimed and being built now, so the work shrinks by itself
+    each week. Confidence medium. Evidence: matrix/rationale-legacy.yaml,
+    OPP-0014, OPP-0016."
+  risk_reduction: "Three unbuilt items stay pickable or selectable on scores
+    nobody explained, one of them the top of the ranking; the scores themselves
+    do not change. Confidence medium. Evidence: OPP-0019, OPP-0020, OPP-0022."
+  feasibility: "The scoring half of the Buddy skill is the method and the list is
+    short, but it writes reasons for scores another party set, which the skill
+    forbids in a normal scoring run, and one item needs the human's own words.
+    Confidence medium. Evidence: .claude/skills/opportunity-buddy/SKILL.md,
+    matrix/rationale-legacy.yaml, OPP-0019."
+  effort: "Five items left, not nine: four to dig into and write up, one question
+    to the human, and the list file removed; 2 and not 3 because four of the
+    nine named have finished and need nothing. Confidence medium. Evidence:
+    matrix/rationale-legacy.yaml, OPP-0008, test/scoring.test.ts."
