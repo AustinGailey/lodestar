@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { git } from '../git.ts';
 import { fetchBus, type BusView } from '../bus/bus.ts';
-import type { Agent, AgentRecord } from '../bus/agents.ts';
+import { humansOf, type Agent, type AgentRecord } from '../bus/agents.ts';
 import { unreadableClaims, type Claim } from '../bus/claims.ts';
 import { parseMessage, type Message } from '../bus/messages.ts';
 import { listEvents } from '../bus/events.ts';
@@ -17,6 +17,7 @@ import { loadChannels } from '../channels/registry.ts';
 import { loadSignalsConfig, NO_SIGNALS } from '../signals/config.ts';
 import { assessSignals, listSignals } from '../signals/signals.ts';
 import { loadMatrix } from '../matrix/load.ts';
+import { loadPublishConfig, type PublishConfig } from '../publish/config.ts';
 import { listReviews, readRequest } from '../review/review.ts';
 import type { Skipped } from '../bus/malformed.ts';
 import { openPulls } from '../review/github.ts';
@@ -226,6 +227,27 @@ export async function readLive(repo: string, me: Agent | null, { reliability = t
   } catch (e) {
     warnings.push((e as Error).message);
   }
+  // The publish gate's legal state needs the project's publish settings. Unreadable settings show
+  // the legal state as unknown, never as off.
+  let publish: PublishConfig | undefined;
+  let publishError: string | undefined;
+  try {
+    publish = loadPublishConfig(repo);
+  } catch (e) {
+    publishError = (e as Error).message.split('\n')[0]!;
+    warnings.push(`publish settings unreadable, legal state shown as unknown: ${publishError}`);
+  }
+  // Who counts as a human: the same rule as `posts approve` (humansOf), for the page's advisory state.
+  let humans: string[] | undefined;
+  let humansError: string | undefined;
+  if (!view) humansError = 'the bus is unreachable';
+  else {
+    try {
+      humans = [...humansOf(view)];
+    } catch (e) {
+      humansError = (e as Error).message.split('\n')[0]!;
+    }
+  }
   const now = Date.now();
   const badClaims: string[] = [];
   const done = new Set(opportunities.filter((o) => o.status === 'done' || o.status === 'rejected').map((o) => o.id));
@@ -250,6 +272,10 @@ export async function readLive(repo: string, me: Agent | null, { reliability = t
     signals: view && signals.size ? assessSignals(listSignals(view), signals, now) : [],
     prs: view ? await readPrs(repo, view, done, warnings) : [],
     apps: reliability ? await readApps(repo, warnings) : [],
+    publish,
+    ...(publishError !== undefined ? { publishError } : {}),
+    humans,
+    ...(humansError !== undefined ? { humansError } : {}),
     warnings,
   };
 }

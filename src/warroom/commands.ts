@@ -6,15 +6,21 @@
  *  - merge: review gate SUCCESS on the current head, no human "changes requested" on GitHub,
  *    every check run on the head finished green, then a squash-merge pinned to that head.
  *  - ship: the reliability release gate itself (it reruns the critical journeys and refuses on red).
- *  - approve-post: only a human identity can pass the publish gate (enforced in bus/posts.ts).
+ *  - approve-post / reject-post: the same rule as `posts approve|reject` in the CLI, case for case.
+ *    Each reads the bus fresh: an identity that declares the human role counts only when it is
+ *    registered as a human (`humansOf`), and approve passes `approveVerdict` to `decidePost` as
+ *    `allow`, so it is checked inside the bus transaction (the author never approves).
  */
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fetchBus } from '../bus/bus.ts';
-import type { Agent } from '../bus/agents.ts';
+import { humansOf, type Agent } from '../bus/agents.ts';
 import { assign, branchFor, claimPath, recall, type Claim } from '../bus/claims.ts';
 import { post, KINDS, type Kind } from '../bus/messages.ts';
-import { decidePost } from '../bus/posts.ts';
+import { decidePost, type QueuedPost } from '../bus/posts.ts';
+import { currentPolicy } from '../autonomy/policy.ts';
+import { loadPublishConfig } from '../publish/config.ts';
+import { approveVerdict, isHumanActor } from '../publish/rules.ts';
 import { CommandLauncher, DISPATCH_CMD_ENV } from '../dispatch/launcher.ts';
 import { api } from '../github.ts';
 import { loadMatrix } from '../matrix/load.ts';
@@ -191,7 +197,22 @@ export class LiveCommander implements Commander {
       case 'approve-post':
       case 'reject-post': {
         const id = need(args, 'id', /^[0-9TZ]+-[a-z0-9-]+$/);
-        const p = decidePost(repo, me, id, cmd === 'approve-post' ? 'approve' : 'reject', optional(args, 'reason'));
+        const verdict = cmd === 'approve-post' ? 'approve' : 'reject';
+        // As `posts approve|reject` does: a fresh read of who is a human (it refuses on an unreadable
+        // presence record), and the human role only for an identity registered with it.
+        const view = fetchBus(repo);
+        const humans = humansOf(view);
+        const actor: Agent = isHumanActor(me, humans) || me.role !== 'human' ? me : { ...me, role: 'builder' };
+        if (actor !== me && verdict === 'reject') {
+          throw new CommandError(`${me.id} declares the human role but is not registered as a human on the bus (\`lodestar hello --role human\`); only a human rejects a post`);
+        }
+        let allow: ((p: QueuedPost) => { ok: boolean; reason: string }) | undefined;
+        if (verdict === 'approve') {
+          const config = loadPublishConfig(repo);
+          const policy = currentPolicy(repo, view, humans);
+          allow = (p) => approveVerdict(policy, config, me, p, Date.now(), humans);
+        }
+        const p = decidePost(repo, actor, id, verdict, optional(args, 'reason'), allow);
         // An fyi, not a `decision`: a decision about the opp would close that opp's open plan.
         post(repo, me, { to: [p.author], kind: 'fyi', opp: p.opp, body: `Post ${p.id} for ${p.channel} ${p.state} at the publish gate${p.reason ? `: ${p.reason}` : '.'}` });
         return { ok: true, message: `post ${p.state}` };
