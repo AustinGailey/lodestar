@@ -48,5 +48,5 @@ rationale:
 actuals:
   effort: 3
   completed_at: '2026-12-15'
-  pr: PR_URL
+  pr: https://github.com/AustinGailey/lodestar/pull/40
   notes: "Deny-by-default check at the top of LiveCommander.dispatchCommand: every command but approve-post/reject-post (which keep OPP-0060's own rule and messages) needs `me` in humansOf of a fresh bus read, before any argument lookup, bus write, GitHub call or token read, dispatch hook or reliability subprocess; unreadable presence refuses. ship and check-app included at the plan reviewer's request. Model: humanBlock (publishBlock now a thin wrapper, wording unchanged), Snapshot.commandBlock, every server-built action disabled with it; the page uses it for its own actions, the existing .why line, and the command bar/chart (send refuses). Decision 0046, a paragraph in docs/observatory.md. Tests in test/warroom-human.test.ts against a real bus remote."
