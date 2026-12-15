@@ -2,16 +2,46 @@ id: OPP-0068
 title: Contract check for the Agent SDK driver against the pinned SDK typings
 type: build
 pillar: agility-accessibility
-status: candidate
-summary: "The Agent SDK driver (OPP-0017) describes the SDK surface it uses with local types, and CI
-  never installs the SDK, so a renamed option in a new SDK release shows up only in a manual smoke run.
-  A job that installs the pinned SDK without its platform binary and typechecks the local types
-  against the published typings would catch drift before a version bump merges."
+status: scored
+summary: "The Agent SDK driver (OPP-0017) describes the SDK surface it uses with
+  local types, and CI never installs the SDK, so a renamed option in a new SDK
+  release shows up only in a manual smoke run. A job that installs the pinned
+  SDK without its platform binary and typechecks the local types against the
+  published typings would catch drift before a version bump merges."
 source:
   - OPP-0017
 depends_on: []
 agent_mode: agent+review
 acceptance:
-  - a check fails when the driver's local SDK types no longer match the typings of the pinned version
+  - a check fails when the driver's local SDK types no longer match the typings
+    of the pinned version
   - the check needs no API key and does not download the platform binary
   - "`npm ci && npm run check` still pass with the SDK absent"
+scores:
+  value: 5
+  time_criticality: 3
+  risk_reduction: 5
+  feasibility: 6
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "Turns a manual re-read of the SDK typings on every version bump into a
+    check; the driver is one optional path and has not yet run against a real
+    model. Confidence medium. Evidence: src/runtime/drivers/agent-sdk.ts,
+    docs/runtime.md."
+  time_criticality: "The SDK is pinned to an exact version, so drift can arrive
+    only with a deliberate bump. Confidence high. Evidence: package.json,
+    docs/decisions/0016-agent-runtime-harness.md."
+  risk_reduction: "A renamed option would otherwise show up only in a manual smoke
+    run; the pin limits how often that can happen. Confidence medium. Evidence:
+    docs/decisions/0016-agent-runtime-harness.md,
+    src/runtime/drivers/agent-sdk.ts."
+  feasibility: "The local types sit in one file, but installing the package's
+    typings without its platform binary in CI is untried here, and the check
+    must leave npm ci and npm run check working with the SDK absent. Confidence
+    medium. Evidence: src/runtime/drivers/agent-sdk.ts, package.json,
+    .github/workflows/ci.yml."
+  effort: "A type-level comparison file, a CI job with its own install step, and
+    the guide; some trial and error on the install is likely. Confidence medium.
+    Evidence: src/runtime/drivers/agent-sdk.ts, .github/workflows/ci.yml,
+    OPP-0017, OPP-0004."
