@@ -9,6 +9,7 @@ import type { Agent, AgentRecord } from '../bus/agents.ts';
 import type { Claim } from '../bus/claims.ts';
 import { parseMessage, type Message } from '../bus/messages.ts';
 import { listEvents } from '../bus/events.ts';
+import { listSpend, type SpendRecord } from '../bus/spend.ts';
 import { listPosts } from '../bus/posts.ts';
 import { channelViews, listSnapshots } from '../channels/monitor.ts';
 import { loadChannels } from '../channels/registry.ts';
@@ -182,6 +183,18 @@ export function invalidateApps() {
   appsCache = null;
 }
 
+/** Spend records for the report. A read that fails is a warning here; the cap check (`spendStatus`) reads them itself and fails closed. */
+function spendRecords(view: BusView, warnings: string[]): SpendRecord[] {
+  try {
+    const { records, unreadable } = listSpend(view);
+    if (unreadable.length) warnings.push(`${unreadable.length} spend record(s) on the bus cannot be read and are not counted`);
+    return records;
+  } catch (e) {
+    warnings.push(`spend records unreadable: ${(e as Error).message.split('\n')[0]}`);
+    return [];
+  }
+}
+
 export async function readLive(repo: string, me: Agent | null, { reliability = true, portfolio }: { reliability?: boolean; portfolio?: string } = {}): Promise<WarInput> {
   const warnings: string[] = [];
   const project = loadProjectConfig(repo, warnings);
@@ -217,6 +230,7 @@ export async function readLive(repo: string, me: Agent | null, { reliability = t
     claims: view ? tolerant(view, 'claims', json<Claim>, (c) => str(c.opp) && str(c.agent) && str(c.heartbeatAt) && str(c.claimedAt), warnings) : [],
     messages: view ? safeMessages(view, warnings) : [],
     events: view ? listEvents(view) : [],
+    spend: view ? spendRecords(view, warnings) : [],
     posts: view ? listPosts(view) : [],
     channels: channelViews(registry.channels, view ? listSnapshots(view) : [], now),
     signals: view && signals.size ? assessSignals(listSignals(view), signals) : [],
