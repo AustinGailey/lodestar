@@ -14,8 +14,8 @@ import type { Claim } from '../src/bus/claims.ts';
 import { fitLayout, layoutGraph, MAP_FIT, NODE_H, NODE_W, NODE_WIDTHS, type Layout } from '../src/dashboard/layout.ts';
 import { agentLabels, buildDashboard, coarseAge, type DashboardInputs } from '../src/dashboard/model.ts';
 import { CSP, renderDashboard, TOP_ROWS } from '../src/dashboard/render.ts';
-import { ticks, velocityCap, wrap } from '../src/dashboard/svg.ts';
-import { anchorId, clean, esc, html } from '../src/dashboard/text.ts';
+import { mapSvg, ticks, velocityCap, velocitySvg, wrap } from '../src/dashboard/svg.ts';
+import { anchorId, clean, esc, html, pathData } from '../src/dashboard/text.ts';
 import { CSS, DONE_MIX, PALETTE, TYPE, type Palette } from '../src/dashboard/theme.ts';
 import { git } from '../src/git.ts';
 import { PILLAR_FILL } from '../src/matrix/graph.ts';
@@ -652,4 +652,28 @@ test('dashboard: shares nothing with the Observatory, adds no dependency, and th
   const help = run(process.cwd(), ['help']).out;
   assert.match(help, /dashboard --out FILE \[--date YYYY-MM-DD\] \[--sprint SPRINT-NN\] \[--weeks N\] \[--no-bus\]\n\s+The static Matrix dashboard, a planning report \(not the Observatory\)/);
   assert.match(read('README.md'), /npx lodestar dashboard --out /);
+});
+
+test('dashboard map: a long arrow keeps its whole path, and path data is numbers and commands only', () => {
+  // A chain OPP-0003 -> 0005 -> ... -> 0039 plus OPP-0001 feeding four items far along it: the long arrows need paths well past 300 characters.
+  const id = (n: number) => `OPP-${String(n).padStart(4, '0')}`;
+  const chain = Array.from({ length: 19 }, (_, i) => 3 + i * 2);
+  const far = new Set([5, 15, 25, 35]);
+  const items = [opp(id(1)), ...chain.map((n, i) => opp(id(n), { depends_on: [...(i ? [id(chain[i - 1]!)] : []), ...(far.has(n) ? [id(1)] : [])] }))];
+  const svg = mapSvg(buildDashboard(inputs({ opps: items, sprint: { note: 'none' } }), NOW).map)!.markup;
+  const paths = [...svg.matchAll(/<path class="(?:edge|head) [a-z]+" d="([^"]*)"/g)].map((m) => m[1]!);
+  assert.ok(paths.some((d) => d.length > 300), 'the fixture has a path longer than the text limit');
+  for (const d of paths) assert.match(d, /^[MLHVCQSTAZmlhvcqstaz0-9 .,-]+$/, `whole path data, never cut: ${d.slice(-20)}`);
+  assert.ok(!svg.includes('…" '), 'no path ends in an ellipsis');
+  assert.throws(() => pathData('M0 0"/><script>'), /path data/);
+  assert.throws(() => pathData('M0 0…'), /path data/);
+});
+
+test('dashboard charts: a cut bar is labelled at any number of weeks', () => {
+  const buckets = Array.from({ length: 13 }, (_, i) => ({ from: `2026-09-${String(i + 1).padStart(2, '0')}`, items: 1, points: i === 12 ? 400 : 3 }));
+  const points = buckets.reduce((n, b) => n + b.points, 0);
+  const chart = velocitySvg({ weeks: 13, pointsPerWeek: points / 13, points, items: 13, buckets }).markup;
+  assert.equal(count(chart, /<svg class="brk" aria-hidden="true"/g), 1, 'one bar is drawn cut off');
+  assert.ok(chart.includes('>400</text>'), 'the cut bar carries its value');
+  assert.ok(!chart.includes('>3</text>'), 'past 12 weeks the ordinary weeks stay unlabelled');
 });

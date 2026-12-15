@@ -61,3 +61,12 @@ export function html(parts: TemplateStringsArray, ...values: Value[]): Safe {
   });
   return new Safe(out);
 }
+
+/**
+ * Path data made by the page's own layout code (numbers and path commands only). It is not text, so
+ * it must not be cut to `TEXT_MAX`: a cut path draws a broken arrow. Anything else is refused.
+ */
+export function pathData(d: string): Safe {
+  if (!/^[MLHVCQSTAZmlhvcqstaz0-9 .,\-]*$/.test(d)) throw new Error('dashboard: path data may hold only path commands and numbers');
+  return new Safe(d);
+}

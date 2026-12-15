@@ -9,7 +9,7 @@
  */
 import { fitLayout, type Box, type Layout } from './layout.ts';
 import type { Dashboard, MapNode } from './model.ts';
-import { anchorId, clean, html, type Safe } from './text.ts';
+import { anchorId, clean, html, pathData, type Safe } from './text.ts';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** "2026-12-03" as "Dec 3". */
@@ -87,8 +87,8 @@ export function mapSvg(map: Dashboard['map']): Safe | null {
   const blocking = new Map(map.edges.map((e) => [`${e.from}>${e.to}`, e.blocking]));
   const drawn = layout.paths.map((p) => ({ ...p, cls: blocking.get(`${p.from}>${p.to}`) ? 'blocking' : 'met' })).sort((a, b) => Number(a.cls === 'blocking') - Number(b.cls === 'blocking'));
   // Arrows first, so every box lies on top of them; blocking arrows over the others where they share a trunk.
-  const edges = drawn.map((p) => html`<path class="edge ${p.cls}" d="${p.d}"/>`);
-  const heads = [...new Map(drawn.map((p) => [p.head, p.cls])).entries()].map(([d, cls]) => html`<path class="head ${cls}" d="${d}"/>`);
+  const edges = drawn.map((p) => html`<path class="edge ${p.cls}" d="${pathData(p.d)}"/>`);
+  const heads = [...new Map(drawn.map((p) => [p.head, p.cls])).entries()].map(([d, cls]) => html`<path class="head ${cls}" d="${pathData(d)}"/>`);
   const blocks = map.edges.filter((e) => e.blocking).length;
   const way = layout.orientation === 'lr' ? 'left to right' : 'top to bottom';
   return html`<svg class="map" role="img" aria-labelledby="map-title map-desc" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}"><title id="map-title">Dependency map</title><desc id="map-desc">${map.nodes.length} items and ${map.edges.length} dependency arrows, drawn ${way} from each dependency to the item that needs it. ${blocks} of the arrows are blocking: the dependency is not done yet. Every open item shown is also a row of the ranked matrix table.</desc>${edges}${heads}${map.nodes.map((n) => node(n, boxes.get(n.id)!))}</svg>`;
@@ -183,7 +183,8 @@ export function velocitySvg(v: Dashboard['velocity']): Safe {
     const at = y(points) - 6;
     return v.pointsPerWeek > 0 && avgY > at - 14 && avgY < at + 4 ? avgY - 6 : at;
   };
-  const values = n <= 12 ? v.buckets.map((b, i) => (b.points > 0 ? html`<text class="val" x="${center(i)}%" y="${fixed(labelY(b.points), 1)}" text-anchor="middle">${b.points}</text>` : null)) : [];
+  // Every week is labelled up to 12 weeks; past that only a cut bar is, so its value is never lost.
+  const values = v.buckets.map((b, i) => (b.points > 0 && (n <= 12 || b.points > top) ? html`<text class="val" x="${center(i)}%" y="${fixed(labelY(b.points), 1)}" text-anchor="middle">${b.points}</text>` : null));
   const xLabels = v.buckets.map((b, i) => (i % every === 0 ? html`<text${(i / every) % 2 === 1 ? html` class="x-alt"` : null} x="${center(i)}%" y="${H - 8}" text-anchor="middle">${shortDay(b.from)}</text>` : null));
   const avg = v.pointsPerWeek > 0;
   // The average is named in the margin at the right, clear of the bars and their values.
