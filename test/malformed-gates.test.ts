@@ -20,6 +20,12 @@ import { currentHeading, setHeading } from '../src/matrix/heading.ts';
 import { isHumanActor } from '../src/publish/rules.ts';
 import { humansOf as panelHumansOf } from '../src/warroom/settings.ts';
 import { gateOf, requestReview, submitReview } from '../src/review/review.ts';
+import { listMessages } from '../src/bus/messages.ts';
+import { closeIncident, fixItem, openIncident, type Incident } from '../src/bus/incidents.ts';
+import { reap } from '../src/bus/reaper.ts';
+import { resolve } from '../src/autonomy/policy.ts';
+import { buildReport } from '../src/report/report.ts';
+import type { WarInput } from '../src/warroom/types.ts';
 import { OPP_YAML, makeRemote } from './helpers.ts';
 
 const alice: Agent = { id: 'builder-a', role: 'builder' };
@@ -332,4 +338,77 @@ test('branches prune deletes nothing while a claim is unreadable; inbox --mark-r
   r = run(a!, AS_ALICE, 'inbox', '--mark-read');
   assert.match(r.stdout, /marked 1 read/);
   assert.notEqual(cursor(), null);
+});
+
+// What came in with the reaper's false-alarm archive and the report's holder wording: a skipped
+// record must not make either answer as if the record were not there.
+
+const REAP_RUN = 'https://example.invalid/acme/app/actions/runs/1';
+const ci: Agent = { id: 'ci-uptime', role: 'builder' };
+
+/** A clone with a false alarm closed a day ago: its fix item is not on main and nobody claims it. */
+function falseAlarm(): { repo: string; fix: string; incident: string; later: () => number; onMain: Set<string> } {
+  const { clones: [a] } = makeRemote(1);
+  const t0 = Date.now();
+  const r = openIncident(a!, ci, { check: 'uptime', url: REAP_RUN, knownIds: ['OPP-0001'] }, new Date(t0 - 3600_000).toISOString());
+  closeIncident(a!, ci, { id: r.incident.id }, { resolution: 'false alarm' }, new Date(t0).toISOString());
+  return { repo: a!, fix: r.incident.opp, incident: r.incident.id, later: () => t0 + 31 * 24 * 3600_000, onMain: new Set(['OPP-0001']) };
+}
+
+test('reap: an unreadable claim on a false alarm\'s fix item keeps its conversation, as a readable claim does', () => {
+  const base = falseAlarm();
+  const opts = { closed: new Set<string>(), humans: new Set(['human']), onMain: base.onMain, now: base.later, dryRun: true };
+  assert.equal(reap(base.repo, rita, opts).archive.length, 2, 'the control: with no claim it would go');
+
+  for (const content of ['{"opp": "OPP-', JSON.stringify({ opp: 'x' }), 'null']) {
+    const s = falseAlarm();
+    plant(s.repo, { [`claims/${s.fix}.json`]: content });
+    assert.deepEqual(reap(s.repo, rita, { ...opts, onMain: s.onMain, now: s.later }).archive, [], content);
+    assert.deepEqual(reap(s.repo, rita, { ...opts, onMain: s.onMain, now: s.later, dryRun: false }).archive, [], content);
+    assert.equal(listMessages(fetchBus(s.repo)).length, 2, content);
+  }
+
+  // A claim file that names no item, or an incident record that cannot be read, leaves no false alarm at all.
+  const odd = falseAlarm();
+  plant(odd.repo, { 'claims/notes.txt': 'x' });
+  assert.deepEqual(reap(odd.repo, rita, { ...opts, onMain: odd.onMain, now: odd.later }).archive, []);
+  const inc = falseAlarm();
+  plant(inc.repo, { 'incidents/INC-20990101-other.json': '{"id": "INC-2099' });
+  assert.deepEqual(reap(inc.repo, rita, { ...opts, onMain: inc.onMain, now: inc.later }).archive, []);
+});
+
+test('reap: no message moves while a message record is unreadable, and the CLI says which', () => {
+  const s = falseAlarm();
+  const opts = { closed: new Set<string>(), humans: new Set(['human']), onMain: s.onMain, now: s.later };
+  plant(s.repo, { 'messages/20200101T000000000Z-human-broken.md': '---\nfrom: [human\n---\nNot yet' });
+  const dry = reap(s.repo, rita, { ...opts, dryRun: true });
+  assert.deepEqual(dry.archive, []);
+  assert.deepEqual(dry.archiveHeldBy, ['messages/20200101T000000000Z-human-broken.md']);
+  const real = reap(s.repo, rita, opts);
+  assert.deepEqual(real.archive, []);
+  assert.deepEqual(real.archiveHeldBy, dry.archiveHeldBy);
+  assert.equal(listMessages(fetchBus(s.repo)).length, 2);
+
+  register(s.repo, rita);
+  const out = run(s.repo, { LODESTAR_AGENT: rita.id, LODESTAR_ROLE: 'reviewer' }, 'reap', '--dry-run');
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /would archive no message: unreadable message record\(s\) messages\/20200101T000000000Z-human-broken\.md/);
+});
+
+test('report: an unreadable claim on an incident\'s fix is not called free, and the item is not listed next', () => {
+  const NOW = Date.parse('2026-12-15T12:00:00Z');
+  const at = new Date(NOW - 48 * 3600_000).toISOString();
+  const item = fixItem('OPP-0009', { id: 'INC-20261213-uptime', check: 'uptime', url: REAP_RUN });
+  const incident: Incident = { id: 'INC-20261213-uptime', check: 'uptime', url: REAP_RUN, urls: [REAP_RUN], opp: 'OPP-0009', item, state: 'open', openedAt: at, openedBy: 'ci-uptime' };
+  const input = (over: Partial<WarInput> = {}): WarInput => ({ mode: 'live', source: 'acme/app', now: NOW, me: null, opportunities: [], agents: [], claims: [], messages: [], events: [], posts: [], prs: [], apps: [], warnings: [], incidents: [incident], ...over });
+  const policy = resolve({ level: 'autopilot' }, 'file');
+
+  const free = buildReport(input(), policy, new Set(['human']));
+  assert.match(free.trouble[0]!.title, /\(fix OPP-0009 unclaimed\)$/, 'the control');
+  assert.deepEqual(free.nextUp.map((n) => n.id), ['OPP-0009']);
+
+  const r = buildReport(input({ unreadableClaims: ['OPP-0009'] }), policy, new Set(['human']));
+  assert.match(r.trouble[0]!.title, /\(fix OPP-0009: its claim record cannot be read, a human repairs or removes claims\/OPP-0009\.json\)$/);
+  assert.doesNotMatch(r.trouble[0]!.title, /unclaimed|--steal/);
+  assert.deepEqual(r.nextUp, [], 'as `next` sees it: held');
 });

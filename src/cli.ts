@@ -29,10 +29,12 @@ import { DEFAULT_SOON_DAYS } from './matrix/due.ts';
 import { loadMilestones } from './matrix/milestones.ts';
 import { DEFAULT_WEEKS, buildVelocity, calibrate, calibrationLine, renderVelocity } from './matrix/velocity.ts';
 import { nextReady, pickVerdict } from './matrix/next.ts';
+import { buildDashboard, type DashboardInputs, type Privacy } from './dashboard/model.ts';
+import { renderDashboard } from './dashboard/render.ts';
 import { HistoryError, SPRINT_DIR, SPRINT_ID, buildBurndown, checkSprints, loadSprints, nextSprintId, planAcceptance, planDraft, readHistory, renderBurndown } from './matrix/sprint.ts';
 import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
-import { closedOnMain, statusOnMain } from './matrix/durable.ts';
+import { closedOnMain, matrixOnMain, statusOnMain } from './matrix/durable.ts';
 import { gateOf, prHead, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
 import { skippedRecords, type Skipped } from './bus/malformed.ts';
 import { checkBus } from './bus/check.ts';
@@ -79,6 +81,11 @@ Matrix (reads matrix/opportunities on your current checkout)
                                    claimed items and blocking edges marked (--all: finished items too)
   next [--any] [--limit N]         Ready, unclaimed, agent-workable items: selected ones, plus scored ones that fit
                                    the heading where the select check is auto (--any: every ready item)
+  dashboard --out FILE [--date YYYY-MM-DD] [--sprint SPRINT-NN] [--weeks N] [--no-bus]
+                                   The static Matrix dashboard, a planning report (not the Observatory): one
+                                   self-contained HTML file with the ranked matrix, dependency map, sprint burndown,
+                                   velocity trend, and agents and claims. No script, no network request; reads well
+                                   on a phone. Read-only. --date fixes the day, so the same inputs give the same file
   due [--soon N] [--json] [--check]   The countdown: dated milestones (lodestar.yaml), open items by due day with
                                    owner and days left, human-led items with no date. --check exits 1 when
                                    anything is overdue or due after its milestone, or a passed milestone
@@ -262,6 +269,24 @@ function publishConfigOrDie(repo: string) {
     return loadPublishConfig(repo);
   } catch (e) {
     fail((e as Error).message);
+  }
+}
+
+/** The sprint the Matrix dashboard shows with its burndown, or one line saying why there is no chart. Never throws. */
+function sprintForDashboard(repo: string, wanted: string | undefined, asOf: string): DashboardInputs['sprint'] {
+  const loaded = loadSprints(repo);
+  if (loaded.errors.length) return { note: 'A sprint file is invalid (`lodestar validate`), so no burndown is shown.' };
+  if (!loaded.sprints.length) return { note: 'No sprint file yet (`lodestar sprint draft`), so there is no burndown to show.' };
+  const number = (s: { sprint: { id: string } }) => Number(s.sprint.id.slice('SPRINT-'.length));
+  const found = wanted === undefined ? [...loaded.sprints].sort((a, b) => number(b) - number(a))[0]! : loaded.sprints.find((s) => s.sprint.id === wanted);
+  if (!found) return { note: 'That sprint is not on this checkout, so no burndown is shown.' };
+  try {
+    const history = readHistory(repo, 'HEAD', found.sprint.items);
+    if (history.shallow) return { note: 'This clone is shallow, so finish days cannot be read from git history and no burndown is shown. Fetch the full history.' };
+    return { sprint: found.sprint, burndown: buildBurndown(found.sprint, history, asOf) };
+  } catch (e) {
+    if (e instanceof HistoryError) return { note: 'The sprint history could not be read from git, so no burndown is shown.' };
+    throw e;
   }
 }
 
@@ -624,6 +649,8 @@ async function main(argv: string[]) {
       out: { type: 'string' },
       as: { type: 'string' },
       'no-reliability': { type: 'boolean' },
+      'no-bus': { type: 'boolean' },
+      sprint: { type: 'string' },
       '2d': { type: 'boolean' },
       portfolio: { type: 'string' },
       entry: { type: 'boolean' },
@@ -817,6 +844,38 @@ async function main(argv: string[]) {
     case 'graph': {
       const view = tryBus(repo);
       return process.stdout.write(renderGraph(matrixOrDie(repo), view ? listClaims(view) : [], { includeClosed: flags.all }));
+    }
+
+    case 'dashboard': {
+      if (positionals.length) fail('dashboard takes flags only: --out FILE [--date YYYY-MM-DD] [--sprint SPRINT-NN] [--weeks N] [--no-bus]');
+      if (!flags.out) fail('dashboard requires --out FILE: the HTML file to write');
+      if (flags.date !== undefined && !day.safeParse(flags.date).success) fail('--date takes a real day like 2027-01-04');
+      if (flags.sprint !== undefined && !SPRINT_ID.test(flags.sprint)) fail('a sprint id looks like SPRINT-01');
+      const weeks = flags.weeks === undefined ? DEFAULT_WEEKS : flags.weeks.trim() === '' ? NaN : Number(flags.weeks);
+      if (!(Number.isInteger(weeks) && weeks >= 1 && weeks <= 104)) fail('--weeks takes a whole number of weeks between 1 and 104');
+      // One `now` for the whole page. With --date it comes from that day alone (its last instant, UTC).
+      const now = flags.date === undefined ? Date.now() : Date.parse(`${flags.date}T23:59:59.999Z`);
+      const opps = matrixOrDie(repo);
+      const view = flags['no-bus'] ? null : tryBus(repo);
+      let privacy: Privacy;
+      try {
+        privacy = buildMatcher(loadNames().names);
+      } catch {
+        console.error('warning: the private name list could not be read, so titles, goals and agent ids are left out of the page (`lodestar privacy check`)');
+        privacy = 'unreadable';
+      }
+      const html = renderDashboard(
+        buildDashboard({ opps, bus: view ? { claims: listClaims(view), agents: listAgents(view) } : null, sprint: sprintForDashboard(repo, flags.sprint, new Date(now).toISOString().slice(0, 10)), weeks, privacy }, now),
+      );
+      try {
+        writeFileSync(flags.out, html);
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code === 'EISDIR') fail(`--out ${flags.out} is a folder: give the name of the HTML file to write`);
+        if (code === 'ENOENT') fail(`--out ${flags.out}: its folder does not exist, create it first`);
+        fail(`--out ${flags.out} could not be written${code ? ` (${code})` : ''}`);
+      }
+      return console.log(`wrote ${flags.out} (the static Matrix dashboard; open it in any browser)`);
     }
 
     case 'next': {
@@ -1412,6 +1471,8 @@ async function main(argv: string[]) {
       const archiveDays = num(flags['archive-days'], 'archive-days', DEFAULT_ARCHIVE_DAYS);
       const dryRun = flags['dry-run'] ?? false;
       const humans = humansOf(tryBus(repo));
+      // One read of main for both: what is closed there, and what is there at all (null: unreadable).
+      const main = matrixOnMain(repo);
       // Without the declarations the limits are unknown, so no name's view can be checked: leave the records.
       let signals: ReturnType<typeof loadSignalsConfig> | undefined;
       try {
@@ -1419,12 +1480,13 @@ async function main(argv: string[]) {
       } catch {
         console.warn(`warning: the \`signals:\` block in ${CONFIG_FILE} could not be read; signal records are left alone (\`lodestar validate\`)`);
       }
-      const plan = reap(repo, agent, { graceHours, archiveDays, signalDays, dryRun, closed: closedOnMain(repo), humans, ...(signals ? { signals } : { skipSignals: true }) });
+      const plan = reap(repo, agent, { graceHours, archiveDays, signalDays, dryRun, closed: main?.closed ?? new Set<string>(), onMain: main?.ids, humans, ...(signals ? { signals } : { skipSignals: true }) });
       const verb = dryRun ? 'would ' : '';
       for (const c of plan.warn) console.log(`${verb}warn ${c.agent}: claim on ${c.opp} is stale (heartbeat ${ago(c.heartbeatAt)})`);
       for (const r of plan.release) console.log(`${verb}release ${r.claim.opp} from ${r.claim.agent} (warned ${ago(r.warnedAt)})`);
       for (const c of plan.keptForHuman) console.log(`kept ${c.opp} (${c.agent}): it carries a human decision`);
-      console.log(`${verb}archive ${plan.archive.length} old message(s)`);
+      if (plan.archiveHeldBy) console.log(`${verb}archive no message: unreadable message record(s) ${plan.archiveHeldBy.join(', ')} could belong to any conversation; a human repairs or removes them`);
+      else console.log(`${verb}archive ${plan.archive.length} old message(s)`);
       if (plan.signalsError) fail(`the signal archive step failed, nothing of it was written; the steps above are done: ${plan.signalsError}`);
       console.log(`${verb}archive ${plan.signals.length} old signal record(s)`);
       return;

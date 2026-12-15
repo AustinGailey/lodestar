@@ -46,6 +46,8 @@ export interface WarInput {
   opportunities: Opportunity[];
   agents: AgentRecord[];
   claims: Claim[];
+  /** Items whose claim file on the bus could not be read: held by someone, nobody can say who. */
+  unreadableClaims?: string[];
   messages: Message[];
   events: OpsEvent[];
   posts: QueuedPost[];

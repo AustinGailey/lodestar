@@ -1,0 +1,16 @@
+id: OPP-0089
+title: "Matrix dashboard: a browser check of the layout at phone and desktop widths"
+type: build
+pillar: risks-opportunities
+status: candidate
+summary: No test in the suite opens the Matrix dashboard in a browser, so a
+  layout fault (the page scrolling sideways on a phone, text cut off, an arrow
+  behind a box) can only be caught by hand. Review of OPP-0014 found two that
+  way. If a headless browser is ever allowed in CI, check the fixture page at
+  320, 360 and 1280 pixels for no sideways scroll, no request and no console
+  error. Today the stylesheet rules are asserted as text instead.
+source:
+  - OPP-0014
+depends_on: []
+agent_mode: agent+review
+acceptance: []

@@ -109,10 +109,13 @@ default 24), the next run releases the claim and logs a `warning` event naming t
 Claims that carry a human's decision (`claim --for-human`) are only ever warned, and claims a
 human identity holds are left alone. Messages older
 than `--archive-days` (default 30) move to `archive/messages/` when their whole conversation is
-about items closed on `main`, or no item, and no ask to a human is still open. Signal records
-older than `--signal-days` (default 180, at least 30) move to `archive/signals/` unless their
-period is among their name's latest 12 (`docs/signals.md`). `--dry-run`
-prints what it would do and changes nothing.
+about items closed on `main`, or no item, and no ask to a human is still open. One more kind of
+item counts as closed there: the fix item of a closed incident that has no file on `main` and no
+claim (a false alarm, [docs/incidents.md](incidents.md#closing-one)); a conversation holding a
+plan, a decision or an order about it stays, and nothing is added when `main` cannot be read.
+Signal records older than `--signal-days` (default 180, at least 30) move to `archive/signals/`
+unless their period is among their name's latest 12 (`docs/signals.md`). `--dry-run` prints what
+it would do and changes nothing.
 
 ### Malformed records
 
@@ -153,6 +156,11 @@ opens a gate. So these cases stay closed:
   `claim` on it answers as it did before. `score` reads the item's claim by path, so a
   holder cannot score an item because their claim was skipped. `branches prune` deletes nothing
   while a claim is unreadable, since that claim may protect a branch.
+- `reap` archives no message while any message record is unreadable: it could be a reply in any
+  conversation, or an ask a human still has open. A claim that cannot be read still holds its item,
+  so that item's fix is never a false alarm; while a claim file names no item or an incident record
+  cannot be read, no fix counts as a false alarm. `report` says an item whose claim cannot be read
+  is held (not unclaimed) and does not list it as next.
 - `inbox --mark-read` does not move the read cursor while a message is unreadable: it may be
   addressed to you, and would never show as new once repaired.
 

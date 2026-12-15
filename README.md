@@ -162,6 +162,7 @@ npm ci
 # 1. The backlog
 npx lodestar rank            # every open item by WSJF, with what blocks it
 npx lodestar graph           # the dependency map as a Mermaid flowchart (paste into any Mermaid renderer)
+npx lodestar dashboard --out dashboard.html   # the static Matrix dashboard: one HTML page to open or share (docs/dashboard.md)
 npx lodestar due             # due dates and milestones: what is late, due soon, or undated
 npm run demo:claims          # two agents race for one item on a throwaway local bus; one wins
 npm run check                # typecheck + tests + matrix validation
