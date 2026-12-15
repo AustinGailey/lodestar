@@ -6,6 +6,7 @@ import type { Claim } from '../bus/claims.ts';
 import type { Message } from '../bus/messages.ts';
 import type { OpsEvent } from '../bus/events.ts';
 import type { QueuedPost } from '../bus/posts.ts';
+import type { SpendRecord } from '../bus/spend.ts';
 import type { ChannelView } from '../channels/types.ts';
 import type { Review, ReviewRequest, GateState } from '../review/review.ts';
 import type { Portfolio, ProjectConfig, SkyProject, StarState } from './project.ts';
@@ -51,6 +52,8 @@ export interface WarInput {
   prs: PrState[];
   apps: AppStatus[];
   warnings: string[];
+  /** What the runs cost, as reported with `lodestar spend record` (docs/autonomy.md). Absent means none. The report reads it. */
+  spend?: SpendRecord[];
   /** `project:` from lodestar.yaml: name, venture and categories. Absent means defaults. */
   project?: ProjectConfig;
   /** Shown when the project names none (the repo's name, live). */

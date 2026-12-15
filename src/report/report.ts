@@ -9,6 +9,7 @@ import { daysUntil, describeDays, dueItems, type DueItem } from '../matrix/due.t
 import { nextReady } from '../matrix/next.ts';
 import { CONFIG_FILE, describeHeading, fits, pinned, type CurrentHeading } from '../matrix/heading.ts';
 import { evaluate } from '../review/review.ts';
+import { UNITS, describeCap, describeTotals, spendBetween, type SpendStatus, type Totals } from '../bus/spend.ts';
 import { openAsks } from '../warroom/model.ts';
 import type { WarInput } from '../warroom/types.ts';
 import type { ChannelView } from '../channels/types.ts';
@@ -37,7 +38,25 @@ export interface RepoReport {
   nextUp: { id: string; title: string; wsjf: number | null; selected: boolean; via: string }[];
   /** The project's public channels with their latest readings and health (docs/channels.md). */
   channels: ChannelView[];
+  /** What the runs cost in the period, cost per shipped item, and the weekly cap's state. */
+  spend: Spend;
   warnings: string[];
+}
+
+export interface Spend {
+  /** Spend recorded in the report's period, per unit. */
+  totals: Totals;
+  /** Period total divided by the items shipped in the period. Absent when nothing shipped. */
+  perShipped?: Totals;
+  /** The weekly cap in words, when one is set. */
+  cap?: string;
+  /** This ISO week's spend (UTC), which is what the cap counts. Absent when the caller gave no status. */
+  weekSpent?: Totals;
+  /** Is agent pickup paused in this project right now? */
+  paused: boolean;
+  pausedReason?: string;
+  /** A human lifted the pause this week: who, when, and what has been spent since. */
+  lift?: { by: string; at: string; spentSince: Totals };
 }
 
 type Shipped = RepoReport['shipped'][number];
@@ -79,7 +98,12 @@ function withinWindow(at: string | undefined, since: number, until: number): boo
   return Number.isFinite(t) && t >= since && t <= until;
 }
 
-export function buildReport(input: WarInput, policy: Policy, humans: Set<string>, { days = 1, heading = { heading: {}, source: 'none' } as CurrentHeading } = {}): RepoReport {
+export function buildReport(
+  input: WarInput,
+  policy: Policy,
+  humans: Set<string>,
+  { days = 1, heading = { heading: {}, source: 'none' } as CurrentHeading, spend: spendNow }: { days?: number; heading?: CurrentHeading; spend?: SpendStatus } = {},
+): RepoReport {
   const now = input.now;
   const since = now - days * 24 * 3600_000;
   const opps = new Map(input.opportunities.map((o) => [o.id, o]));
@@ -118,6 +142,27 @@ export function buildReport(input: WarInput, policy: Policy, humans: Set<string>
   for (const o of input.opportunities.filter((o) => o.agent_mode === 'human-led' && o.status === 'selected')) {
     const when = o.due ? `due ${o.due} (${describeDays(daysUntil(o.due, now))})` : 'no due date';
     needsYou.push({ what: `${o.id} is yours (human-led)`, detail: [o.title, when, ...(o.owner ? [`owner ${o.owner}`] : [])].join(' · ') });
+  }
+
+  // Spend: the period's total beside what shipped in it, and the weekly cap. A paused project
+  // goes first in needs-you, because nothing new starts there until a human acts or the week ends.
+  const totals = spendBetween(input.spend ?? [], since, now + 1);
+  const perShipped: Totals = {};
+  if (shipped.length) for (const u of UNITS) if (totals[u]) perShipped[u] = Math.round((totals[u]! / shipped.length) * 100) / 100;
+  const spend: Spend = {
+    totals,
+    ...(Object.keys(perShipped).length ? { perShipped } : {}),
+    ...(spendNow?.cap ? { cap: describeCap(spendNow.cap) } : {}),
+    ...(spendNow ? { weekSpent: spendNow.spent } : {}),
+    paused: spendNow?.paused ?? false,
+    ...(spendNow?.paused ? { pausedReason: spendNow.reason } : {}),
+    ...(spendNow?.lift ? { lift: spendNow.lift } : {}),
+  };
+  if (spendNow?.paused) {
+    needsYou.unshift({
+      what: 'agent pickup is paused',
+      detail: `${spendNow.reason}. ${spendNow.liftable ? 'Lift it with `lodestar spend resume`, raise the cap with `lodestar spend cap N`, or leave it until the week ends' : 'Agents pick up nothing until this is fixed'}`,
+    });
   }
 
   // Past its day and still open, whoever it belongs to: a human-led one is also in needs-you above.
@@ -207,6 +252,7 @@ export function buildReport(input: WarInput, policy: Policy, humans: Set<string>
     due,
     nextUp,
     channels,
+    spend,
     warnings: input.warnings.map((w) => w.split('\n')[0]!.trim()),
   };
 }
@@ -248,6 +294,18 @@ function courseLines(c: Course, level: string): string[] {
   ];
 }
 
+/** The spend section: the period's cost beside what shipped, the week against the cap, and the pause. */
+function spendLines(s: Spend, shipped: number): string[] {
+  const any = Object.keys(s.totals).length > 0;
+  const per = s.perShipped ? ` · ${describeTotals(s.perShipped)} per shipped item (${shipped} shipped)` : any ? ' · nothing shipped to set it against' : '';
+  return [
+    any ? `- ${describeTotals(s.totals)} this period${per}` : '- No spend recorded this period (`lodestar spend record` logs what a run cost)',
+    ...(s.cap ? [`- This week: ${describeTotals(s.weekSpent ?? {})} of the ${s.cap} cap`] : []),
+    ...(s.lift ? [`- Pause lifted by ${s.lift.by} at ${s.lift.at}; ${describeTotals(s.lift.spentSince)} spent since`] : []),
+    ...(s.paused ? [`- Pickup is PAUSED: ${(s.pausedReason ?? '').replace(/^pickup is paused: /, '')}`] : []),
+  ];
+}
+
 const list = <T>(items: T[], line: (t: T) => string, empty: string) => (items.length ? items.map((i) => `- ${line(i)}`).join('\n') : `- ${empty}`);
 
 /** Markdown, written to be read on a phone: what shipped, what needs you, then the rest. */
@@ -273,6 +331,9 @@ export function renderReport(reports: RepoReport[], { days = 1 } = {}): string {
       '',
       '**Needs you**',
       list(r.needsYou, (n) => `${n.what}: ${n.detail}`, 'nothing'),
+      '',
+      '**Spend**',
+      ...spendLines(r.spend, r.shipped.length),
       ...(r.due.length ? ['', '**Due dates**', list(r.due, (d) => `${d.id} ${d.title}: due ${d.due} (${describeDays(d.daysLeft)})${d.owner ? `, owner ${d.owner}` : ''}`, '')] : []),
       '',
       '**Shipped**',
