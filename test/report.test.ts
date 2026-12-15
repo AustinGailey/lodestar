@@ -172,6 +172,12 @@ test('report: open PR state follows the review gate (any request-changes blocks;
   assert.equal(state([rv('r1', 'approve', 3), rv('r2', 'comment', 2)]), 'approved, ready to merge');
   assert.equal(state([rv('builder-a', 'approve', 2)]), 'waiting for review', 'the author cannot approve');
   assert.equal(buildReport(input({ prs: [{ request, reviews: [], head: null }] }), resolve({ level: 'guided' }, 'file'), HUMANS).openPrs[0]!.state, 'head unknown');
+  // As `review status` decides: an unreadable review record keeps an approval waiting. A count only, never a path.
+  const held = (reviews: ReturnType<typeof rv>[]) =>
+    buildReport(input({ prs: [{ request, reviews, head, unreadable: ['reviews/pr-7/bad.json'] }] }), resolve({ level: 'guided' }, 'file'), HUMANS).openPrs[0]!.state;
+  assert.equal(held([rv('r1', 'approve', 3)]), 'waiting for review (1 review record(s) unreadable)');
+  assert.equal(held([rv('r1', 'request-changes', 3)]), 'changes requested');
+  assert.equal(held([]), 'waiting for review');
 });
 
 test('report: renders one markdown log for several repos', () => {
@@ -256,6 +262,24 @@ test('report: signals get their own section with the latest value and the change
   // Flagged in an older report window too: the signal is listed while it is flagged, with or without its event.
   assert.equal(buildReport(input({ signals }), resolve({ level: 'guided' }, 'file'), HUMANS).trouble.length, 1);
   assert.doesNotMatch(renderReport([buildReport(input(), resolve({ level: 'guided' }, 'file'), HUMANS)]), /Signals/, 'no signals, no section');
+});
+
+test('report: a quiet signal is marked in its section and is one line to watch, beside a flag when it has both', () => {
+  const signals: NonNullable<WarInput['signals']> = [
+    { name: 'weekly-signups', period: '2026-W40', value: 15, at: hoursAgo(1500), flags: ['below the minimum of 20'], quiet: { expected: '2026-W41', missed: 9 } },
+    { name: 'active-accounts', period: '2026-10', value: 40, at: hoursAgo(900), flags: [], quiet: { expected: '2026-11', missed: 1 } },
+    { name: 'checkout-wait', period: '2026-W50', value: 4.5, unit: 'minutes', at: hoursAgo(3), flags: [] },
+  ];
+  const r = buildReport(input({ signals }), resolve({ level: 'guided' }, 'file'), HUMANS, { days: 1 });
+  assert.deepEqual(r.trouble, [
+    { severity: 'warning', title: 'signal weekly-signups: 15 for 2026-W40, below the minimum of 20' },
+    { severity: 'warning', title: 'signal weekly-signups: quiet, no period since 2026-W40' },
+    { severity: 'warning', title: 'signal active-accounts: quiet, no period since 2026-10' },
+  ]);
+  const text = renderReport([r]);
+  assert.match(text, /\*\*Signals\*\*\n- weekly-signups: 15 for 2026-W40, no earlier period to compare · FLAGGED: below the minimum of 20 · QUIET: no period since 2026-W40, 2026-W41 is overdue \(9 missed\)\n- active-accounts: 40 for 2026-10, no earlier period to compare · QUIET: no period since 2026-10, 2026-11 is overdue \(1 missed\)\n- checkout-wait: 4\.5 minutes for 2026-W50, no earlier period to compare\n/);
+  assert.match(text, /- warning: signal active-accounts: quiet, no period since 2026-10\n/);
+  assert.doesNotMatch(text, /signal checkout-wait/);
 });
 
 test('report --index: the project list comes from the portfolio index; entries with no local path are named as skipped', () => {

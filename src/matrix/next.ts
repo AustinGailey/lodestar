@@ -1,4 +1,4 @@
-import { isStale, type Claim } from '../bus/claims.ts';
+import { isStaleFor, type Claim } from '../bus/claims.ts';
 import { fits, pinned, type Heading } from './heading.ts';
 import { blockLabel, type ExternalDeps } from './ids.ts';
 import { rank, readiness, type Ranked } from './score.ts';
@@ -30,6 +30,12 @@ export interface NextOptions {
    * dependency stays blocked.
    */
   external?: ExternalDeps;
+  /**
+   * The human identities (`humansOf`). A claim one of them holds is never stale, so its item is
+   * never offered (decision 0043). Every caller with a bus passes it; the empty default is only
+   * for callers that have none.
+   */
+  humans?: ReadonlySet<string>;
 }
 
 /**
@@ -42,8 +48,8 @@ export interface NextOptions {
  * is closed. The rest holds for it as for any item: it must be ready, not human-led and unclaimed,
  * a rejected or finished one is never offered, and one the heading's `exclude` names is not put first.
  */
-export function nextReady(opps: Opportunity[], claims: Claim[], { any = false, limit = 5, now = Date.now(), selectAuto = false, heading = {}, incidents = [], external }: NextOptions = {}): Next[] {
-  const claimed = new Set(claims.filter((c) => !isStale(c, now)).map((c) => c.opp));
+export function nextReady(opps: Opportunity[], claims: Claim[], { any = false, limit = 5, now = Date.now(), selectAuto = false, heading = {}, incidents = [], external, humans = new Set<string>() }: NextOptions = {}): Next[] {
+  const claimed = new Set(claims.filter((c) => !isStaleFor(c, humans, now)).map((c) => c.opp));
   const onMatrix = new Set(opps.map((o) => o.id));
   const fixes = new Set(incidents.map((i) => i.item.id).filter((id) => !heading.exclude?.includes(id)));
   const all = [...opps, ...incidents.map((i) => i.item).filter((item, n, items) => fixes.has(item.id) && !onMatrix.has(item.id) && items.findIndex((x) => x.id === item.id) === n)];

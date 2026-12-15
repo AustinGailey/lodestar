@@ -72,6 +72,8 @@ and for opportunity files to import without loss.
 - Exact pins mean engine upgrades are deliberate: a pull request that changes both versions
   together (the pgvector package names its PGlite version as an exact peer).
 
+Later: the real-server driver and the `db-server` CI job are [decision 0027](0027-real-server-postgres-driver.md).
+
 ## Not done here
 - A driver for a real Postgres server and a CI job that uses one (OPP-0069).
 - Hosting or provisioning any database.

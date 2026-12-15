@@ -18,14 +18,16 @@ parallel, nothing should reach `main` on the author's say-so alone.
   (`CLAUDE.md`). That's the authoritative check. The `review-gate` workflow also publishes
   `lodestar/review` as a commit status, to be marked a required check on `main` when the GitHub
   plan allows branch protection.
-- The status refreshes on PR events, on PR comments (the skill posts every verdict as one) and
-  every 15 minutes. A push to the bus can't trigger it: GitHub reads `push` workflows from the
+- The status refreshes on PR comments (the skill posts every verdict as one) and every 15 minutes,
+  so a new push shows no status until the next comment or scheduled run. A push to the bus can't trigger it: GitHub reads `push` workflows from the
   pushed commit, and the orphan bus branch has no workflow files.
 - Every review request names its opportunity (taken from the `opp/OPP-XXXX-*` branch, or
   `--opp`), which must be claimed, and only the claim holder may file it. "Author" then means
   the requester **and** the current claim holder; neither's verdict counts.
-- The workflow uses `pull_request_target` and checks out `main`, so a PR can't alter the gate that
-  judges it.
+- The workflow runs only on triggers that use the default branch's copy of the file (a comment on
+  a PR, a schedule, a manual run) and checks out `main`, so a PR can't alter the gate that judges
+  it. It has no pull request trigger: GitHub blocks `pull_request_target` on public repositories by
+  default, and `pull_request` would run the PR's own copy of the workflow (changed 2026-12-15).
 
 ## Trust model
 Agent ids aren't authenticated: every agent pushes with the same credentials. The gate guarantees

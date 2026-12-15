@@ -141,8 +141,9 @@ interface ChannelAdapter {
 }
 ```
 
-`publish` is meant to match the posting adapter of the publishing pipeline (OPP-0042, in review
-as this is written), so one module per platform can serve both. The two become one type once both are on `main` (OPP-0058). There is no method that creates an
+This is the only adapter interface: it is defined once, in `src/channels/types.ts`, and the
+publishing pipeline uses it too ([publishing.md](publishing.md#adapters)). `channels check` calls
+`read`; `posts run` calls `publish`. `ctx` is `{ env, repo }`. There is no method that creates an
 account, on purpose.
 
 | `adapter:` value | What it is |
@@ -175,6 +176,34 @@ export default {
   },
 };
 ```
+
+### One module for reading and posting
+
+A module that has both `read` and `publish` serves both commands. Reading is switched on by the
+channel's `adapter:` entry. Posting is a separate decision, made in `lodestar.yaml`: name the
+channel under `publish.adapters` with `use: channel`, and `posts run` sends that channel's posts
+through the adapter the channel names here.
+
+```yaml
+# channels.yaml
+channels:
+  - { id: forum-acme-tea, platform: other, handle: acme-tea, purpose: Talk about tea, owner: human, status: live,
+      adapter: { use: ./tools/forum-adapter.mjs, room: general } }
+```
+
+```yaml
+# lodestar.yaml
+publish:
+  adapters:
+    forum-acme-tea: channel   # posts queued with --channel forum-acme-tea go out through tools/forum-adapter.mjs
+```
+
+Without that line nothing changes: a channel's adapter is only read from, and its posts stay a dry
+run. With it, `posts run` refuses to send, and says why, when the post's channel is not a channel
+id in `channels.yaml`, the channel is not `ready` or `live`, it names no adapter, its adapter has no
+`publish` (the built-in `linkedin`, `instagram` and `facebook` adapters only read), or
+`channels.yaml` has errors. `mock` has a `publish` that sends nothing, so its posts are a dry run.
+Every post still passes the publish gate first ([publishing.md](publishing.md)).
 
 ### LinkedIn
 

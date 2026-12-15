@@ -3,19 +3,19 @@
  * `lodestar report` renders it for the morning log (last day) or the weekly report (last week).
  * It only reads: the matrix on this checkout, the bus, and open review requests.
  */
-import { isStale } from '../bus/claims.ts';
+import { isStaleFor, UNREADABLE_HOLDER } from '../bus/claims.ts';
 import { isIncidentEvent, openIncidents, resolutionLine, withoutClosedIncidentAsks } from '../bus/incidents.ts';
 import type { Policy } from '../autonomy/policy.ts';
 import { daysUntil, describeDays, dueItems, type DueItem } from '../matrix/due.ts';
 import { nextReady } from '../matrix/next.ts';
 import { CONFIG_FILE, describeHeading, fits, pinned, type CurrentHeading } from '../matrix/heading.ts';
-import { evaluate } from '../review/review.ts';
+import { evaluate, withUnreadable } from '../review/review.ts';
 import { UNITS, describeCap, describeTotals, spendBetween, type SpendStatus, type Totals } from '../bus/spend.ts';
 import { openAsks } from '../warroom/model.ts';
 import type { WarInput } from '../warroom/types.ts';
 import type { ChannelView } from '../channels/types.ts';
 import { kitPath } from '../channels/kit.ts';
-import { flagTitle, signalLine, type SignalView } from '../signals/signals.ts';
+import { flagTitle, quietTitle, signalLine, type SignalView } from '../signals/signals.ts';
 
 export interface RepoReport {
   source: string;
@@ -145,12 +145,26 @@ export function buildReport(
   const closedIncidents = (input.incidents ?? []).filter((i) => i.state === 'closed');
   for (const i of closedIncidents) for (let n = trouble.length - 1; n >= 0; n--) if (isIncidentEvent(i, trouble[n]!)) trouble.splice(n, 1);
   const paused = spendNow?.paused ?? false;
-  const claimedBy = new Map(input.claims.map((c) => [c.opp, c.agent]));
+  const claimOn = new Map(input.claims.map((c) => [c.opp, c]));
+  // Who has the fix, as the reaper sees a claim: a human's is theirs whatever its heartbeat, and a
+  // stale one that carries a human decision is never released. Any other stale claim holds nothing
+  // (`next` offers the item), so say that and how to take it over; `claim --steal` obeys the spend
+  // pause like any pickup.
+  const unreadable = new Set(input.unreadableClaims ?? []);
+  const holderOf = (opp: string): string => {
+    const c = claimOn.get(opp);
+    // A claim the bus has but nobody can read still holds the item: it is not free to take.
+    if (!c && unreadable.has(opp)) return `${opp}: its claim record cannot be read, a human repairs or removes claims/${opp}.json`;
+    if (!c) return `${opp} unclaimed${paused ? ', agent pickup is paused' : ''}`;
+    if (!isStaleFor(c, humans, now)) return `${opp} held by ${c.agent}`;
+    const quiet = `no heartbeat for ${Math.round(hoursBetween(c.heartbeatAt, now) * 10) / 10}h`;
+    if (c.humanDecision) return `${opp} held by ${c.agent} for a human decision, ${quiet}`;
+    return `${opp}: the claim by ${c.agent} is stale (${quiet}), take it over with \`lodestar claim ${opp} --steal\`${paused ? ', agent pickup is paused' : ''}`;
+  };
   for (const i of [...incidents].reverse()) {
     const prefix = `incident ${i.id}:`;
     for (let n = trouble.length - 1; n >= 0; n--) if (isIncidentEvent(i, trouble[n]!)) trouble.splice(n, 1);
-    // An unclaimed fix obeys the spend pause like any other pickup, so say why nobody has it.
-    const fix = opps.get(i.opp)?.status === 'done' ? `${i.opp} is done, close it with \`lodestar incident close ${i.id}\`` : claimedBy.has(i.opp) ? `${i.opp} held by ${claimedBy.get(i.opp)}` : `${i.opp} unclaimed${paused ? ', agent pickup is paused' : ''}`;
+    const fix = opps.get(i.opp)?.status === 'done' ? `${i.opp} is done, close it with \`lodestar incident close ${i.id}\`` : holderOf(i.opp);
     trouble.unshift({ severity: 'incident', title: `${prefix} the ${i.check} check failed, open for ${describeHours(hoursBetween(i.openedAt, now))} (fix ${fix})`, link: i.url });
   }
 
@@ -218,13 +232,16 @@ export function buildReport(
     for (let i = trouble.length - 1; i >= 0; i--) if (trouble[i]!.severity === 'warning' && trouble[i]!.title.startsWith(prefix)) trouble.splice(i, 1);
     trouble.push({ severity: 'warning', title: flagTitle(v) });
   }
+  // A quiet one too: its last value is old, however healthy it looks. Nothing logs an event for it.
+  for (const v of signals.filter((v) => v.quiet)) trouble.push({ severity: 'warning', title: quietTitle(v) });
 
   const inProgress = input.claims.map((c) => ({
     opp: c.opp,
     title: opps.get(c.opp)?.title ?? '',
     agent: c.agent,
     heartbeatHoursAgo: Math.round(hoursBetween(c.heartbeatAt, now) * 10) / 10,
-    stale: isStale(c, now),
+    // A human's claim is never stale (decision 0043): people do not heartbeat.
+    stale: isStaleFor(c, humans, now),
   }));
   for (const c of inProgress.filter((c) => c.stale)) trouble.push({ severity: 'warning', title: `claim on ${c.opp} by ${c.agent} is stale (no heartbeat for ${c.heartbeatHoursAgo}h)` });
 
@@ -233,20 +250,35 @@ export function buildReport(
   const holder = new Map(input.claims.map((c) => [c.opp, c.agent]));
   const openPrs = input.prs.map((p) => {
     const authors = [p.request.author, ...(p.request.opp && holder.get(p.request.opp) ? [holder.get(p.request.opp)!] : [])];
-    const gate = p.head ? evaluate(p.request, p.reviews, p.head, authors) : null;
-    const state = !gate ? 'head unknown' : gate.state === 'success' ? 'approved, ready to merge' : gate.state === 'failure' ? 'changes requested' : 'waiting for review';
+    // As `review status` decides (gateOf): an unreadable review record keeps an approval pending.
+    // Only a count is shown, never a path (decision 0021: nothing about where a project lives).
+    const unreadable = p.unreadable ?? [];
+    const evaluated = p.head ? evaluate(p.request, p.reviews, p.head, authors) : null;
+    const gate = evaluated ? withUnreadable(evaluated, p.request.pr, unreadable) : null;
+    const held = evaluated?.state === 'success' && gate?.state === 'pending';
+    const state = !gate
+      ? 'head unknown'
+      : gate.state === 'success'
+        ? 'approved, ready to merge'
+        : gate.state === 'failure'
+          ? 'changes requested'
+          : held
+            ? `waiting for review (${unreadable.length} review record(s) unreadable)`
+            : 'waiting for review';
     return { pr: p.request.pr, ...(p.request.opp ? { opp: p.request.opp } : {}), state };
   });
 
   // What `lodestar next` offers. Where a human selects and nothing selected is ready, the best
   // scored ones instead, so a human can see what to select.
   const selectAuto = policy.checks.select === 'auto';
-  const offered = nextReady(input.opportunities, input.claims, { limit: 3, now, selectAuto, heading: heading.heading, incidents });
-  const ready = offered.length || selectAuto ? offered : nextReady(input.opportunities, input.claims, { limit: 3, now, any: true, incidents });
+  // As `next` reads claims (`claimsHeld`): an unreadable claim still holds its item, so it is not offered.
+  const held = [...input.claims, ...[...unreadable].filter((opp) => !claimOn.has(opp)).map((opp) => ({ opp, agent: UNREADABLE_HOLDER, branch: '', claimedAt: new Date(now).toISOString(), heartbeatAt: new Date(now).toISOString() }))];
+  const offered = nextReady(input.opportunities, held, { limit: 3, now, selectAuto, heading: heading.heading, incidents, humans });
+  const ready = offered.length || selectAuto ? offered : nextReady(input.opportunities, held, { limit: 3, now, any: true, incidents, humans });
   const nextUp = ready.map((r) => ({ id: r.opp.id, title: r.opp.title, wsjf: r.wsjf, selected: r.opp.status === 'selected', via: r.via }));
   // The heading's own picks, in `lodestar next` order, past any items a human selected outright.
   const headingNext = selectAuto
-    ? nextReady(input.opportunities, input.claims, { limit: Infinity, now, selectAuto, heading: heading.heading })
+    ? nextReady(input.opportunities, held, { limit: Infinity, now, selectAuto, heading: heading.heading, humans })
         .filter((r) => r.via === 'pinned' || r.via === 'heading')
         .slice(0, 3)
         .map((r) => ({ id: r.opp.id, title: r.opp.title, wsjf: r.wsjf, via: r.via }))

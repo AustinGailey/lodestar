@@ -8,7 +8,7 @@ import { fetchBus, transact } from '../src/bus/bus.ts';
 import { listEvents } from '../src/bus/events.ts';
 import type { Agent } from '../src/bus/agents.ts';
 import { parseSignalsConfig } from '../src/signals/config.ts';
-import { DEFAULT_MAX_VALUE, MAX_VALUE_CEILING, SignalRefused, recordSignals, assessSignal, assessSignals, granularityOf, idShaped, listSignals, nameProblem, parseBatch, parseSignal, parseValueText, readSignals, recentSignals, signalLine, type SignalRecord, type SignalsConfig } from '../src/signals/signals.ts';
+import { DEFAULT_MAX_VALUE, MAX_VALUE_CEILING, SignalRefused, recordSignals, QUIET_GRACE_DAYS, assessSignal, assessSignals, granularityOf, idShaped, listSignals, nameProblem, nextPeriod, parseBatch, parseSignal, parseValueText, periodAt, periodEnd, quietSince, quietTitle, readSignals, recentSignals, signalLine, type SignalRecord, type SignalsConfig } from '../src/signals/signals.ts';
 import { readLive } from '../src/warroom/sources.ts';
 import { makeRemote } from './helpers.ts';
 
@@ -222,7 +222,8 @@ test('signal record: a scheduled job writes counts to the bus by flags and by a 
   const live = await readLive(repo, null, { reliability: false });
   assert.deepEqual(live.signals?.map((s) => [s.name, s.value, s.change]), [['checkout-wait', 4.5, undefined], ['weekly-signups', 120, -30]]);
   const report = run(repo, ['report']).out;
-  assert.match(report, /\*\*Signals\*\*\n- checkout-wait: 4\.5 minutes for 2026-W50, no earlier period to compare\n- weekly-signups: 120 for 2026-W50, -30 \(-20\.0%\) since 2026-W49\n/);
+  // The CLI reads the real clock: once these fixed weeks are well past, each line also says QUIET.
+  assert.match(report, /\*\*Signals\*\*\n- checkout-wait: 4\.5 minutes for 2026-W50, no earlier period to compare( · QUIET[^\n]*)?\n- weekly-signups: 120 for 2026-W50, -30 \(-20\.0%\) since 2026-W49( · QUIET[^\n]*)?\n/);
 });
 
 test('signal record: only declared names are accepted, and no refusal repeats the name, key or value it refused', () => {
@@ -294,7 +295,7 @@ test('signal record: a name keeps one granularity, a correction replaces a perio
   // The report flags it, and shows the crossing once: the signal's own line, not the event as well.
   const report = run(repo, ['report']).out;
   assert.match(report, /\*\*Signals\*\*\n- weekly-signups: 10 for 2026-W53, -50 \(-83\.3%\) since 2026-W52 · FLAGGED: below the minimum of 20; down 83\.3% since 2026-W52 \(limit 30%\)/);
-  assert.equal(report.match(/warning: signal weekly-signups:/g)?.length, 1);
+  assert.equal(report.match(/warning: signal weekly-signups: 10 for/g)?.length, 1);
 });
 
 test('signal list: the read path for intake gives the latest views and recent records, and skips malformed files quietly', () => {
@@ -333,7 +334,7 @@ test('signal list: the read path for intake gives the latest views and recent re
   assert.deepEqual(recentSignals(records, parseSignalsConfig({ 'undeclared-count': {} }), Date.parse('2026-10-02T00:00:00Z'), 7).map((r) => r.id), ['u']);
 
   const text = run(repo, ['signal', 'list']);
-  assert.match(text.out, /checkout-wait: 12 minutes for 2026-W49, no earlier period to compare · FLAGGED: above the maximum of 10\nweekly-signups: 90 for 2026-W50, -60 \(-40\.0%\) since 2026-W49 · FLAGGED: down 40\.0% since 2026-W49 \(limit 30%\)\nnot recorded yet: active-accounts/);
+  assert.match(text.out, /checkout-wait: 12 minutes for 2026-W49, no earlier period to compare · FLAGGED: above the maximum of 10( · QUIET[^\n]*)?\nweekly-signups: 90 for 2026-W50, -60 \(-40\.0%\) since 2026-W49 · FLAGGED: down 40\.0% since 2026-W49 \(limit 30%\)( · QUIET[^\n]*)?\nnot recorded yet: active-accounts/);
   assert.equal(run(repo, ['signal', 'list', '--since', 'quokka']).code, 1);
   assert.doesNotMatch(run(repo, ['signal', 'list', '--since', 'quokka']).err, /quokka/);
 });
@@ -471,4 +472,133 @@ test('signal record: every record of a large batch lands, ids never collide, and
   assert.throws(() => recordSignals(small, agent, [{ name: 'daily-orders', period: day(5), value: 9 }, { name: 'daily-orders', period: day(1), value: 9 }], config, { now }), /signal record 2 would overwrite a record already on the bus; nothing was written/);
   assert.equal(fetchBus(small).read(taken), 'not a record\n');
   assert.equal(fetchBus(small).list('signals').length, 5);
+});
+
+const at = (iso: string) => Date.parse(iso);
+
+test('periods: the next period and the end of a period, across month ends, year ends, a 53-week year and a leap day', () => {
+  assert.deepEqual(['2026-12-10', '2026-11-30', '2026-12-31', '2028-02-28', '2028-02-29', '2027-02-28'].map(nextPeriod), ['2026-12-11', '2026-12-01', '2027-01-01', '2028-02-29', '2028-03-01', '2027-03-01']);
+  assert.deepEqual(['2026-11', '2026-12', '2028-02'].map(nextPeriod), ['2026-12', '2027-01', '2028-03']);
+  // 2026 has 53 ISO weeks, 2027 has 52.
+  assert.deepEqual(['2026-W49', '2026-W52', '2026-W53', '2027-W52'].map(nextPeriod), ['2026-W50', '2026-W53', '2027-W01', '2028-W01']);
+  assert.equal(nextPeriod('next week'), null);
+  assert.equal(periodEnd('next week'), null);
+
+  assert.equal(periodEnd('2026-12-10'), at('2026-12-11T00:00:00Z'));
+  assert.equal(periodEnd('2028-02-29'), at('2028-03-01T00:00:00Z'));
+  assert.equal(periodEnd('2026-12'), at('2027-01-01T00:00:00Z'));
+  assert.equal(periodEnd('2028-02'), at('2028-03-01T00:00:00Z'));
+  assert.equal(periodEnd('2026-W50'), at('2026-12-14T00:00:00Z'), 'a week ends when its Sunday does');
+  assert.equal(periodEnd('2026-W53'), at('2027-01-04T00:00:00Z'));
+  assert.equal(periodEnd('2027-W01'), at('2027-01-11T00:00:00Z'));
+
+  // The period that holds an instant: an ISO week belongs to the year of its Thursday.
+  assert.deepEqual([periodAt(at('2026-12-15T12:00:00Z'), 'day'), periodAt(at('2026-12-15T12:00:00Z'), 'week'), periodAt(at('2026-12-15T12:00:00Z'), 'month')], ['2026-12-15', '2026-W51', '2026-12']);
+  assert.deepEqual(['2027-01-01T00:00:00Z', '2027-01-03T23:59:59Z', '2027-01-04T00:00:00Z', '2024-12-30T00:00:00Z', '2021-01-03T12:00:00Z'].map((t) => periodAt(at(t), 'week')), ['2026-W53', '2026-W53', '2027-W01', '2025-W01', '2020-W53']);
+  // Every period the helpers make is one the format accepts, and they walk without a gap.
+  for (const start of ['2025-12-20', '2025-W50', '2025-11']) {
+    let p = start;
+    for (let i = 0; i < 80; i++) {
+      const next = nextPeriod(p)!;
+      assert.equal(granularityOf(next), granularityOf(start), next);
+      assert.equal(periodAt(periodEnd(p)!, granularityOf(start)!), next, `${p} ends where ${next} starts`);
+      p = next;
+    }
+  }
+});
+
+test('quiet: a signal is quiet from the end of the period after its latest one plus the grace, and not one millisecond earlier', () => {
+  assert.deepEqual(QUIET_GRACE_DAYS, { day: 1, week: 2, month: 3 });
+  // [latest period, the first instant it is quiet, the first owed period, missed at that instant]
+  const cases: [string, string, string, number][] = [
+    ['2026-12-10', '2026-12-13T00:00:00Z', '2026-12-11', 2],
+    ['2026-W49', '2026-12-16T00:00:00Z', '2026-W50', 1],
+    ['2026-10', '2026-12-04T00:00:00Z', '2026-11', 1],
+    ['2026-W52', '2027-01-06T00:00:00Z', '2026-W53', 1],
+    ['2028-01', '2028-03-04T00:00:00Z', '2028-02', 1],
+  ];
+  for (const [latest, from, expected, missed] of cases) {
+    assert.equal(quietSince(latest, at(from) - 1), null, `${latest}: not yet`);
+    assert.deepEqual(quietSince(latest, at(from)), { expected, missed }, `${latest}: quiet from ${from}`);
+  }
+  // `missed` counts the periods after the latest whose end has passed; the grace is not counted.
+  assert.equal(quietSince('2026-12-10', at('2026-12-13T23:59:59.999Z'))?.missed, 2, '12-11 and 12-12 have ended, 12-13 has not');
+  assert.equal(quietSince('2026-12-10', at('2026-12-14T00:00:00Z'))?.missed, 3);
+  assert.equal(quietSince('2026-W49', at('2026-12-20T23:59:59.999Z'))?.missed, 1);
+  assert.equal(quietSince('2026-W49', at('2026-12-21T00:00:00Z'))?.missed, 2, 'W51 ends with its Sunday');
+  assert.equal(quietSince('2026-10', at('2026-12-31T23:59:59.999Z'))?.missed, 1);
+  assert.deepEqual(quietSince('2026-10', at('2027-01-01T00:00:00Z')), { expected: '2026-11', missed: 2 });
+  assert.deepEqual(quietSince('2025-12-15', at('2026-12-15T12:00:00Z')), { expected: '2025-12-16', missed: 364 });
+  // The current period, the one just ended, and a period in the future are not quiet.
+  const now = at('2026-12-15T12:00:00Z');
+  for (const current of ['2026-12-15', '2026-12-14', '2026-W51', '2026-W50', '2026-12', '2026-11', '2026-12-25', '2027-W10', '2031-05']) assert.equal(quietSince(current, now), null, current);
+  assert.equal(quietSince('not a period', now), null);
+});
+
+test('quiet: it shows on the view and its line, only for declared names, and never touches flags or what record logs', () => {
+  const config: SignalsConfig = parseSignalsConfig({ 'weekly-signups': { min: 20 }, 'checkout-wait': {}, 'active-accounts': {}, 'daily-orders': {} });
+  const records = [
+    rec('weekly-signups', '2026-W48', 150, '2026-11-30T06:00:00.000Z'),
+    rec('weekly-signups', '2026-W49', 120, '2026-12-07T06:00:00.000Z'),
+    rec('checkout-wait', '2026-W51', 4, '2026-12-15T06:00:00.000Z', { unit: 'minutes' }),
+    rec('undeclared-count', '2026-01', 5, '2026-02-01T06:00:00.000Z'),
+    rec('daily-orders', '2026-12-01', 3, '2026-12-02T06:00:00.000Z'),
+  ];
+  const now = at('2026-12-16T00:00:00Z');
+  const views = assessSignals(records, config, now);
+  assert.deepEqual(views.map((v) => [v.name, v.quiet]), [
+    ['daily-orders', { expected: '2026-12-02', missed: 14 }],
+    ['weekly-signups', { expected: '2026-W50', missed: 1 }],
+    ['checkout-wait', undefined],
+  ], 'quiet ones first, then by name; an undeclared name and a declared one with no record have no view');
+  assert.equal(signalLine(views[1]!), 'weekly-signups: 120 for 2026-W49, -30 (-20.0%) since 2026-W48 · QUIET: no period since 2026-W49, 2026-W50 is overdue (1 missed)');
+  assert.equal(quietTitle(views[1]!), 'signal weekly-signups: quiet, no period since 2026-W49');
+  assert.equal(signalLine(views[2]!), 'checkout-wait: 4 minutes for 2026-W51, no earlier period to compare');
+  // One millisecond earlier the weekly one is not quiet, and the order is by name again.
+  assert.deepEqual(assessSignals(records, config, now - 1).map((v) => [v.name, v.quiet !== undefined]), [['daily-orders', true], ['checkout-wait', false], ['weekly-signups', false]]);
+
+  // Without a clock nothing is quiet: that is how `signal record` assesses, so its events cannot depend on the time.
+  assert.ok(assessSignals(records, config).every((v) => !('quiet' in v)));
+  assert.equal(assessSignal('weekly-signups', records, { min: 20 })?.quiet, undefined);
+  // Quiet is not a flag, and a flag is not changed by it.
+  for (const v of views) assert.deepEqual(v.flags, assessSignal(v.name, records, config.get(v.name))!.flags, v.name);
+  const both = assessSignal('weekly-signups', records, { min: 500 }, now)!;
+  assert.deepEqual([both.flags, both.quiet], [['below the minimum of 500'], { expected: '2026-W50', missed: 1 }]);
+  assert.match(signalLine(both), / · FLAGGED: below the minimum of 500 · QUIET: no period since 2026-W49, 2026-W50 is overdue \(1 missed\)$/);
+  // A record above its name's limit is not shown, so it cannot make a quiet signal look current.
+  const hidden = assessSignals([...records, rec('weekly-signups', '2026-W51', 2_000_000, '2026-12-15T06:00:00.000Z')], config, now).find((v) => v.name === 'weekly-signups')!;
+  assert.deepEqual([hidden.period, hidden.quiet?.expected], ['2026-W49', '2026-W50']);
+});
+
+test('quiet on a real bus: signal list and the report mark it, a current signal is not marked, and nothing is written for it', async () => {
+  const repo = repoWithSignals();
+  const thisWeek = periodAt(Date.now(), 'week');
+  assert.equal(run(repo, ['signal', 'record', '--file', '-'], JSON.stringify([{ name: 'weekly-signups', period: '2025-W10', value: 150 }, { name: 'checkout-wait', period: thisWeek, value: 4, unit: 'minutes' }])).code, 0);
+  const before = fetchBus(repo);
+  const files = (v: typeof before) => ['signals', 'events', 'messages', 'ids'].flatMap((d) => v.list(d));
+
+  const text = run(repo, ['signal', 'list']);
+  assert.equal(text.code, 0, text.err);
+  assert.match(text.out, /^weekly-signups: 150 for 2025-W10, no earlier period to compare · QUIET: no period since 2025-W10, 2025-W11 is overdue \(\d+ missed\)\ncheckout-wait: 4 minutes for \d{4}-W\d{2}, no earlier period to compare\nnot recorded yet: active-accounts\n$/, 'the quiet one first; a declared name with no record is "not recorded yet", not quiet');
+
+  const json = JSON.parse(run(repo, ['signal', 'list', '--json']).out) as { latest: { name: string; flags: string[]; quiet?: { expected: string; missed: number } }[] };
+  assert.deepEqual(json.latest.map((v) => [v.name, v.quiet?.expected, v.flags]), [['weekly-signups', '2025-W11', []], ['checkout-wait', undefined, []]]);
+  assert.ok(json.latest[0]!.quiet!.missed > 80);
+
+  const live = await readLive(repo, null, { reliability: false });
+  assert.deepEqual(live.signals?.map((v) => [v.name, v.quiet?.expected]), [['weekly-signups', '2025-W11'], ['checkout-wait', undefined]]);
+  const report = run(repo, ['report']).out;
+  assert.match(report, /\*\*Signals\*\*\n- weekly-signups: 150 for 2025-W10, no earlier period to compare · QUIET: no period since 2025-W10, 2025-W11 is overdue \(\d+ missed\)\n- checkout-wait: 4 minutes for/);
+  assert.match(report, /- warning: signal weekly-signups: quiet, no period since 2025-W10\n/);
+  assert.doesNotMatch(report, /signal checkout-wait: quiet/);
+
+  // Reading is all that happened: no event, message, item or record came of a signal being quiet.
+  const after = fetchBus(repo);
+  assert.equal(after.commit, before.commit, 'the bus did not move');
+  assert.deepEqual(files(after), files(before));
+  assert.equal(listEvents(after).length, 0);
+  // Recording again does not log a warning for a quiet name either: only a crossed threshold does.
+  const next = run(repo, ['signal', 'record', '--name', 'weekly-signups', '--period', '2025-W11', '--value', '140']);
+  assert.doesNotMatch(next.out, /warning logged/);
+  assert.equal(listEvents(fetchBus(repo)).length, 0);
 });

@@ -28,14 +28,19 @@ export function buildCountdown(opps: Opportunity[], milestones: Record<string, s
 }
 
 /**
- * Why `lodestar due --check` should fail: an open item is past its day, or one is due after its
- * own milestone. Empty means the plan still fits. Undated items are shown, not failed: whether
- * to date them is a human's call.
+ * Why `lodestar due --check` should fail: an open item is past its day, one is due after its own
+ * milestone, or a milestone's day has passed while it still has open items with no due date.
+ * Empty means the plan still fits. An undated item fails nothing until its milestone has passed:
+ * whether to date it is a human's call, but a missed milestone is a slip whatever the dates say.
+ * (A dated open item in a passed milestone is already overdue or due after it.)
  */
 export function checkCountdown(c: Countdown): string[] {
   return [
     ...c.items.filter((i) => i.state === 'overdue').map((i) => `${i.id} is ${describeDays(i.daysLeft)} (due ${i.due}${i.owner ? `, owner ${i.owner}` : ''})`),
     ...c.milestones.flatMap((m) => m.late.map((id) => `${id} is due ${m.items.find((i) => i.id === id)!.due}, after ${m.name} (${m.date})`)),
+    ...c.milestones
+      .filter((m) => m.daysLeft < 0 && m.undated.length)
+      .map((m) => `${m.name} (${m.date}) is ${describeDays(m.daysLeft)} with ${m.undated.join(', ')} still open and undated`),
   ];
 }
 

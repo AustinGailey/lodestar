@@ -17,6 +17,7 @@ import { evaluate, type Review } from '../review/review.ts';
 import type { Opportunity, Theater } from '../matrix/schema.ts';
 import { CommandError, decisionBody, need, optional, orderBody, recipients, type Commander, type CommandResult } from './commands.ts';
 import type { Portfolio, StarState } from './project.ts';
+import type { PublishConfig } from '../publish/config.ts';
 import type { AppStatus, CommandName, PrState, WarInput } from './types.ts';
 
 const HOUR = 3600_000;
@@ -69,6 +70,10 @@ const AGENTS: AgentSeed[] = [
 ];
 
 const CHANNELS = ['linkedin', 'x', 'bluesky', 'discord:#announcements', 'newsletter'];
+/** What each demo channel's posts are, so the publish gate shows a kind. */
+const KIND_OF: Record<string, string> = { linkedin: 'carousel', x: 'thread', bluesky: 'post', 'discord:#announcements': 'announcement', newsletter: 'email' };
+/** The demo project's publish settings: an agent other than the author must pass the legal gate. */
+const DEMO_PUBLISH: PublishConfig = { legal: { gate: 'agent', humanKinds: [] }, holdHours: {}, adapters: {} };
 const POST_LINES = [
   'Agents claim work by pushing a file to a git branch. Two agents race, git picks one. No server. Here is how the claim race works →',
   'Today an agent tried to ship with a red booking journey. The release gate said no. That is the whole point.',
@@ -214,20 +219,35 @@ export class DemoWorld implements Commander {
       author: 'herald-e4a1',
       theater: 'social',
       channel: 'linkedin',
+      kind: 'carousel',
       body: POST_LINES[2]!,
       opp: 'OPP-0131',
       state: 'queued',
       queuedAt: iso(0.8),
+      legal: { verdict: 'pass', by: 'reviewer-0a7e', at: iso(0.5) },
     });
     this.posts.push({
       id: this.id(now - 0.3 * HOUR, 'builder-c3d9'),
       author: 'builder-c3d9',
       theater: 'communities',
       channel: 'discord:#announcements',
+      kind: 'announcement',
       body: POST_LINES[4]!,
       opp: 'OPP-0122',
       state: 'queued',
       queuedAt: iso(0.3),
+    });
+    this.posts.push({
+      id: this.id(now - 0.25 * HOUR, 'herald-e4a1'),
+      author: 'herald-e4a1',
+      theater: 'social',
+      channel: 'x',
+      kind: 'thread',
+      body: POST_LINES[5]!,
+      opp: 'OPP-0131',
+      state: 'queued',
+      queuedAt: iso(0.25),
+      legal: { verdict: 'fail', by: 'reviewer-0a7e', at: iso(0.1), note: 'names a reviewer count we cannot verify yet' },
     });
     for (const [h, [t, sev, title]] of [[6, WINS[0]!], [3.5, WINS[3]!], [2.2, WINS[4]!], [1.2, WINS[6]!]] as const) {
       this.events.push({ id: this.id(now - h * HOUR, 'demo'), from: this.ownerOf(t), theater: t, severity: sev, title, at: new Date(now - h * HOUR).toISOString() });
@@ -280,6 +300,8 @@ export class DemoWorld implements Commander {
       channels: demoChannels(this.now),
       prs: this.prs.filter((p) => !p.merged),
       apps: this.apps,
+      publish: DEMO_PUBLISH,
+      humans: ['human'],
       warnings: [],
     };
   }
@@ -312,6 +334,8 @@ export class DemoWorld implements Commander {
         state: 'queued',
         queuedAt: new Date(this.now).toISOString(),
       });
+      const added = this.posts.at(-1)!;
+      added.kind = KIND_OF[added.channel] ?? 'post';
     } else if (roll < 0.8) {
       // heartbeats keep live claims alive (but not the one that went quiet)
       for (const c of this.claims) if (c.agent !== 'builder-77ee') c.heartbeatAt = new Date(this.now).toISOString();

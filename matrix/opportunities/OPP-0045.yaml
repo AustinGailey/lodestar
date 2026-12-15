@@ -42,7 +42,7 @@ actuals:
   pr: https://github.com/AustinGailey/lodestar/pull/13
   notes: "`lodestar dispatch` issues reviewers for open review and plan requests and records each
     on the bus (`issued/`); `review.reviewers: issued` makes the gate and the plan check count only
-    those, plus humans (docs/dispatch.md, decision 0018). Ships off: no `review:` key, no issuers,
+    those, plus humans (docs/dispatch.md, decision 0067). Ships off: no `review:` key, no issuers,
     max_reviewers 0, max_agents 0. Bigger than scored: ten reviewer conditions, mostly the
     fail-closed and stricter-of-main rules. After review: `issued` narrows whose approval counts
     and never whose objection counts (both checks must also pass as `any` judges them, with a

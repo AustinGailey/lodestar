@@ -1,0 +1,15 @@
+id: OPP-0099
+title: Confluence docs source credentials through the credential vault
+type: build
+pillar: existing-systems
+status: candidate
+summary: The confluence docs source (OPP-0076) reads its site, email and API
+  token from environment variables. When the credential vault and audit log
+  (OPP-0016, PR 12) lands, give the confluence source the same optional vault
+  path as the notion source, with a read-only grant, so that reads are audited.
+  Not done in OPP-0076 because PR 12 is held for the owner.
+source:
+  - OPP-0076
+depends_on: []
+agent_mode: agent+review
+acceptance: []

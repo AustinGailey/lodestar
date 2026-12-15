@@ -7,8 +7,13 @@ import { THEATERS, theaterOf, type Theater } from '../matrix/schema.ts';
 import { rank } from '../matrix/score.ts';
 import { DAY_MS, daysUntil, describeDays, dueItems, undatedHumanLed } from '../matrix/due.ts';
 import { CLAIM_TTL_HOURS } from '../bus/claims.ts';
-import { evaluate } from '../review/review.ts';
+import { evaluate, withUnreadable } from '../review/review.ts';
 import type { Message } from '../bus/messages.ts';
+import type { Agent } from '../bus/agents.ts';
+import { kindOf, type QueuedPost } from '../bus/posts.ts';
+import { oneLine } from '../matrix/pi.ts';
+import type { PublishConfig } from '../publish/config.ts';
+import { isHumanActor, legalCleared, legalGateFor, legalState } from '../publish/rules.ts';
 import { categorize, slugify, type SkyProject, type StarState } from './project.ts';
 import type {
   Action,
@@ -21,6 +26,7 @@ import type {
   ItemPin,
   LedgerEntry,
   OracleItem,
+  PostGateInfo,
   Snapshot,
   TheaterView,
   Unit,
@@ -93,11 +99,74 @@ export function openAsks(messages: Message[], closedOpps: Set<string>, humans: S
   );
 }
 
+/** Bounds for agent-written post fields shown on the page (one line each, control characters stripped). */
+export const POST_TEXT_MAX = { kind: 24, by: 40, note: 160 } as const;
+
+/**
+ * What the publish gate shows about a post: its kind and where it stands at the legal gate, with one
+ * line on what holds it. `config` undefined means the defaults (gate off); `configError` means the
+ * settings could not be read, so the legal state is unknown (never shown as off). Kind, the legal
+ * verdict's author and note are written by agents: each is made one bounded line here.
+ */
+export function postGateInfo(p: QueuedPost, config: PublishConfig | undefined, configError?: string, humans?: Set<string>): PostGateInfo {
+  const kind = oneLine(kindOf(p), POST_TEXT_MAX.kind) || 'post';
+  const legalBy = p.legal ? oneLine(String(p.legal.by), POST_TEXT_MAX.by) : null;
+  const legalNote = p.legal?.note ? oneLine(String(p.legal.note), POST_TEXT_MAX.note) || null : null;
+  const hold = p.state === 'approved' ? ' Approved; it is not sent until legal passes.' : ' Approving records your OK; it is not sent until legal passes.';
+  if (configError !== undefined) {
+    return { kind, legal: 'unknown', cleared: false, legalBy, legalNote, note: `Legal: unknown, the publish settings in lodestar.yaml can't be read.${hold}` };
+  }
+  const cfg = config ?? { legal: { gate: 'off' as const, humanKinds: [] }, holdHours: {}, adapters: {} };
+  const legal = legalState(cfg, p);
+  const cleared = legalCleared(cfg, p, humans).ok;
+  let note: string | null = null;
+  if (!cleared) {
+    const who = legalGateFor(cfg, p) === 'human' ? 'a human' : 'an agent other than its author';
+    if (legal === 'pending') note = `Legal: waiting for a pass from ${who}.${hold}`;
+    else if (legal === 'fail') note = `Legal: fail by ${legalBy}${legalNote ? `: "${legalNote}"` : ''}.${hold}`;
+    else if (legal === 'pass') note = `Legal: the pass ${p.legal?.by === p.author ? 'was recorded by its author' : `from ${legalBy} is not from a human`}, so it does not count.${hold}`;
+  }
+  return { kind, legal, cleared, legalBy, legalNote, note };
+}
+
+/**
+ * Why `me` cannot give commands from the page, or undefined when it can: the identity must be
+ * registered as a human on the bus. `verb` words the reason ("decide" for posts, "act" otherwise).
+ * Advisory: LiveCommander checks the same rule against a fresh bus read on every command.
+ */
+export function humanBlock(me: Agent | null, humans: string[] | undefined, humansError: string | undefined, verb = 'act'): string | undefined {
+  if (!me) return undefined;
+  if (humansError !== undefined) return `Can't ${verb} here: who is a registered human can't be read (${oneLine(humansError, 160)})`;
+  if (!humans || isHumanActor(me, new Set(humans))) return undefined;
+  const id = oneLine(me.id, POST_TEXT_MAX.by);
+  return me.role === 'human'
+    ? verb === 'decide'
+      ? `Can't decide here: ${id} declares the human role but is not registered as a human on the bus (lodestar hello --role human).`
+      : `Can't act here: ${id} declares the human role but is not registered as a human on the bus. The human registers with: lodestar hello --role human --id ${id}`
+    : `Can't ${verb} here: ${id} is not a human identity.`;
+}
+
+/**
+ * Why `me` cannot decide posts from the page, or undefined when it can. The same rule as
+ * `posts approve|reject` (a registered human identity); the server checks again on every command.
+ */
+export function publishBlock(me: Agent | null, humans: string[] | undefined, humansError: string | undefined): string | undefined {
+  return humanBlock(me, humans, humansError, 'decide');
+}
+
 export function buildSnapshot(input: WarInput): Snapshot {
   const now = input.now;
   const iso = new Date(now).toISOString();
   const canCommand = input.mode !== 'snapshot' && input.me?.role === 'human';
-  const act = (a: Action): Action => (canCommand ? a : { ...a, disabled: a.disabled ?? 'read-only view' });
+  // Every command needs a registered human identity (OPP-0100). The reason comes first, over an
+  // action's own; the post decisions keep their own wording (publishBlock, below).
+  const commandBlock = canCommand ? humanBlock(input.me, input.humans, input.humansError) : undefined;
+  const act = (a: Action): Action =>
+    !canCommand
+      ? { ...a, disabled: a.disabled ?? 'read-only view' }
+      : commandBlock && a.cmd !== 'approve-post' && a.cmd !== 'reject-post'
+        ? { ...a, disabled: commandBlock }
+        : a;
 
   // ── items ────────────────────────────────────────────────────────────────
   const claimByOpp = new Map(input.claims.map((c) => [c.opp, c]));
@@ -204,7 +273,8 @@ export function buildSnapshot(input: WarInput): Snapshot {
 
   const reviewEntries: GateEntry[] = input.prs.map((p) => {
     const authors = p.request.opp ? [p.request.author, ...(claimByOpp.get(p.request.opp)?.agent ? [claimByOpp.get(p.request.opp)!.agent] : [])] : [p.request.author];
-    const gate = p.head ? evaluate(p.request, p.reviews, p.head, authors) : { state: 'pending' as const, description: 'PR head unknown (is it still open?)' };
+    // As `review status` decides (gateOf): an unreadable review record keeps an approval pending.
+    const gate = p.head ? withUnreadable(evaluate(p.request, p.reviews, p.head, authors), p.request.pr, p.unreadable ?? []) : { state: 'pending' as const, description: 'PR head unknown (is it still open?)' };
     const theater = theaterOfOpp(p.request.opp) ?? 'platform';
     return {
       ref: `pr-${p.request.pr}`,
@@ -253,30 +323,38 @@ export function buildSnapshot(input: WarInput): Snapshot {
     ],
   }));
 
+  // Advisory only: LiveCommander checks the same rule against a fresh bus read on every command.
+  const humansSet = input.humans ? new Set(input.humans) : undefined;
+  const blocked = canCommand ? publishBlock(input.me, input.humans, input.humansError) : undefined;
+  const configBlock = canCommand && input.publishError !== undefined ? `Can't approve here: the publish settings in lodestar.yaml can't be read (${oneLine(input.publishError, 160)})` : undefined;
   const publishEntries: GateEntry[] = input.posts
     .filter((p) => p.state === 'queued' || p.state === 'approved')
-    .map((p) => ({
-      ref: p.id,
-      label: `${p.channel} · from ${p.author}`,
-      detail: short(p.body.replace(/\s+/g, ' '), 200),
-      theater: p.theater,
-      opp: p.opp ?? null,
-      since: p.queuedAt,
-      state: p.state === 'approved' ? 'clear' : 'waiting',
-      actions:
-        p.state === 'queued'
-          ? [
-              act({ cmd: 'approve-post', label: 'Approve', args: { id: p.id }, confirm: `Approve this ${p.channel} post for publishing? Once a publisher sends it, it is public.` }),
-              act({ cmd: 'reject-post', label: 'Reject', args: { id: p.id } }),
-            ]
-          : [],
-    }));
+    .map((p) => {
+      const approveBlock = blocked ?? (canCommand && input.me?.id === p.author ? 'You wrote this post: the author never approves it.' : undefined) ?? configBlock;
+      return {
+        ref: p.id,
+        label: `${p.channel} · from ${p.author}`,
+        detail: short(p.body.replace(/\s+/g, ' '), 200),
+        theater: p.theater,
+        opp: p.opp ?? null,
+        since: p.queuedAt,
+        state: p.state === 'approved' ? 'clear' : 'waiting',
+        actions:
+          p.state === 'queued'
+            ? [
+                act({ cmd: 'approve-post', label: 'Approve', args: { id: p.id }, confirm: `Approve this ${p.channel} post for publishing? Once a publisher sends it, it is public.`, ...(approveBlock ? { disabled: approveBlock } : {}) }),
+                act({ cmd: 'reject-post', label: 'Reject', args: { id: p.id }, ...(blocked ? { disabled: blocked } : {}) }),
+              ]
+            : [],
+        post: postGateInfo(p, input.publish, input.publishError, humansSet),
+      };
+    });
 
   const gates: Gate[] = [
-    { id: 'plan', name: 'Plan gate', rule: 'agent+review items wait here for a human decision before code is written', entries: planEntries, waiting: planEntries.length },
+    { id: 'plan', name: 'Plan gate', rule: 'plans sent to the human stay here until a human answers; at hold or auto the plan check may clear the agent sooner', entries: planEntries, waiting: planEntries.length },
     { id: 'review', name: 'Review gate', rule: 'a different agent must approve the exact head commit before merge', entries: reviewEntries, waiting: reviewEntries.filter((e) => e.state !== 'clear').length },
     { id: 'release', name: 'Release gate', rule: 'release-critical journeys must be green on the real path', entries: releaseEntries, waiting: releaseEntries.filter((e) => e.state !== 'clear').length },
-    { id: 'publish', name: 'Publish gate', rule: 'nothing goes out in public without a human approving it', entries: publishEntries, waiting: publishEntries.filter((e) => e.state === 'waiting').length },
+    { id: 'publish', name: 'Publish gate', rule: 'nothing goes out until approved; the publish check says who may approve, never the author', entries: publishEntries, waiting: publishEntries.filter((e) => e.state === 'waiting').length },
   ];
 
   // ── oracle: what needs you ───────────────────────────────────────────────
@@ -569,6 +647,7 @@ export function buildSnapshot(input: WarInput): Snapshot {
     source: input.source,
     me: input.me,
     canCommand,
+    ...(commandBlock ? { commandBlock } : {}),
     project: { id: projectId, name, venture: ventureName, categories, star },
     sky: { ventures: ventures.filter((v) => v.projects.length) },
     theaters,

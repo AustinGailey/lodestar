@@ -1,5 +1,7 @@
 import { transact, BusConflict, type BusView } from './bus.ts';
-import { identityOf, type Agent } from './agents.ts';
+import { humansOf, identityOf, type Agent } from './agents.ts';
+import { OPP_ID } from '../matrix/schema.ts';
+import { MalformedRecord, missingString, parseJson, readOne, readRecords, type Skipped } from './malformed.ts';
 
 export const CLAIM_TTL_HOURS = Number(process.env.LODESTAR_CLAIM_TTL_HOURS ?? 24);
 
@@ -25,11 +27,122 @@ export function isStale(claim: Claim, now = Date.now()): boolean {
   return now - Date.parse(claim.heartbeatAt) > CLAIM_TTL_HOURS * 3600_000;
 }
 
-export function listClaims(view: BusView): Claim[] {
-  return view
-    .list('claims')
-    .map((p) => view.readJson<Claim>(p))
-    .filter((c): c is Claim => c !== null);
+/**
+ * Whether a claim counts as stale, the one rule every reader uses (decision 0043). A claim held by
+ * a human identity (`humans`, from `humansOf`) is never stale: people do not heartbeat, so a
+ * person's claim holds its item until they release it. An agent's claim is stale once its last
+ * heartbeat is older than the TTL. `humans` is required so that no reader can forget it.
+ */
+export function isStaleFor(claim: Claim, humans: ReadonlySet<string>, now = Date.now()): boolean {
+  return !humans.has(claim.agent) && isStale(claim, now);
+}
+
+/** Why a claim held by a person cannot be taken, with or without `--steal` (decision 0043). */
+export function humanClaimRefusal(held: Claim): string {
+  return `${held.opp} is claimed by ${held.agent}, a person (last heartbeat ${held.heartbeatAt}). Claims held by people never go stale; ask them, or another human, to release it.`;
+}
+
+const CLAIM_FIELDS = ['opp', 'agent', 'branch', 'claimedAt', 'heartbeatAt'] as const;
+
+/** What is wrong with a claim's shape, or null. The one check for claims: list, single and Observatory reads. */
+export const claimProblem = (c: Claim): string | null => missingString(c, CLAIM_FIELDS);
+
+/**
+ * Every readable claim. A malformed file is skipped and reported (src/bus/malformed.ts), never
+ * thrown. Whatever hands out work reads `claimsHeld` instead, where a skipped claim still counts.
+ */
+export function listClaims(view: BusView, skipped?: Skipped[]): Claim[] {
+  return readRecords<Claim>(view, view.list('claims'), parseJson, claimProblem, skipped);
+}
+
+/**
+ * The claim on `opp`, read by path: null when there is none. A claim file that does not parse or
+ * has the wrong shape throws `MalformedRecord`, naming the file and the repair.
+ */
+export function readClaim(view: BusView, opp: string): Claim | null {
+  return readOne<Claim>(view, claimPath(opp), parseJson, claimProblem);
+}
+
+/**
+ * The claim on `opp` for a human taking it over (`assign`, `recall`): a malformed claim reads as
+ * `{ malformed }` when `human` is registered as a human on this view (a fresh `humansOf`), and
+ * throws for anyone else. Nobody can tell who holds such a claim, so only a human clears it
+ * (decision 0047).
+ */
+function claimForTakeover(view: BusView, human: Agent, opp: string): { held: Claim | null; malformed?: MalformedRecord } {
+  try {
+    return { held: readClaim(view, opp) };
+  } catch (e) {
+    if (!(e instanceof MalformedRecord)) throw e;
+    if (human.role !== 'human' || !humansOf(view).has(human.id)) {
+      throw new BusConflict(`${e.message}. Only a registered human may take over an unreadable claim; ${human.id} is not registered as a human on the bus`);
+    }
+    return { held: null, malformed: e };
+  }
+}
+
+/** Who a stand-in claim (`claimsHeld`) is held by. Not a valid agent id, so no agent ever matches it. */
+export const UNREADABLE_HOLDER = '(unreadable claim)';
+
+/** Claims as everything that hands out work reads them (`claimsHeld`). */
+export interface HeldClaims {
+  /** Every readable claim, plus a stand-in held by `UNREADABLE_HOLDER` for each item a skipped claim file names. */
+  claims: Claim[];
+  /** The skipped claim files. Each is one session as far as the session limit is concerned, whatever it names. */
+  unreadable: string[];
+  /** The skipped claim files that name no item: any item may be the one they hold. */
+  unnamed: string[];
+}
+
+/**
+ * Claims as everything that hands out work must see them: every readable claim, plus a stand-in
+ * for each item a skipped claim file names (`skippedClaimItems`). Nobody can tell who holds such
+ * an item or since when, so it counts as held and live (never offered by `next`, never launched
+ * for by dispatch, a session slot stays taken) until a human repairs or removes the file. While a
+ * skipped file names no item at all, `next` offers nothing and dispatch launches nothing.
+ */
+export function claimsHeld(view: BusView, now = Date.now()): HeldClaims {
+  const skipped: Skipped[] = [];
+  const claims = listClaims(view, skipped);
+  const at = new Date(now).toISOString();
+  const { opps, unnamed } = skippedClaimItems(skipped);
+  const stand = opps.map((opp) => ({ opp, agent: UNREADABLE_HOLDER, branch: '', claimedAt: at, heartbeatAt: at }));
+  return { claims: [...claims, ...stand], unreadable: skipped.map((s) => s.path), unnamed };
+}
+
+/**
+ * The items the skipped claim files in `skipped` may hold, and the files that name none. A file
+ * names the item of its file name (`claims/OPP-0001.json`) and, when it parsed, the `opp` its
+ * content gives: the two may differ, and main counted the content. A file with neither (a
+ * truncated `claims/OPP-0001.tmp`, a `.bak`, an `opp` that is not an item id) names no item.
+ */
+export function skippedClaimItems(skipped: Skipped[]): { opps: string[]; unnamed: string[] } {
+  const opps = new Set<string>();
+  const unnamed: string[] = [];
+  for (const s of skipped) {
+    const named = [/^claims\/(.+)\.json$/.exec(s.path)?.[1], contentOpp(s.value)].filter((x): x is string => x !== undefined && OPP_ID.test(x));
+    if (named.length) for (const opp of named) opps.add(opp);
+    else unnamed.push(s.path);
+  }
+  return { opps: [...opps], unnamed };
+}
+
+function contentOpp(value: unknown): string | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const opp = (value as Record<string, unknown>).opp;
+  return typeof opp === 'string' ? opp : undefined;
+}
+
+/** The items the skipped claim files in `skipped` may hold (`skippedClaimItems`). */
+export function unreadableClaims(skipped: Skipped[]): string[] {
+  return skippedClaimItems(skipped).opps;
+}
+
+/** Why nothing may be handed out while a skipped claim file names no item, or null. */
+export function unnamedClaimRefusal(unnamed: string[]): string | null {
+  if (!unnamed.length) return null;
+  const files = unnamed.join(', ');
+  return `${files} cannot be read and name${unnamed.length === 1 ? 's' : ''} no item, so any item may be held. A human repairs or removes ${unnamed.length === 1 ? 'it' : 'them'} on lodestar-bus (\`lodestar validate --bus\` lists ${unnamed.length === 1 ? 'it' : 'them'})`;
 }
 
 export function branchFor(opp: string, title: string): string {
@@ -67,7 +180,8 @@ export function claimRefusal(
 
 /**
  * Claim an opportunity. Succeeds only if nobody holds a live claim; a stale
- * claim can be taken over with `steal`. Re-claiming your own is a heartbeat.
+ * claim can be taken over with `steal`. A claim held by a person is never stale (decision 0043),
+ * so it is never taken, with or without `steal`. Re-claiming your own is a heartbeat.
  */
 export function claim(
   repo: string,
@@ -79,9 +193,13 @@ export function claim(
   let result!: Claim;
   transact(repo, `claim: ${opp} by ${agent.id}`, identityOf(agent), (view) => {
     const now = new Date().toISOString();
-    const held = view.readJson<Claim>(claimPath(opp));
+    // A malformed claim refuses, --steal or not: nobody can tell who holds it or how fresh it is.
+    const held = readClaim(view, opp);
     if (held && held.agent !== agent.id) {
-      if (!isStale(held)) {
+      // Who is a person is read from the same bus state this transaction writes to.
+      const humans = humansOf(view);
+      if (humans.has(held.agent)) throw new BusConflict(humanClaimRefusal(held));
+      if (!isStaleFor(held, humans)) {
         throw new BusConflict(`${opp} is claimed by ${held.agent} (last heartbeat ${held.heartbeatAt})`);
       }
       if (!steal) {
@@ -113,6 +231,8 @@ export function heartbeat(repo: string, agent: Agent, opp?: string, note?: strin
   let touched: Claim[] = [];
   transact(repo, `heartbeat: ${agent.id}`, identityOf(agent), (view) => {
     const now = new Date().toISOString();
+    // A malformed claim on the item named: say which file, rather than "you do not hold it".
+    if (opp) readClaim(view, opp);
     touched = listClaims(view)
       .filter((c) => c.agent === agent.id && (!opp || c.opp === opp))
       .map((c) => ({ ...c, heartbeatAt: now, ...(note ? { note } : {}) }));
@@ -122,15 +242,29 @@ export function heartbeat(repo: string, agent: Agent, opp?: string, note?: strin
   return touched;
 }
 
-export function release(repo: string, agent: Agent, opp: string, { force = false } = {}): void {
+/**
+ * Release a claim. Your own, or any with `force`. A malformed claim cannot be told to be yours, so
+ * it is released only with `force`, which removes it as it removes any claim; the result says so.
+ */
+export function release(repo: string, agent: Agent, opp: string, { force = false } = {}): { malformed?: string } {
+  let out: { malformed?: string } = {};
   transact(repo, `release: ${opp} by ${agent.id}`, identityOf(agent), (view) => {
-    const held = view.readJson<Claim>(claimPath(opp));
+    out = {};
+    let held: Claim | null;
+    try {
+      held = readClaim(view, opp);
+    } catch (e) {
+      if (!(e instanceof MalformedRecord) || !force) throw e;
+      out = { malformed: e.path };
+      return [{ path: claimPath(opp), delete: true }];
+    }
     if (!held) return [];
     if (held.agent !== agent.id && !force) {
       throw new BusConflict(`${opp} is claimed by ${held.agent}, not you (use --force to override)`);
     }
     return [{ path: claimPath(opp), delete: true }];
   });
+  return out;
 }
 
 /**
@@ -143,14 +277,15 @@ export function assign(repo: string, human: Agent, opp: string, target: string, 
   let result!: Claim;
   transact(repo, `assign: ${opp} to ${target} by ${human.id}`, identityOf(human), (view) => {
     const now = new Date().toISOString();
-    const held = view.readJson<Claim>(claimPath(opp));
+    const { held, malformed } = claimForTakeover(view, human, opp);
+    const was = malformed ? ` (over the unreadable claim ${malformed.path})` : held && held.agent !== target ? ` (was ${held.agent})` : '';
     result = {
       opp,
       agent: target,
       branch: held?.agent === target ? held.branch : branch,
       claimedAt: held?.agent === target ? held.claimedAt : now,
       heartbeatAt: now,
-      note: note ?? `assigned by ${human.id}${held && held.agent !== target ? ` (was ${held.agent})` : ''}`,
+      note: note ? `${note}${malformed ? was : ''}` : `assigned by ${human.id}${was}`,
     };
     return [{ path: claimPath(opp), content: json(result) }];
   });
@@ -167,7 +302,13 @@ export function recall(repo: string, human: Agent, opp: string, expected?: strin
   let removed: Claim | null = null;
   transact(repo, `recall: ${opp} by ${human.id}`, identityOf(human), (view) => {
     removed = null;
-    const held = view.readJson<Claim>(claimPath(opp));
+    const { held, malformed } = claimForTakeover(view, human, opp);
+    if (malformed) {
+      // Its holder cannot be read, so it cannot be told to be `expected`'s.
+      if (expected) throw new BusConflict(`${malformed.message}. Its holder cannot be read, so it is not recalled as ${expected}'s; left in place`);
+      removed = { opp, agent: UNREADABLE_HOLDER, branch: '', claimedAt: '', heartbeatAt: '', note: `unreadable claim ${malformed.path}` };
+      return [{ path: claimPath(opp), delete: true }];
+    }
     if (!held) return [];
     if (expected && held.agent !== expected) throw new BusConflict(`${opp} is now held by ${held.agent}, not ${expected}; left in place`);
     removed = held;

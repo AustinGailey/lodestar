@@ -15,8 +15,9 @@ npx lodestar dispatch --json
 npx lodestar dispatch reset OPP-0042   # human only: try an item again after its sessions failed to start
 ```
 
-A pass does its work and exits. To keep sessions supplied, call it from a scheduler (cron, a
-workflow); there is no daemon.
+A pass does its work and exits; there is no daemon. To keep sessions supplied, run it on a timer:
+live passes from a cron on a machine you control, and an optional dry run on GitHub
+([Running it on a timer](#running-it-on-a-timer)).
 
 ## Turning it on
 
@@ -160,6 +161,12 @@ registration, message or review) before the record's date; the id has no earlier
 anything else; the path matches the content; and the file was written once and never changed. A
 record that cannot be read does not count.
 
+Under `issued` the gate first judges the PR exactly as under `any`: an unreadable review record of
+the PR, an unreadable claim (its holder might be the reviewer) or an unreadable request holds it
+there with its own reason (decision 0047), and only a gate that passes is narrowed to humans and
+issued reviewers. An unreadable claim on a plan's item likewise means no issued approval counts
+for that plan.
+
 **The mode is not read from one checkout.** The settings in force are the stricter of this
 checkout's `lodestar.yaml` and the one on the remote `main`: `issued` if either says so, only the
 issuers both list, the lower `max_reviewers`. So a branch that deletes the key is still judged
@@ -199,6 +206,61 @@ Two dispatchers can run at once. Each launch reserves its slot in a bus transact
 the bus again first: no launch if the item is claimed, a session is already starting on it, or the
 limit or the ceiling is reached. Of two dispatchers racing for one item, exactly one wins.
 
+## Running it on a timer
+
+Live passes, the ones that start sessions, run only from a cron on a machine the human controls.
+The hosted workflow only does dry runs (decision 0028). Both stay inert until a human turns them on,
+and agents never turn them on: they do not install the cron line, set the repository variable or
+raise `max_agents`.
+
+Check first, from any checkout (it reads `lodestar.yaml` only: no bus, no identity, nothing
+started; a missing key, 0, or a file that does not parse is `off`):
+
+```bash
+npx lodestar dispatch enabled      # e.g. "off: dispatch.max_agents is 0 or not set in lodestar.yaml"
+```
+
+### Live passes: a cron on your machine
+
+Keep a checkout used only by dispatch, and run each pass from an up to date `main` in it. `flock -n`
+skips a pass while the last one is still running. The identity comes from the environment; nothing
+needs `hello`.
+
+```cron
+7,37 * * * * cd /srv/lodestar-dispatch && flock -n /tmp/lodestar-dispatch.lock sh -c 'git fetch -q origin && git checkout -q --detach origin/main && npm ci --silent && LODESTAR_AGENT=builder-dsch LODESTAR_ROLE=builder LODESTAR_DISPATCH_CMD=/path/to/launch-session npx lodestar dispatch --summary-line'
+```
+
+- **The launched command inherits the cron environment**, plus the values in
+  [The launch command](#the-launch-command). Keep only what the launcher needs there: no unrelated
+  tokens or keys in the crontab or the profile it loads.
+- The checkout needs push access to the `lodestar-bus` branch (slots and launch events are bus
+  writes). It never pushes to `main`.
+- `--summary-line` ends the output with one line of counts and item ids, for example
+  `dispatch: launched 1 (OPP-0042), failed 0, waiting 2, freed 0, limit 2`, and exits 1 when a launch
+  failed, so cron's mail tells you. When the reviewer step ran it adds
+  `; reviewers issued N (pr-12, ...), failed M`, and a failed reviewer launch exits 1 too. The launcher's own error is never printed (it may hold paths or
+  names): have the launch command log its own failures. On the bus a failed start is a `warning`
+  event, and after 2 a `blocker` to the human, as before.
+- Two dispatchers at once (this cron and a manual pass, say) stay safe: every launch reserves its
+  slot in a bus transaction ([What counts toward the limit](#what-counts-toward-the-limit)).
+
+### Dry runs on GitHub: `.github/workflows/dispatch.yml`
+
+Every 30 minutes (`7,37 * * * *`, off the hour; it matches the default `start_minutes: 30`) and on
+demand, a workflow runs `lodestar dispatch --dry-run` from `main` and puts the summary line in the
+run summary. It shows what a live pass would start. It starts nothing and writes nothing: read-only
+token, no secrets, no launch command, `ubuntu-latest` only, and the bus is fetched read-only over
+the public remote.
+
+- It runs only when the repository variable `LODESTAR_DISPATCH` is `on` (Settings, Secrets and
+  variables, Actions, Variables). Unset, every job is skipped and no runner starts.
+- A `gate` job runs `lodestar dispatch enabled`; while it says `off` (or fails) the pass job is
+  skipped.
+- GitHub may delay scheduled runs under load, and turns schedules off after 60 days without
+  activity in the repo. The repo is public, so its hosted minutes are free.
+- Hosted live passes are not offered: a launch command or launcher secret in Actions would be one
+  more place a change could run something. That needs its own item and plan.
+
 ## Human controls
 
 Dispatch only starts sessions for work an agent could already pick up by itself. It never widens
@@ -215,7 +277,7 @@ heading's `exclude`, a claimed item, an item whose dependencies are not done, or
 or rejected on `main`. It uses the same functions as `lodestar next` (`nextReady`) and
 `lodestar claim` (`workVerdict`), so a change to those rules changes dispatch too.
 
-The dashboard's Dispatch command is a different thing and has not changed: a human's order for one
+The Observatory's Dispatch command is a different thing and has not changed: a human's order for one
 item, with no limit and no slot. With `LODESTAR_DISPATCH_CMD` set it starts the same launch
 command.
 
@@ -228,18 +290,18 @@ Any of these stops new launches at once. Only the last one is a change to the re
 - `npx lodestar heading set --exclude OPP-0042` (repeat the rest of the heading): the heading
   no longer picks that item, so no session is launched for it. An item a human marked `selected`
   is the human's own pick and is not affected by `exclude`.
-- Unset `LODESTAR_DISPATCH_CMD`, or stop the scheduler that calls dispatch: passes become dry runs
-  or do not happen.
+- Unset `LODESTAR_DISPATCH_CMD`, or remove the cron line: passes become dry runs or do not happen.
+- Unset the repository variable `LODESTAR_DISPATCH`: the GitHub dry runs stop.
 - `max_agents: 0` in `lodestar.yaml`: off for everyone, as soon as the checkout dispatch runs
   from has it.
 
 Sessions that are already running are not stopped by dispatch: release their claims from the
-dashboard or with `lodestar release OPP-XXXX --force`, and end the sessions where they run.
+Observatory or with `lodestar release OPP-XXXX --force`, and end the sessions where they run.
 
 ## Risks
 
 - **Spend.** Every session costs money. The limit, the daily ceiling, and the stop after 2 failed
-  starts bound it; every launch is a bus event the dashboard shows. While the weekly spend cap
+  starts bound it; every launch is a bus event the Observatory shows. While the weekly spend cap
   pauses pickup (`lodestar spend`, docs/autonomy.md), a pass launches nothing, dry run included.
 - **Identity.** Bus identities are declared, not authenticated (decision 0002). The limits stop
   mistakes and well-behaved agents, not a malicious one with push access.

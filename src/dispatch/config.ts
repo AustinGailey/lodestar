@@ -65,3 +65,27 @@ export function effectiveLimit(config: DispatchConfig, lower?: number): number {
   if (!Number.isInteger(lower) || lower < 0) throw new Error('--limit takes a whole number, 0 or more');
   return Math.min(config.maxAgents, lower);
 }
+
+export interface DispatchState {
+  on: boolean;
+  /** One line: why it is on or off. */
+  reason: string;
+}
+
+/**
+ * Whether dispatch is on in this checkout: `lodestar.yaml` only. It reads no bus, needs no
+ * identity and starts nothing, so a scheduler can ask it before doing anything else. It fails
+ * closed: a missing key, a limit of 0, or a file or key that does not parse is "off", with the
+ * reason on one line.
+ */
+export function dispatchState(repo: string): DispatchState {
+  let config: DispatchConfig;
+  try {
+    config = loadDispatchConfig(repo);
+  } catch (e) {
+    const why = String((e as Error).message ?? e).replace(/\s+/g, ' ').trim().slice(0, 200);
+    return { on: false, reason: `${CONFIG_FILE} could not be read as dispatch settings (${why})` };
+  }
+  if (config.maxAgents === 0) return { on: false, reason: `dispatch.max_agents is 0 or not set in ${CONFIG_FILE}` };
+  return { on: true, reason: `dispatch.max_agents is ${config.maxAgents} in ${CONFIG_FILE}` };
+}

@@ -20,8 +20,9 @@ export const SIGNALS_HELP = `Signals (privacy-safe product counts: names declare
                                    at most ${MAX_DECIMALS} decimals, none above ${DEFAULT_MAX_VALUE}
   signal record --file FILE        A JSON array of at most ${MAX_BATCH} { name, period, value, unit? } records (FILE "-" reads stdin).
                                    All are recorded or none. Recording a name and period again corrects it
-  signal list [--json] [--since DAYS]   Each declared signal's latest value, change and flags. --json adds the
-                                   records of the last DAYS days (default 30): the read path for intake
+  signal list [--json] [--since DAYS]   Each declared signal's latest value, change and flags, and QUIET when its job
+                                   has stopped recording. --json adds the records of the last DAYS days
+                                   (default 30): the read path for intake
                                    Units: ${UNITS.join(', ')}. Counts only: never a record about a person`;
 
 const RECORD_FLAGS = ['name', 'period', 'value', 'unit', 'file'];
@@ -73,7 +74,7 @@ export function signalCommand(repo: string, sub: string | undefined, positionals
       if (!(since >= 1 && since <= 3660)) throw new Error('--since takes a whole number of days between 1 and 3660');
       const config = loadSignalsConfig(repo);
       const { records, skipped } = readSignals(fetchBus(repo));
-      const latest = assessSignals(records, config);
+      const latest = assessSignals(records, config, Date.now());
       if (skipped) console.error(`warning: ${skipped} malformed signal record(s) on the bus skipped`);
       if (flags.json) {
         return void console.log(JSON.stringify({ declared: [...config.keys()].sort(), latest, records: recentSignals(records, config, Date.now(), since), skipped }, null, 2));

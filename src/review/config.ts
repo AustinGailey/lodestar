@@ -1,5 +1,5 @@
 /**
- * Who counts as a reviewer (docs/dispatch.md, decision 0018). Three keys in lodestar.yaml:
+ * Who counts as a reviewer (docs/dispatch.md, decision 0067). Three keys in lodestar.yaml:
  *
  *   review:   { reviewers: any | issued }   # default any: any other agent's review counts, as before
  *   dispatch: { issuers: [ids], max_reviewers: N }

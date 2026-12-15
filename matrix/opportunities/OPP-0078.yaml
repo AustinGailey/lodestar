@@ -3,7 +3,7 @@ title: Observatory and report show the issued-reviewer gate, not the any verdict
 type: build
 pillar: governance
 status: candidate
-summary: "Under `review.reviewers: issued` (decision 0018) the Observatory's gate list and
+summary: "Under `review.reviewers: issued` (decision 0067) the Observatory's gate list and
   `lodestar report` still compute the review gate with plain `evaluate`, so they can show a PR as
   approved that `lodestar review status` holds as pending. The dashboard's Merge command already
   uses the real gate and refuses, so nothing merges wrongly, but the display misleads. Have both

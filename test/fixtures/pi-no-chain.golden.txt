@@ -1,0 +1,91 @@
+# PI-07: a PI proposal, calculated by `lodestar pi propose` (matrix/README.md, "PI proposals").
+# A proposal decides nothing. A human selects or rejects it: `lodestar pi select` / `lodestar pi reject`.
+# Capacity is estimated from past velocity. It is an estimate, never a promise.
+# The heading and its `exclude` are not applied here. Drop items with `--drop` when selecting.
+# `cost` is the raw `effort` corrected by past estimate error (`basis`; `none`: the raw estimate).
+id: PI-07
+status: proposed
+proposed_on: 2027-03-01
+weeks: 3
+capacity:
+  points_per_week: 5.88
+  velocity_weeks: 8
+  finished_items: 8
+  finished_points: 47
+  empty_weeks: 0
+  points: 17.64
+  committed_points: 2.36
+  proposed_points: 5.9
+warnings: []
+objectives:
+  - title: "golden-path: An item; An item"
+    pillar: golden-path
+    items:
+      - OPP-9023
+      - OPP-9021
+    points: 3.54
+    cost_of_delay: 38
+  - title: "security-stability: An item"
+    pillar: security-stability
+    items:
+      - OPP-9020
+    points: 2.36
+    cost_of_delay: 13
+  - title: "agility-accessibility: An item"
+    pillar: agility-accessibility
+    items:
+      - OPP-9030
+    points: 2.36
+    cost_of_delay: 12
+items:
+  - id: OPP-9020
+    wsjf: 6.5
+    effort: 2
+    cost: 2.36
+    basis: all
+    committed: true
+  - id: OPP-9023
+    wsjf: 18
+    effort: 1
+    cost: 1.18
+    basis: all
+    committed: false
+  - id: OPP-9021
+    wsjf: 10
+    effort: 2
+    cost: 2.36
+    basis: all
+    committed: false
+  - id: OPP-9030
+    wsjf: 6
+    effort: 2
+    cost: 2.36
+    basis: all
+    committed: false
+not_fitting:
+  - id: OPP-9025
+    reason: feasibility
+  - id: OPP-9026
+    reason: human-led
+  - id: OPP-9027
+    reason: acceptance
+  - id: OPP-9024
+    reason: dependency
+    blocked_by:
+      - alpha/OPP-0001
+  - id: OPP-9028
+    reason: dependency
+    blocked_by:
+      - OPP-9029
+  - id: OPP-9022
+    reason: capacity
+not_fitting_omitted: 0
+=====
+PI-07 (3 weeks, proposed on 2027-03-01)
+  estimated capacity: 17.64 points (5.88 points/week over the last 8 weeks: 8 finished items, 47 points, 0 empty weeks)
+  committed (already selected): 1 item, 2.36 points
+  proposed: 3 items, 5.9 points: OPP-9023, OPP-9021, OPP-9030
+  objective: golden-path: An item; An item (3.54 points)
+  objective: security-stability: An item (2.36 points)
+  objective: agility-accessibility: An item (2.36 points)
+  not fitting: 6 (OPP-9025 feasibility, OPP-9026 human-led, OPP-9027 acceptance, OPP-9024 dependency, OPP-9028 dependency, OPP-9022 capacity)

@@ -1,5 +1,5 @@
 /**
- * Dispatcher-issued reviewers (OPP-0045, decision 0018). Every launcher here is a stub that only
+ * Dispatcher-issued reviewers (OPP-0045, decision 0067). Every launcher here is a stub that only
  * records what it was asked for: no agent session is ever started. The only child process is the
  * Lodestar CLI itself, run against a temp clone to read its output.
  */
@@ -18,7 +18,7 @@ import { listEvents } from '../src/bus/events.ts';
 import { listMessages, post, thread, type Message } from '../src/bus/messages.ts';
 import { Settings, currentPolicy, planVerdict, resolve, setLevel } from '../src/autonomy/policy.ts';
 import { DEFAULT_DISPATCH, loadDispatchConfig, parseDispatch, type DispatchConfig } from '../src/dispatch/config.ts';
-import { dispatchPass } from '../src/dispatch/dispatch.ts';
+import { dispatchPass, passLine } from '../src/dispatch/dispatch.ts';
 import { DryRunLauncher, type LaunchRequest, type Launcher } from '../src/dispatch/launcher.ts';
 import { LAUNCH_EVENT, MAX_FAILED_STARTS } from '../src/dispatch/plan.ts';
 import { REVIEW_WINDOWS, reviewerPrompt } from '../src/dispatch/reviewers.ts';
@@ -385,6 +385,51 @@ test('AC3: under `issued` a self-declared reviewer leaves the gate pending and t
   const later = new StubLauncher();
   await pass(d, later, issued());
   assert.deepEqual(later.requests.map((q) => q.env.LODESTAR_DISPATCH_REVIEW), ['pr-8']);
+});
+
+test('`issued` builds on the gate as it stands: unreadable records hold it with their own reason, and the summary line counts reviewers', async () => {
+  const { a, d, r } = scene();
+  const plan = askPlan(a);
+  askReview(a);
+  const stub = new StubLauncher();
+  const result = await pass(d, stub, issued());
+  assert.match(passLine(result), /; reviewers issued 2 \(pr-7, plan-OPP-0001\), failed 0$/, 'targets are ids only');
+  const prReviewer: Agent = { id: reviewOf(stub.requests, 'pr-7')!.agentId, role: 'reviewer' };
+  const planReviewer: Agent = { id: reviewOf(stub.requests, `plan-${OPP}`)!.agentId, role: 'reviewer' };
+  hello(r, 'reviewer', prReviewer.id);
+  approve(r, prReviewer);
+  hello(r, 'reviewer', planReviewer.id);
+  decide(r, planReviewer, plan.id);
+  assert.equal(gate(a, issued()).state, 'success');
+  assert.equal(planCheck(a, issued()).ok, true);
+
+  // An unreadable review record of the PR might be a request-changes: it holds the gate in both modes, naming the file.
+  writeRecord(a, human, 'reviews/pr-7/broken.json', '{ not json');
+  const held = gate(a, issued());
+  assert.equal(held.state, 'pending');
+  assert.match(held.description, /unreadable review record.*reviews\/pr-7\/broken\.json/);
+  assert.deepEqual(held, gate(a, any()), 'the same hold and reason as under `any`, not "awaiting an issued reviewer"');
+
+  // An unreadable claim: its holder is an author nobody can name, so no approval counts, issued or not.
+  const { a: a2, d: d2, r: r2 } = scene();
+  const plan2 = askPlan(a2);
+  askReview(a2);
+  const stub2 = new StubLauncher();
+  await pass(d2, stub2, issued());
+  const pr2: Agent = { id: reviewOf(stub2.requests, 'pr-7')!.agentId, role: 'reviewer' };
+  const plan2Reviewer: Agent = { id: reviewOf(stub2.requests, `plan-${OPP}`)!.agentId, role: 'reviewer' };
+  hello(r2, 'reviewer', pr2.id);
+  approve(r2, pr2);
+  hello(r2, 'reviewer', plan2Reviewer.id);
+  decide(r2, plan2Reviewer, plan2.id);
+  writeRecord(a2, human, `claims/${OPP}.json`, '{ not json');
+  const unknown = gate(a2, issued());
+  assert.equal(unknown.state, 'pending');
+  assert.match(unknown.description, /claim on OPP-0001 is unreadable/);
+  assert.deepEqual(unknown, gate(a2, any()));
+  const view = fetchBus(a2);
+  assert.deepEqual([...planApprovers(view, listMessages(view), OPP, author.id, issued(), new Set([plan2Reviewer.id]))], [], 'no issued approval counts for the plan');
+  assert.equal(planCheck(a2, issued()).ok, false);
 });
 
 test('a human always wins under `issued`: a veto blocks an issued approval, and a human approval is the way out when nothing can issue', async () => {
@@ -808,7 +853,7 @@ test('docs: the mode, the three settings, the human exits and the limits of bus 
   for (const needle of ['review.reviewers', '`issued`', '`any`', 'dispatch.issuers', 'max_reviewers', 'issued/pr-<n>/<reviewer-id>.json', 'live issuance', 'npx lodestar autonomy']) {
     assert.ok(dispatch.includes(needle), `docs/dispatch.md mentions ${needle}`);
   }
-  const decision = read('docs/decisions/0018-issued-reviewers.md');
+  const decision = read('docs/decisions/0067-issued-reviewers.md');
   for (const doc of [dispatch, decision]) {
     assert.match(doc, /declared, not authenticated/);
     assert.match(doc, /push access/);

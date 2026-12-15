@@ -1,0 +1,58 @@
+id: OPP-0088
+title: Single bus record reads name the malformed file
+type: build
+pillar: security-stability
+status: done
+summary: OPP-0025 made the bus list functions skip malformed records. Reads of
+  one record by path (the claim in claim, release, assign, recall and authorsOf;
+  an agent's own presence record in inbox and mark-read) still throw a bare JSON
+  SyntaxError that does not name the file. Give them an error that names the
+  path and the repair, and decide whether a human may take over a malformed
+  claim. Also fold the Observatory's own tolerant readers in
+  src/warroom/sources.ts onto src/bus/malformed.ts so there is one shape check
+  per record kind.
+source:
+  - OPP-0025
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - Every read of one bus record by path (claims.ts claim/release/assign/recall/heartbeat,
+    messages.ts inbox/markRead, agents.ts register/ensureRegistered, review.ts holder reads, the
+    Observatory merge holder read, the CLI score and incident probes) reports a malformed record
+    with an error that names the file and says how to repair it; no bare SyntaxError reaches the
+    user.
+  - One shape check per record kind, shared by list reads, single reads and the Observatory.
+  - An agent cannot claim over a malformed claim; a registered human can assign over or recall it;
+    the review gate fails closed on it. Recorded in a decision.
+  - Nothing is written to the bus when a read refuses; `npm run check` passes.
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 4
+  feasibility: 7
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "A human repairing a damaged bus learns which file from the error instead
+    of searching; also one shape check per record kind instead of two.
+    Confidence medium. Evidence: src/bus/claims.ts, src/bus/messages.ts,
+    src/warroom/sources.ts, src/bus/malformed.ts."
+  time_criticality: "Only bites when a record is damaged, and only the CLI writes
+    the bus; no milestone waits on it. Confidence high. Evidence: OPP-0025."
+  risk_reduction: "Shortens recovery from a damaged claim or presence record; the
+    human-takeover rule it must decide touches who may clear a claim. Confidence
+    medium. Evidence: src/bus/claims.ts, OPP-0025."
+  feasibility: "Call sites are known (claims.ts four reads, messages.ts two,
+    agents.ts, review.ts, warroom/commands.ts) and malformed.ts exists to build
+    on; the takeover rule is a decision the plan has to settle. Confidence
+    medium. Evidence: src/bus/claims.ts, src/bus/malformed.ts,
+    src/review/review.ts, src/warroom/commands.ts."
+  effort: "About ten read sites, a fold of the Observatory's tolerant readers and
+    a takeover decision; OPP-0025 in the same code was scored 3 and took 5 after
+    review rounds. Confidence medium. Evidence: OPP-0025,
+    src/warroom/sources.ts, src/bus/claims.ts."
+actuals:
+  effort: 5
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/39
+  notes: "readOne and MalformedRecord (src/bus/malformed.ts); readClaim/claimProblem and readAgent/agentProblem are the one shape check per kind, used by list reads, single reads and the Observatory (readLive now reads agents, claims and messages through listAgents, listClaims and listMessages). claim, heartbeat and release refuse on a malformed claim naming the file, --steal or not; release --force removes it and says so. A registered human (fresh humansOf in the same transaction) may assign over or recall a malformed claim; recall with an expected holder refuses; the Observatory release-claim says the claim was unreadable. gateOf is pending naming the file when the claim is malformed (review status, autonomy check merge, Observatory merge refuse); review request and submit refuse. inbox warns and shows every addressed message; mark-read refuses; hello replaces its own malformed record and says so. One existing test changed: score on a wrong-shape claim now refuses naming the file instead of reading its holder. Decision 0047."

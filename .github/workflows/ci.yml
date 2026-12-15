@@ -1,7 +1,7 @@
 name: ci
 
-# Runs `npm run check` (typecheck, tests, matrix validation) and the reliability tests (stdlib Python) on every PR
-# and on pushes to main.
+# Runs `npm run check` (typecheck, tests, matrix validation), the reliability tests (stdlib Python) and the
+# Agent SDK contract check (typings only) on every PR and on pushes to main.
 # Unlike review-gate, this checks out and runs the PR's own code, so it uses `pull_request`
 # (read-only token, no secrets) and never `pull_request_target`.
 
@@ -38,3 +38,76 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m unittest discover -s reliability/tests
+
+  # Typechecks the Agent SDK driver's local types against the published typings of the pinned SDK
+  # (docs/runtime.md). The SDK is installed in its own root, contract/agent-sdk, from the committed
+  # lockfile, without optional packages (the platform binary) and without install scripts. Nothing is
+  # run against a model: no key, no secret.
+  agent-sdk-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check:agent-sdk
+      - name: The install holds the SDK's typings and no platform binary
+        run: |
+          sdk=contract/agent-sdk/node_modules/@anthropic-ai/claude-agent-sdk
+          if [ ! -s "$sdk/sdk.d.ts" ]; then
+            echo "::error::$sdk/sdk.d.ts is missing or empty: the check compared against nothing"
+            exit 1
+          fi
+          found=$(find contract/agent-sdk/node_modules -type d -name 'claude-agent-sdk-*')
+          if [ -n "$found" ]; then
+            echo "::error::a platform package was installed: $found"
+            exit 1
+          fi
+
+  db-server:
+    # The db tests again, on a real PostgreSQL 19 server with pgvector 0.8.7, the versions the embedded
+    # engine (PGlite 0.6.3) reports (decision 0027). The server is a service container that lives for
+    # this job only, reachable on the runner's loopback; its password is a literal throwaway, no secret
+    # is used. A missing URL or an unreachable server fails the job: the tests never skip here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      postgres:
+        # Pinned by digest. Bump it together with PGlite (decision 0027 says how).
+        image: pgvector/pgvector:0.8.7-pg19@sha256:89879f41d564f67b0c1462a491d16fcbc6de39ac10db17e7a4bba2138a5e0ba5
+        env:
+          POSTGRES_PASSWORD: throwaway-ci-only
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: The server is PostgreSQL 19 with pgvector 0.8.7
+        env:
+          CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          version=$(docker exec "$CONTAINER" psql -U postgres -tAc 'SHOW server_version_num')
+          vector=$(docker exec "$CONTAINER" psql -U postgres -tAc "SELECT default_version FROM pg_available_extensions WHERE name = 'vector'")
+          echo "server_version_num=$version vector=$vector"
+          [ "${version:0:2}" = "19" ] && [ "${#version}" = "6" ] || { echo "::error::expected PostgreSQL 19, got $version"; exit 1; }
+          [ "$vector" = "0.8.7" ] || { echo "::error::expected pgvector 0.8.7, got $vector"; exit 1; }
+      - name: db tests on the real server
+        env:
+          LODESTAR_TEST_PG_URL: postgres://postgres:throwaway-ci-only@127.0.0.1:5432/postgres
+          LODESTAR_TEST_PG_REQUIRED: '1'
+        run: node --import tsx --test test/db.test.ts test/db-server-url.test.ts

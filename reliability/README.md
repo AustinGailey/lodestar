@@ -51,6 +51,8 @@ Not the repo's `npx lodestar` (that is the matrix CLI). Two tools, one name, and
 | Report-broken | `snippet/report-broken.js` → `POST /intake` | captures route, element, console errors, last clicks → incident + draft regression journey |
 | Release gate | `lodestar/gate.py` | one publisher per app, refuses on a red critical journey, writes `$LODESTAR_HOME/changelog/<app>.md` |
 | Verify and rollback | `release --verify CMD --rollback CMD` | after a publish: run the verify command; if it keeps failing, run the rollback. Exit 0 published · 2 refused · 3 rolled back · 4 rollback failed (still live, shows under Needs you) |
+| Publish outside the process | `release <app>` prints `GO <token>`, then `release <app> --done <token>` | the caller publishes; `--done` runs the same verify and rollback with the same exit codes; `--abort <token>` gives up |
+| Timeouts | `--publish-timeout` (3600 s) · `--verify-timeout` (600 s per attempt) · `--rollback-timeout` (900 s), or app.json `release.timeouts` | a command over its limit is killed with its process group and counts as failed (a publish: exit 124); SIGTERM to the gate still leaves a verdict and a free lane |
 | Needs-you hook | `lodestar/needsyou.py` | red critical/daily journeys, and a release that failed its verify and is still live → decision cards (JSON); answers come back as fix briefs or a one-week mute |
 | The Map | `lodestar/map.py`, dashboard Map tab, `apps/<app>/MAP.md` | Goal · System · Scoreboard (Intended · Built · Proven · Owner by capability) · Lanes · Plan · Parking lot |
 

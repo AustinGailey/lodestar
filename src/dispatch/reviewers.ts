@@ -1,5 +1,5 @@
 /**
- * The reviewer step of a dispatch pass (docs/dispatch.md, decision 0018): for each open review
+ * The reviewer step of a dispatch pass (docs/dispatch.md, decision 0067): for each open review
  * request or plan request with no live issuance, mint a fresh reviewer identity, record on the bus
  * who issued it and for what, then start a reviewer session through the same `Launcher`.
  *
@@ -17,7 +17,7 @@
 import { randomBytes } from 'node:crypto';
 import { transact, type BusView, type Change } from '../bus/bus.ts';
 import { identityOf, listAgents, type Agent } from '../bus/agents.ts';
-import { isStale, listClaims } from '../bus/claims.ts';
+import { isStaleFor, listClaims } from '../bus/claims.ts';
 import { listEvents, newEvent, type OpsEvent } from '../bus/events.ts';
 import { listMessages, newMessage, type Message } from '../bus/messages.ts';
 import { currentPolicy } from '../autonomy/policy.ts';
@@ -69,7 +69,9 @@ export function openTargets(view: BusView, messages: Message[], ctx: ReviewerCon
   const out: Target[] = [];
   // Only this repo's own items (`OPP-NNNN`). A project-qualified reference (`project/OPP-NNNN`, decision 0021)
   // names an item in another project: it is a dependency, never a claim or a review target here.
-  const claims = listClaims(view).filter((c) => OPP_ID.test(c.opp) && !isStale(c, ctx.now) && !ctx.closed.has(c.opp));
+  // A claim a human holds is never stale (decision 0043), so their review request stays open too.
+  const humans = humansOf(view);
+  const claims = listClaims(view).filter((c) => OPP_ID.test(c.opp) && !isStaleFor(c, humans, ctx.now) && !ctx.closed.has(c.opp));
   const holder = new Map(claims.map((c) => [c.opp, c.agent]));
   for (const path of view.list('reviews').filter((p) => p.endsWith('/request.json'))) {
     const pr = Number(/pr-(\d+)\/request\.json$/.exec(path)?.[1]);

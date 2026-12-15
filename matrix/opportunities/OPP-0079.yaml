@@ -5,7 +5,7 @@ type: build
 pillar: governance
 status: candidate
 summary: "CLAUDE.md Finishing step 4 tells an author to launch its own reviewer when none is
-  around. Where a human has set `review.reviewers: issued` (decision 0018) that reviewer does not
+  around. Where a human has set `review.reviewers: issued` (decision 0067) that reviewer does not
   count. The manual should say so: check `lodestar autonomy`, and under `issued` request review and
   wait for the dispatcher's reviewer or ask the human. OPP-0045 left the manual alone because a
   change to the agents' operating manual wants the human's say; docs/dispatch.md carries the note

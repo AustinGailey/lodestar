@@ -6,7 +6,7 @@ import { git } from '../src/git.ts';
 import { fetchBus } from '../src/bus/bus.ts';
 import type { Agent } from '../src/bus/agents.ts';
 import { claim } from '../src/bus/claims.ts';
-import { authorsOf, evaluate, listReviews, prHead, readRequest, requestReview, submitReview, type Review, type ReviewRequest } from '../src/review/review.ts';
+import { authorsOf, evaluate, listReviews, prHead, readRequest, requestReview, submitReview, withUnreadable, type Review, type ReviewRequest } from '../src/review/review.ts';
 import { makeRemote } from './helpers.ts';
 
 const author: Agent = { id: 'builder-a', role: 'builder' };
@@ -66,4 +66,16 @@ test('the claim holder counts as an author even if someone else filed the reques
   requestReview(a!, author, { pr: 9, branch: 'opp/OPP-0001-x', opp: 'OPP-0001' });
   const view = fetchBus(r!);
   assert.deepEqual(authorsOf(view, readRequest(view, 9)), ['builder-a']);
+});
+
+test('withUnreadable: only a success with unreadable review records turns pending, naming every file', () => {
+  const ok = { state: 'success' as const, description: 'Approved by r on abcdef1' };
+  assert.equal(withUnreadable(ok, 7, []), ok);
+  for (const other of [{ state: 'pending' as const, description: 'Awaiting' }, { state: 'failure' as const, description: 'Changes requested' }]) {
+    assert.equal(withUnreadable(other, 7, ['reviews/pr-7/x.json']), other);
+  }
+  assert.deepEqual(withUnreadable(ok, 7, ['reviews/pr-7/a.json', 'reviews/pr-7/b.json']), {
+    state: 'pending',
+    description: '2 unreadable review record(s) of PR #7: reviews/pr-7/a.json, reviews/pr-7/b.json; a human must repair or remove them on the bus',
+  });
 });

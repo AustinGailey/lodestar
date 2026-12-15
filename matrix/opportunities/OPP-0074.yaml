@@ -1,0 +1,52 @@
+id: OPP-0074
+title: "Discovery version-control feed: first live read-only run and check of
+  the GitHub assumptions"
+type: build
+pillar: existing-systems
+status: scored
+summary: The GitHub connector was built on synthetic fixtures only and GitHub's
+  documentation could not be reached from the build session. A human supplies a
+  read-only token; run it once against an organisation they choose, into the
+  local embedded database, and correct the assumptions listed at the top of
+  src/discovery/github.ts (trees endpoint with a branch name, 409 for an empty
+  repository, the raw media type, rate-limit statuses, code owners locations)
+  against the official documentation.
+source:
+  - OPP-0018
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - one read-only run against an organisation a human chose completes into the
+    local embedded database, exit 0 or 2
+  - each assumption listed at the top of src/discovery/github.ts is confirmed
+    against the official documentation or corrected, with a test
+  - a repository with no commits and a renamed repository are read as GitHub
+    really answers them (empty, and unknown)
+  - nothing about the organisation is written to the repo, the bus or the PR
+scores:
+  value: 6
+  time_criticality: 4
+  risk_reduction: 6
+  feasibility: 4
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "The connector has only ever read invented fixtures; one live read is
+    what makes Discovery's first feed trustworthy for the Existing Systems
+    report. Confidence medium. Evidence: src/discovery/github.ts, OPP-0018,
+    OPP-0022."
+  time_criticality: "The report that would use the feed is itself blocked behind
+    the cloud connector, so nothing is waiting this week. Confidence medium.
+    Evidence: OPP-0022, OPP-0020."
+  risk_reduction: "Five listed assumptions about the API are unchecked; a wrong
+    one means repositories silently read as empty or unknown at a first client.
+    Confidence medium. Evidence: src/discovery/github.ts."
+  feasibility: "An agent cannot start the live run: it needs a read-only token and
+    an organisation that only a human can supply, and no access item asks for
+    them yet; its twin for the docs connector, OPP-0075, is human-led for the
+    same reason. Only the check against the documentation is agent work.
+    Confidence medium. Evidence: src/discovery/github.ts, OPP-0075, OPP-0020."
+  effort: "One run, then a correction and a test per assumption that proves wrong;
+    five assumptions in one file with a fixture suite already there. Confidence
+    medium. Evidence: src/discovery/github.ts, test/discovery.test.ts,
+    OPP-0018."

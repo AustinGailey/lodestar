@@ -23,7 +23,8 @@ has, could not prepare a new one, and could not tell whether a channel is health
   snapshot on the bus at `channels/<channel-id>/<snapshot-id>.json`. This is the split from
   decision 0001: what future agents must know is on `main`, what churns is on the bus.
 - **One adapter interface, with optional `read` and `publish`.** `publish` has the same shape as
-  the publishing pipeline's posting adapter (OPP-0042, in review as this is written), so one module per platform can serve both. Making them one type is OPP-0058.
+  the publishing pipeline's posting adapter (OPP-0042, in review as this is written), so one module per platform can serve both. Making them one type is OPP-0058
+  (done: see the update at the end).
   A project's adapter is a module inside its own repo.
 - **No account creation, by agents or by any adapter method.** The interface has no such method,
   on purpose. The human signs up and authorizes. That is the one human step in the flow. Adapters
@@ -59,3 +60,23 @@ has, could not prepare a new one, and could not tell whether a channel is health
 - Answering replies. Monitoring counts what is waiting; it does not reply.
 - A scheduler. `channels check` runs when something runs it, for example cron next to the morning
   report.
+
+## Update: one adapter type (OPP-0058)
+
+- **The interface lives in one file.** `ChannelAdapter` in `src/channels/types.ts` is the only
+  adapter interface. The publishing pipeline's `PostingAdapter` is no longer a second interface: it
+  is `ChannelAdapter` with `publish` required, derived in the same file. `AdapterConfig`,
+  `AdapterContext` and the entry schema are shared the same way, so an entry under
+  `publish.adapters` has the shape of a channel's `adapter:`.
+- **One module loader.** A project's module is found, confined to the repo and checked by one
+  function in `src/channels/adapters.ts`, used by `channels check` and `posts run`. A module path is
+  recognised the same way in both files.
+- **A channel names its posting adapter only when `lodestar.yaml` says so.** `use: channel` under
+  `publish.adapters` sends a channel's posts through the adapter it names in `channels.yaml`.
+  Connecting a channel for reading does not by itself make anything post: without that entry the
+  channel's posts stay a dry run, as before. The rejected alternative was to fall back to the
+  channel's adapter whenever `publish.adapters` had no entry; that would have turned existing
+  read-only setups into posting ones on upgrade.
+- **Built-in adapters are not merged.** The `linkedin` reader (`src/channels/linkedin.ts`) and the
+  `linkedin` poster (`src/publish/linkedin.ts`) stay two built-ins with different settings and
+  scopes; both are typed by the one interface.

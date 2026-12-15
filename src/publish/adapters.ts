@@ -1,29 +1,19 @@
 /**
- * Posting adapters: the only code that talks to the outside world. An adapter gets an approved
- * post and sends it; the pipeline (run.ts) decides whether it may. Credentials come from the
+ * Posting adapters: the only code that talks to the outside world. There is one adapter interface,
+ * `ChannelAdapter` in src/channels/types.ts; the pipeline uses the ones that have `publish`
+ * (`PostingAdapter`). An adapter gets an approved post and sends it; the pipeline (run.ts) decides whether it may. Credentials come from the
  * environment of whoever runs `lodestar posts run`, which a human sets up. They are never written
  * to the repo or the bus, and never printed.
  */
 import { createHmac } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { kindOf, type QueuedPost } from '../bus/posts.ts';
-import { DRY_RUN, isModuleAdapter, type AdapterConfig } from './config.ts';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { kindOf, SAFE_ID, type QueuedPost } from '../bus/posts.ts';
+import { isModuleUse, loadChannelAdapter, loadModuleAdapter } from '../channels/adapters.ts';
+import { CHANNELS_FILE, loadChannels } from '../channels/registry.ts';
+import { canPublish, type AdapterConfig, type ChannelAdapter, type PostingAdapter } from '../channels/types.ts';
+import { CHANNEL_ADAPTER, DRY_RUN } from './config.ts';
 import { linkedinPostingAdapter } from './linkedin.ts';
-
-export interface AdapterContext {
-  env: NodeJS.ProcessEnv;
-  /** The repo root. */
-  repo: string;
-}
-
-export interface PostingAdapter {
-  name: string;
-  /** True for an adapter that sends nothing: the post stays approved instead of being marked published. */
-  dryRun?: boolean;
-  publish(post: QueuedPost, ctx: AdapterContext): Promise<{ url?: string }>;
-}
 
 /** What `posts run` prints in front of a failure whose send may have gone out. The hold itself is `sendHeld` on the post. */
 export const UNCERTAIN_PREFIX = 'UNCERTAIN: ';
@@ -44,8 +34,7 @@ export class UncertainSendError extends Error {
 export const isUncertain = (e: unknown): boolean => !!e && typeof e === 'object' && (e as { uncertain?: unknown }).uncertain === true;
 
 export const OUTBOX_DIR = join('.lodestar', 'outbox');
-/** A post id that is safe to use as a file name. Ids come from bus records, which agents write. */
-export const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export { SAFE_ID } from '../bus/posts.ts';
 
 /** Sends nothing. Writes what would go out to `.lodestar/outbox/<id>.json` (gitignored). */
 export const dryRunAdapter: PostingAdapter = {
@@ -119,36 +108,43 @@ export function webhookAdapter(config: AdapterConfig): PostingAdapter {
   };
 }
 
-const isAdapter = (x: unknown): x is PostingAdapter => !!x && typeof (x as PostingAdapter).name === 'string' && typeof (x as PostingAdapter).publish === 'function';
-
-/** Resolve a module adapter's path. It must be a file inside the repo, symlinks included. */
-export function modulePath(repo: string, use: string): string {
-  const root = realpathSync(repo);
-  const target = resolvePath(root, use);
-  const inside = (p: string) => {
-    const rel = relative(root, p);
-    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
-  };
-  if (!inside(target)) throw new Error(`adapter module "${use}" is outside the repo; adapters load from inside the repo only`);
-  if (!existsSync(target)) throw new Error(`adapter module "${use}" does not exist`);
-  const real = realpathSync(target);
-  if (!inside(real)) throw new Error(`adapter module "${use}" points outside the repo; adapters load from inside the repo only`);
-  return real;
+/** The adapter, if it can post. One that only reads is refused with a plain reason. */
+function posting(adapter: ChannelAdapter, what: string): PostingAdapter {
+  if (!canPublish(adapter)) throw new Error(`${what} has no publish: it only reads, so it cannot send a post`);
+  return adapter;
 }
 
-/** A project's own adapter: the module's default export is a PostingAdapter, or a factory given the config entry. */
-export async function moduleAdapter(repo: string, config: AdapterConfig): Promise<PostingAdapter> {
-  const file = modulePath(repo, config.use);
-  const mod = (await import(pathToFileURL(file).href)) as { default?: unknown };
-  const made = typeof mod.default === 'function' ? await (mod.default as (c: AdapterConfig) => unknown)(config) : mod.default;
-  if (!isAdapter(made)) throw new Error(`adapter module "${config.use}" must default-export a PostingAdapter ({ name, publish }) or a function that returns one`);
-  return made;
+/** Statuses a channel can be posted to through `use: channel`: the ones `channels check` reads. */
+const POSTABLE = new Set(['ready', 'live']);
+
+/**
+ * `use: channel`: the adapter the post's channel names in channels.yaml, so one entry there serves
+ * `channels check` and `posts run`. The post's channel must be a channel id. Anything unclear is
+ * refused: a registry with errors, an unknown id, a channel that is not ready or live, no adapter,
+ * or an adapter that only reads.
+ */
+export async function channelPostingAdapter(repo: string, channel: string | undefined): Promise<PostingAdapter> {
+  const id = (channel ?? '').trim().toLowerCase();
+  const { channels, errors } = loadChannels(repo);
+  if (errors.length) throw new Error(`${CHANNELS_FILE} has problems; fix them first (\`lodestar channels validate\`)`);
+  const entry = id ? channels.find((c) => c.id === id) : undefined;
+  if (!entry) throw new Error(`\`use: channel\` needs the post's channel to be a channel id in ${CHANNELS_FILE}; there is no such channel`);
+  if (!POSTABLE.has(entry.status)) throw new Error(`channel ${entry.id} is ${entry.status}; posts go out to a ready or live channel only`);
+  const adapter = await loadChannelAdapter(repo, entry);
+  if (!adapter) throw new Error(`channel ${entry.id} names no adapter in ${CHANNELS_FILE}`);
+  return posting(adapter, `the adapter of channel ${entry.id} ("${adapter.name}")`);
 }
 
-export async function loadAdapter(repo: string, config: AdapterConfig = DRY_RUN): Promise<PostingAdapter> {
+/**
+ * The adapter for a `publish.adapters` entry. `channel` is the post's channel, which `use: channel`
+ * looks up in channels.yaml. A project's own module is loaded by the same loader `channels check`
+ * uses, so one module with `read` and `publish` serves both.
+ */
+export async function loadAdapter(repo: string, config: AdapterConfig = DRY_RUN, channel?: string): Promise<PostingAdapter> {
   if (config.use === 'dry-run') return dryRunAdapter;
   if (config.use === 'webhook') return webhookAdapter(config);
   if (config.use === 'linkedin') return linkedinPostingAdapter(config);
-  if (isModuleAdapter(config.use)) return moduleAdapter(repo, config);
+  if (config.use === CHANNEL_ADAPTER) return channelPostingAdapter(repo, channel);
+  if (isModuleUse(config.use)) return posting(await loadModuleAdapter(repo, config), `adapter module "${config.use}"`);
   throw new Error(`unknown adapter "${config.use}"`);
 }

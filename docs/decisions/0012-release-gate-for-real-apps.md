@@ -53,7 +53,8 @@ it was live and nothing undid a bad one. Decision 0008 listed automatic rollback
    (Ctrl-C), it records `verify-failed`, or `rollback-failed` once the rollback had started, with the error text in
    `detail.error`, releases the lock and re-raises. The release shows under Needs you.
 7. On the `GO <token>` path (no publish command) verify and rollback are not run; the gate prints a warning when
-   they are configured.
+   they are configured. *Amended by decision 0026 (OPP-0057): `--done <token>` now runs verify and rollback, and the
+   warning is replaced by an information line.*
 
 ## Why this shape
 - **Commands, not plugins.** A real app already has its end-to-end tests, a health URL and a deploy script. Wrapping
@@ -74,9 +75,11 @@ it was live and nothing undid a bad one. Decision 0008 listed automatic rollback
   limit and has to keep `$LODESTAR_HOME` if history should carry over.
 
 - A signal that Python does not turn into an exception (SIGTERM by default, SIGKILL always) still ends the gate
-  without a verdict after the publish. Ctrl-C and errors are covered.
+  without a verdict after the publish. Ctrl-C and errors are covered. *Closed for SIGTERM and SIGHUP by decision
+  0026; SIGKILL cannot be handled.*
 
 ## Not done here
 - Verify on the `GO <token>` / `--done` path (a publish that happens outside the process), and timeouts for the
-  publish, verify and rollback commands (the caller's CI limit applies). Both are filed as OPP-0057.
+  publish, verify and rollback commands (the caller's CI limit applies). Both are filed as OPP-0057. *Both are
+  done: see decision 0026.*
 - Staged or percentage rollouts, and a budget cap for agents.

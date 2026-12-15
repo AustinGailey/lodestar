@@ -98,10 +98,15 @@ button.btn:disabled{opacity:.45;cursor:not-allowed}
 .prophecy li::before{content:"✦";position:absolute;left:0;color:var(--oracle);font-size:11px;top:8px}
 .needs{overflow:auto;padding:4px 10px 12px}
 .card{border:1px solid var(--line);border-left:3px solid var(--sev,var(--line-2));border-radius:8px;padding:9px 11px;margin:8px 4px;background:var(--surface-2)}
-.card h4{margin:0 0 3px;font-size:13.5px;font-weight:600;display:flex;gap:8px;align-items:baseline}
+.card h4{margin:0 0 3px;font-size:13.5px;font-weight:600;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}
 .card h4 .sp{flex:1}
 .card p{margin:4px 0 8px;color:var(--mute);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:7.5em;overflow:hidden}
 .acts{display:flex;gap:6px;flex-wrap:wrap}
+/* publish gate: a post's kind and legal state; why its buttons are off */
+.lg{font:600 10.5px/1 var(--mono);letter-spacing:.04em;padding:3px 6px;border-radius:3px;white-space:nowrap}
+.lg.pending{background:#3a2e10;color:#ffd77a}.lg.pass{background:#10301a;color:#8fe3a0}.lg.fail{background:#3a1416;color:#ff9c9d}.lg.unknown{background:#1b2330;color:var(--mute)}
+.pnote{margin:0 0 8px;font-size:12px;color:#ffd77a;overflow-wrap:anywhere}
+.why{margin:6px 0 0;font-size:12px;color:var(--serious);overflow-wrap:anywhere}
 .sev{font:600 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:3px 6px;border-radius:3px;white-space:nowrap}
 .sev.critical{background:#3a1416;color:#ff9c9d}.sev.serious{background:#3a2114;color:#ffc09e}.sev.warning{background:#3a2e10;color:#ffd77a}.sev.info{background:#13253a;color:#9cc7ff}
 .th{font:600 10.5px/1 var(--font);letter-spacing:.06em;padding:3px 6px;border-radius:3px;border:1px solid currentColor;white-space:nowrap}
@@ -623,10 +628,10 @@ function renderOracle() {
   $('prophecy').innerHTML = S.oracle.prophecy.map((p) => `<li>${esc(p)}</li>`).join('') || '<li>The stars are silent.</li>';
   $('needs').innerHTML = n.length ? n.map((x) => `
     <div class="card" style="--sev:${SEVCOL[x.severity]}">
-      <h4><span class="sev ${x.severity}">${esc(x.severity)}</span><span>${esc(x.title)}</span><span class="sp"></span></h4>
+      <h4><span class="sev ${x.severity}">${esc(x.severity)}</span><span>${esc(x.title)}</span>${x.kind === 'post' ? postChips(publishEntry(x.id)?.post) : ''}<span class="sp"></span></h4>
       <div style="display:flex;gap:6px;align-items:center;font-size:11.5px" class="mute">${thChip(x.theater)}<span>${esc(ago(x.since))}</span></div>
-      <p>${esc(x.detail)}</p>
-      <div class="acts">${actionsHtml(x.actions)}</div>
+      <p>${esc(x.detail)}</p>${x.kind === 'post' ? postNote(publishEntry(x.id)?.post) : ''}
+      <div class="acts">${actionsHtml(x.actions)}</div>${x.kind === 'post' ? whyHtml(x.actions) : blockHtml(x.actions)}
     </div>`).join('') : '<div class="empty">Nothing needs you. The agents know their heading.</div>';
   $('oracleAt').textContent = hhmm(S.at);
 }
@@ -637,9 +642,38 @@ const COMMAND_NAMES = ['message', 'decide', 'dispatch', 'assign', 'release-claim
 function actionsHtml(list) {
   return (list || []).map((a) => {
     const k = ACTIONS.push(a) - 1;
-    const dis = a.disabled || (!S.canCommand ? 'read-only view' : '');
+    const dis = a.disabled || (!S.canCommand ? 'read-only view' : S.commandBlock || '');
     return `<button class="btn ${a.danger ? 'danger' : a.label.match(/^(Approve|Squash|Ship)/) ? 'primary' : ''}" data-act="${k}" ${dis ? `disabled title="${esc(dis)}"` : ''}>${esc(a.label)}</button>`;
   }).join('');
+}
+// Publish gate: kind and legal chips on a post's heading line, the line on what holds it at the
+// legal gate, and why its buttons are off, as visible text (a phone shows no tooltips). Every field
+// is agent-written text the model already made one bounded line; it is still escaped here.
+const LEGAL_WORD = { pending: 'PENDING', pass: 'PASS', fail: 'FAIL', unknown: 'UNKNOWN' };
+function postChips(info) {
+  if (!info) return '';
+  const kind = `<span class="kind" title="kind">${esc(info.kind)}</span>`;
+  if (info.legal === 'off') return kind;
+  const cls = info.legal === 'fail' ? 'fail' : info.legal === 'unknown' ? 'unknown' : info.legal === 'pass' && info.cleared ? 'pass' : 'pending';
+  const by = (info.legal === 'pass' || info.legal === 'fail') && info.legalBy ? ` by ${info.legalBy}` : '';
+  return kind + `<span class="lg ${cls}" title="legal gate">legal: ${LEGAL_WORD[info.legal] || '?'}${esc(by)}</span>`;
+}
+function postNote(info) {
+  if (!info) return '';
+  if (info.note) return `<div class="pnote">${esc(info.note)}</div>`;
+  if (info.legal === 'pass' && info.legalNote) return `<div class="pnote mute">Legal: pass by ${esc(info.legalBy)}: "${esc(info.legalNote)}"</div>`;
+  return '';
+}
+// Why no command runs from this identity (not registered as a human on the bus), as visible text.
+function blockHtml(actions) {
+  return S.canCommand && S.commandBlock && (actions || []).length ? `<div class="why">${esc(S.commandBlock)}</div>` : '';
+}
+function whyHtml(actions) {
+  return [...new Set((actions || []).map((a) => a.disabled).filter((d) => d && d !== 'read-only view'))].map((d) => `<div class="why">${esc(d)}</div>`).join('');
+}
+const publishEntry = (id) => (S.gates.find((g) => g.id === 'publish')?.entries || []).find((e) => e.ref === id);
+function gateCard(e) {
+  return `<div class="card"><h4><span class="st ${e.state}">${esc(e.state)}</span><span>${esc(e.label)}</span>${postChips(e.post)}</h4><div class="mute" style="font-size:11.5px">${thChip(e.theater)} ${esc(ago(e.since))}</div><p>${esc(e.detail)}</p>${postNote(e.post)}<div class="acts">${actionsHtml(e.actions)}</div>${e.post ? whyHtml(e.actions) : blockHtml(e.actions)}</div>`;
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
@@ -692,6 +726,7 @@ $('mGo').onclick = () => {
 };
 async function send(cmd, args) {
   if (!S.canCommand || !TOKEN) return toast('This view is read-only.', false);
+  if (S.commandBlock && cmd !== 'approve-post' && cmd !== 'reject-post') return toast(S.commandBlock, false);
   try {
     const res = await fetch('/api/command', { method: 'POST', headers: { 'content-type': 'application/json', 'x-war-token': TOKEN }, body: JSON.stringify({ cmd, args }) });
     const r = await res.json();
@@ -831,7 +866,7 @@ function renderDrawer() {
       <dt>Depends on</dt><dd>${i.dependsOn.map((d) => `<a href="#" data-open-item="${esc(d)}">${esc(d)}</a>`).join(', ') || '–'}</dd>
       <dt>Unblocks</dt><dd>${i.unblocks} open item(s)</dd></dl>
       <p class="mute" style="font-size:13px;white-space:pre-wrap">${esc(i.summary)}</p>
-      <div class="acts" style="margin:12px 0">${actionsHtml(acts)}${locateBtn('item', i.id)}</div>
+      <div class="acts" style="margin:12px 0">${actionsHtml(acts)}${locateBtn('item', i.id)}</div>${blockHtml(acts)}
       <h2 style="font-size:11px;letter-spacing:.12em;color:var(--mute);margin:16px 0 4px">TRAFFIC</h2>${msgsAbout((e) => e.opp === i.id || e.to.includes(i.id))}`;
   } else if (kind === 'unit') {
     const u = S.units.find((x) => x.id === id); if (!u) return closeDrawer();
@@ -844,7 +879,7 @@ function renderDrawer() {
     body = `<dl class="kv"><dt>Role</dt><dd>${esc(u.role)}</dd><dt>State</dt><dd>${esc(u.state)}</dd><dt>Area</dt><dd>${thChip(u.theater)}</dd>
       <dt>Holds</dt><dd>${u.holds.map((o) => `<a href="#" data-open-item="${esc(o)}">${esc(o)}</a>`).join(', ') || '–'}</dd><dt>Last seen</dt><dd>${esc(ago(u.lastSeenAt))}</dd>
       <dt>Sent (24h)</dt><dd>${u.sent24h}</dd><dt>Note</dt><dd>${esc(u.note || '–')}</dd></dl>
-      <div class="acts" style="margin:12px 0">${actionsHtml(acts)}</div>
+      <div class="acts" style="margin:12px 0">${actionsHtml(acts)}</div>${blockHtml(acts)}
       ${u.role !== 'human' && ready.length ? `<h2 style="font-size:11px;letter-spacing:.12em;color:var(--mute);margin:16px 0 6px">SEND ONTO</h2><div class="acts">${actionsHtml(ready.slice(0, 8).map((i) => ({ cmd: 'dispatch', label: `${i.id} (${i.wsjf?.toFixed(1)})`, args: { opp: i.id, to: u.id }, ...(S.canCommand ? {} : { disabled: 'read-only view' }) })))}</div>` : ''}
       <h2 style="font-size:11px;letter-spacing:.12em;color:var(--mute);margin:16px 0 4px">TRAFFIC</h2>${msgsAbout((e) => e.from === u.id || e.to.includes(u.id) || (u.role && e.to.includes(u.role)))}`;
   } else if (kind === 'category') {
@@ -889,7 +924,7 @@ function renderDrawer() {
   } else {
     const g = S.gates.find((x) => x.id === id); if (!g) return closeDrawer();
     title = g.name;
-    body = `<p class="mute">${esc(g.rule)}</p>` + (g.entries.map((e) => `<div class="card"><h4><span class="st ${e.state}">${esc(e.state)}</span><span>${esc(e.label)}</span></h4><div class="mute" style="font-size:11.5px">${thChip(e.theater)} ${esc(ago(e.since))}</div><p>${esc(e.detail)}</p><div class="acts">${actionsHtml(e.actions)}</div></div>`).join('') || '<div class="empty">Nothing at this gate.</div>');
+    body = `<p class="mute">${esc(g.rule)}</p>` + (g.entries.map(gateCard).join('') || '<div class="empty">Nothing at this gate.</div>');
   }
   $('dTitle').textContent = title;
   $('dBody').innerHTML = body;
@@ -937,7 +972,7 @@ function renderTabs() {
     $('replayBtn').onclick = () => { window.scrollTo({ top: 0, behavior: 'smooth' }); replay(filteredLedger()); };
   } else if (TAB === 'gates') {
     P.innerHTML = `<div class="gates">${S.gates.map((g) => `<div class="gcol"><h3>${esc(g.name)} <span class="mono mute" style="font-size:12px">${g.waiting} waiting</span></h3><p class="rule">${esc(g.rule)}</p>
-      ${g.entries.map((e) => `<div class="card"><h4><span class="st ${e.state}">${esc(e.state)}</span><span>${esc(e.label)}</span></h4><div class="mute" style="font-size:11.5px">${thChip(e.theater)} ${esc(ago(e.since))}</div><p>${esc(e.detail)}</p><div class="acts">${actionsHtml(e.actions)}</div></div>`).join('') || '<div class="empty">Clear.</div>'}</div>`).join('')}</div>`;
+      ${g.entries.map(gateCard).join('') || '<div class="empty">Clear.</div>'}</div>`).join('')}</div>`;
   } else if (TAB === 'sky') {
     const st = S.project.star;
     P.innerHTML = `<p class="mute" style="margin-top:0">Every venture is a constellation and every project a star. <b>${esc(S.project.name)}</b> is the one this Observatory commands; the others are summaries from the portfolio file.</p>
@@ -953,9 +988,9 @@ function renderTabs() {
   } else if (TAB === 'posts') {
     const queued = S.posts.filter((p) => p.state === 'queued');
     const rest = S.posts.filter((p) => p.state !== 'queued').slice(-30).reverse();
-    const card = (p, n) => `<div class="card" style="--sev:${p.state === 'queued' ? 'var(--warning)' : p.state === 'rejected' ? 'var(--critical)' : 'var(--good)'}"><h4>${n ? `<span class="mono faint">#${n}</span>` : ''}<span class="st ${p.state === 'queued' ? 'waiting' : p.state === 'rejected' ? 'refused' : 'clear'}">${esc(p.state)}</span><span>${esc(p.channel)}</span><span class="sp"></span><span class="mono faint" style="font-size:11px">${esc(p.author)}</span></h4>
+    const card = (p, n, e = publishEntry(p.id)) => `<div class="card" style="--sev:${p.state === 'queued' ? 'var(--warning)' : p.state === 'rejected' ? 'var(--critical)' : 'var(--good)'}"><h4>${n ? `<span class="mono faint">#${n}</span>` : ''}<span class="st ${p.state === 'queued' ? 'waiting' : p.state === 'rejected' ? 'refused' : 'clear'}">${esc(p.state)}</span><span>${esc(p.channel)}</span>${postChips(e?.post)}<span class="sp"></span><span class="mono faint" style="font-size:11px">${esc(p.author)}</span></h4>
       <div class="mute" style="font-size:11.5px">${thChip(p.theater)} queued ${esc(ago(p.queuedAt))}${p.opp ? ' · ' + esc(p.opp) : ''}${p.decidedBy ? ` · ${esc(p.state)} by ${esc(p.decidedBy)}` : ''}${safeUrl(p.url) ? ` · <a href="${esc(safeUrl(p.url))}" rel="noopener noreferrer" target="_blank">link</a>` : ''}</div>
-      <p style="color:var(--ink);max-height:none">${esc(p.body)}</p>${p.state === 'queued' ? `<div class="acts">${actionsHtml((S.gates.find((g) => g.id === 'publish').entries.find((e) => e.ref === p.id) || { actions: [] }).actions)}</div>` : ''}</div>`;
+      <p style="color:var(--ink);max-height:none">${esc(p.body)}</p>${postNote(e?.post)}${p.state === 'queued' ? `<div class="acts">${actionsHtml((e || { actions: [] }).actions)}</div>${whyHtml(e?.actions)}` : ''}</div>`;
     P.innerHTML = `<p class="mute" style="margin-top:0">Agents queue anything public here. Nothing is published until you approve it.</p>${queued.map((p, i) => card(p, i + 1)).join('') || '<div class="empty">No posts waiting.</div>'}${rest.length ? '<h3 class="mute" style="font-size:12px;letter-spacing:.1em">HISTORY</h3>' + rest.map((p) => card(p)).join('') : ''}`;
   } else if (TAB === 'channels') {
     const hcol = { ok: 'var(--good)', watch: 'var(--warning)', trouble: 'var(--critical)', unknown: 'var(--faint, #888)' };

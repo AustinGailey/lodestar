@@ -1,0 +1,42 @@
+# 0043: A human's claim is never stale
+
+- **Status:** accepted
+- **Date:** 2026-12-15
+- **Opportunity:** OPP-0090
+- **Decided by:** the builder (builder-3090) proposed the rule as the item's plan; the plan check
+  passed with seven conditions from the reviewer agent (reviewer-5a7d), which this record includes.
+
+## Context
+The reaper never treated a claim held by a human identity as stale: people do not heartbeat
+(`planClaims` in `src/bus/reaper.ts`). Every other reader used `isStale` alone. So a person's quiet
+claim was offered again by `lodestar next`, could be taken over with `claim --steal`, freed a
+dispatch slot and let dispatch launch a session on the item, and showed as stale in the report,
+`status`, `rank` and `graph`, while the reaper left it alone.
+
+## Decision
+- **One rule.** A claim held by a human identity (`humansOf`: every identity registered with the
+  role `human`, plus the bare id `human` unless something registered it with another role) is
+  never stale. It holds its item until its holder releases it. An agent's claim is stale once its
+  last heartbeat is older than `LODESTAR_CLAIM_TTL_HOURS`, as before.
+- **One helper.** `isStaleFor(claim, humans, now)` in `src/bus/claims.ts` decides it, with the human
+  set as a required argument so that no new reader can forget it. `next`, `claim`, dispatch (its
+  plan and its slot sweep), the report (the incident line, the stale-claim warning and the in-progress
+  list), the CLI's `status`, `rank` and `graph` markers, the question holder of `score`, the Course
+  panel's "what agents pick next" preview and the reaper all use it. `nextReady` and `buildGraph`
+  take the humans as an option whose empty default is only for callers that have no bus.
+- **`claim` never takes a person's claim**, with or without `--steal`. It reads `humansOf` from the
+  same bus state its transaction writes to, refuses, exits non-zero and writes nothing. The refusal
+  says the item is held by a person and to ask them, or another human, to release it; it does not
+  suggest `--steal` or `release --force`. No flag overrides it.
+
+## Consequences
+- A person who walks away leaves an item held until they or another human release it. `status` and
+  the report still show how long the claim has had no heartbeat.
+- **Known gap:** `lodestar release OPP-X --force` by an agent can still drop a human's claim. It is
+  left unchanged here and filed as OPP-0104 ("release --force of a human's claim needs a human").
+- Bus identities are declared, not authenticated (decision 0002): an agent that registers itself
+  as a human makes its claims unstealable. That is no worse than before, when such an agent already
+  escaped the reaper.
+- Not changed here: the Observatory model (`src/warroom/model.ts`, its stale-claim Oracle item and
+  stale crew state) and the static Matrix dashboard (`src/dashboard/model.ts`) still mark a human's
+  quiet claim stale. Filed as OPP-0105 and OPP-0106; the Observatory change is for Austin to decide.

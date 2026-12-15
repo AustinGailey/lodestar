@@ -1,0 +1,16 @@
+id: OPP-0105
+title: "Observatory: a human's quiet claim is not a stale claim"
+type: build
+pillar: security-stability
+status: candidate
+summary: From OPP-0090 (decision 0043). The Observatory model
+  (src/warroom/model.ts) computes its own stale for claims, raising a
+  stale-claim Oracle item and a stale crew state for a human's quiet claim,
+  which every other reader now treats as never stale. Decide with Austin whether
+  the Observatory should follow the rule, since it changes what the Observatory
+  shows.
+source:
+  - OPP-0090
+depends_on: []
+agent_mode: agent+review
+acceptance: []

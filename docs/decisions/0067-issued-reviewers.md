@@ -1,4 +1,4 @@
-# 0018: Reviewers can be issued by the dispatcher, behind a setting that only narrows who counts
+# 0067: Reviewers can be issued by the dispatcher, behind a setting that only narrows who counts
 
 - **Status:** accepted
 - **Date:** 2026-12-15
@@ -59,6 +59,15 @@ refused by a session safety layer at least once, which left a plan waiting for a
   stricter of the working tree and the remote `main`, key by key: `issued` if either says so, only
   issuers both list, the lower cap. A PR that loosens any of the three is therefore judged under
   what `main` says. The CI mirror runs from a checkout of `main`.
+- **Built on the gate as it stands.** Under `issued` the gate starts from the ordinary gate
+  (`gateOf`), so an unreadable review record of the PR, an unreadable claim whose holder might be
+  the reviewer, or an unreadable request holds it exactly as under `any` (OPP-0025, decision
+  0047), and keeps its own reason. Only then are approvals narrowed to humans and issued
+  reviewers. On the plan side an unreadable claim means the authors are unknown, so no issued
+  approval counts; an unreadable message holds the plan as it does under `any`. Issued reviewers
+  are ordinary reviewer-role agents once registered: they still have to be on the bus as
+  reviewers to settle a plan, and a human's claim, which never goes stale (decision 0043), keeps
+  its review requests open for dispatch.
 - **Fail closed.** A `review:` key that does not parse is a `lodestar validate` error and is read
   as `issued` with no issuers everywhere else. It is never read as `any`.
 - **No deadlock without a way out.** Under `issued` with dispatch off, no issuers, or

@@ -17,6 +17,7 @@
     "validate": "tsx src/cli.ts validate",
     "check": "npm run typecheck && npm test && npm run validate",
     "check:reliability": "python3 -m unittest discover -s reliability/tests",
+    "check:agent-sdk": "npm ci --omit=optional --ignore-scripts --prefix contract/agent-sdk && tsc -p contract/agent-sdk",
     "demo:claims": "bash scripts/demo-claims.sh"
   },
   "dependencies": {
@@ -37,6 +38,7 @@
     "@electric-sql/pglite": "0.6.3",
     "@electric-sql/pglite-pgvector": "0.1.3",
     "@types/node": "^22.20.4",
+    "postgres": "4.3.0",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3"
   }

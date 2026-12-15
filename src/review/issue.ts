@@ -1,5 +1,5 @@
 /**
- * Issued reviewers (docs/dispatch.md, decision 0018). When `lodestar dispatch` starts a reviewer
+ * Issued reviewers (docs/dispatch.md, decision 0067). When `lodestar dispatch` starts a reviewer
  * session it first writes an issuance record on the bus: which identity it minted, who issued it,
  * and for which pull request or plan. Under `review.reviewers: issued` the review gate and the
  * plan check count an agent's verdict only when such a record stands behind it.
@@ -24,10 +24,11 @@ import { git } from '../git.ts';
 import { planVerdict, type Policy, type Verdict } from '../autonomy/policy.ts';
 import type { BusView } from '../bus/bus.ts';
 import { listAgents } from '../bus/agents.ts';
-import { claimPath, type Claim } from '../bus/claims.ts';
+import { readClaim } from '../bus/claims.ts';
 import { listMessages, type Message } from '../bus/messages.ts';
 import { HUMAN_EXITS, cannotIssue, type ReviewSettings } from './config.ts';
-import { authorsOf, evaluate, listReviews, readRequest, type Gate, type Review, type ReviewRequest } from './review.ts';
+import { authorsOf, evaluate, gateOf, type Gate, type PrGate, type Review, type ReviewRequest } from './review.ts';
+import { MalformedRecord } from '../bus/malformed.ts';
 
 export const ISSUED_DIR = 'issued';
 
@@ -198,7 +199,8 @@ export function planTarget(view: BusView, messages: Message[], opp: string, requ
     .sort((a, b) => a.at.localeCompare(b.at))
     .at(-1);
   if (!ask) return null;
-  const holder = view.readJson<Claim>(claimPath(opp))?.agent;
+  // A malformed claim throws MalformedRecord: its holder is unknown (callers fail closed).
+  const holder = readClaim(view, opp)?.agent;
   return { kind: 'plan', opp, request: ask.id, authors: [requester, ...(holder && holder !== requester ? [holder] : [])] };
 }
 
@@ -208,20 +210,43 @@ const waitingNote = (settings: ReviewSettings, maxAgents: number) => {
 };
 
 /**
- * The review gate for one PR under the repo's reviewer mode. With `any` this is `evaluate`,
- * unchanged. With `issued` an agent's approval counts only from a reviewer issued for this PR's
- * current request; humans count as before and anyone's `request-changes` still blocks. The gate
- * as `any` judges it must pass too, so `issued` is never the more permissive of the two.
+ * The review gate for one PR under the repo's reviewer mode, with the request and reviews it read
+ * (the shape of `gateOf`). With `any` this is `gateOf`, unchanged. With `issued` it starts from
+ * `gateOf` too, so whatever holds the gate there (an unreadable review record, an unreadable claim
+ * whose holder might be the reviewer, a `request-changes` from anyone) holds it here; a `success`
+ * then has to pass again counting only approvals from humans and from a reviewer issued for this
+ * PR's current request. `issued` is never the more permissive of the two.
  */
-export function gateFor(view: BusView, pr: number, sha: string, settings: ReviewSettings, humans: Set<string>, maxAgents = 0): Gate {
-  const request = readRequest(view, pr);
-  const reviews = listReviews(view, pr);
+export function judgeFor(view: BusView, pr: number, sha: string, settings: ReviewSettings, humans: Set<string>, maxAgents = 0): PrGate {
+  const judged = gateOf(view, pr, sha);
+  if (settings.mode !== 'issued' || !judged.request) return judged;
+  const { request, reviews } = judged;
+  const waiting = { state: 'pending' as const, description: `Awaiting a dispatcher-issued reviewer of ${sha.slice(0, 7)} (review.reviewers: issued; a self-declared reviewer does not count): ${waitingNote(settings, maxAgents)}` };
+  if (judged.gate.state !== 'success') {
+    // Only a plain "no approval yet" is explained as waiting for an issued reviewer; every other hold keeps its own reason.
+    const plain = judged.gate.state === 'pending' && !judged.skipped.length && readableAuthors(view, request) !== null;
+    return plain ? { ...judged, gate: waiting } : judged;
+  }
+  // gateOf only passes with the claim readable, so the authors are known here.
   const authors = authorsOf(view, request);
-  if (settings.mode !== 'issued') return evaluate(request, reviews, sha, authors);
-  const issued = new Set(request ? issuedFor(view, prTarget(view, request), settings).valid.map((i) => i.reviewer) : []);
+  const issued = new Set(issuedFor(view, prTarget(view, request), settings).valid.map((i) => i.reviewer));
   const gate = issuedGate(request, reviews, sha, authors, humans, issued);
-  if (gate.state !== 'pending' || !request) return gate;
-  return { state: 'pending', description: `Awaiting a dispatcher-issued reviewer of ${sha.slice(0, 7)} (review.reviewers: issued; a self-declared reviewer does not count): ${waitingNote(settings, maxAgents)}` };
+  return { ...judged, gate: gate.state === 'pending' ? waiting : gate };
+}
+
+/** `judgeFor`'s gate alone. */
+export function gateFor(view: BusView, pr: number, sha: string, settings: ReviewSettings, humans: Set<string>, maxAgents = 0): Gate {
+  return judgeFor(view, pr, sha, settings, humans, maxAgents).gate;
+}
+
+/** The PR's authors, or null when the claim cannot be read (its holder is unknown). */
+function readableAuthors(view: BusView, request: ReviewRequest): string[] | null {
+  try {
+    return authorsOf(view, request);
+  } catch (e) {
+    if (e instanceof MalformedRecord) return null;
+    throw e;
+  }
 }
 
 /**
@@ -242,7 +267,14 @@ export function issuedGate(request: ReviewRequest | null, reviews: Review[], sha
  */
 export function planApprovers(view: BusView, messages: Message[], opp: string, requester: string, settings: ReviewSettings, reviewers: Set<string>): Set<string> {
   if (settings.mode !== 'issued') return reviewers;
-  const target = planTarget(view, messages, opp, requester);
+  let target: Target | null;
+  try {
+    target = planTarget(view, messages, opp, requester);
+  } catch (e) {
+    // The claim cannot be read, so its holder (an author) might be the reviewer: no issued approval counts.
+    if (e instanceof MalformedRecord) return new Set();
+    throw e;
+  }
   if (!target) return new Set();
   return new Set(issuedFor(view, target, settings, issueIndex(view)).valid.map((i) => i.reviewer).filter((id) => reviewers.has(id)));
 }

@@ -1,19 +1,26 @@
 /**
- * The sender: takes every approved post whose time has come, reads it again from the bus and
- * checks approval and the legal gate just before sending, hands it to its channel's adapter and
- * records the result. One failing post never stops the rest.
+ * The sender: takes every approved post whose time has come, takes that post's send lock on the
+ * bus (checking approval and the legal gate in the same transaction), and only then hands it to
+ * its channel's adapter and records the result. One failing post never stops the rest.
  *
- * Delivery is at least once: a crash between the send and the local marker, or a second runner,
- * can repeat a post. Receivers drop repeats by `id` (docs/publishing.md).
+ * The send lock (docs/decisions/0025-publish-send-lock.md): a run calls a sending adapter for a
+ * post only after a compare-and-set on the bus recorded that run as its sender, so two runs
+ * started at the same moment send it once. The lock goes away in the commit that records the
+ * result. Only a failure of the adapter call itself frees it for another try; anything that goes
+ * wrong after the adapter returned leaves it in place. It never expires: a lock without a result
+ * means the post may be out, and a human settles it. Adapters should still be safe to repeat
+ * (docs/publishing.md).
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fetchBus } from '../bus/bus.ts';
+import { BusConflict, fetchBus } from '../bus/bus.ts';
 import type { Agent } from '../bus/agents.ts';
-import { listPosts, markPublished, recordAttempt, type QueuedPost } from '../bus/posts.ts';
+import { listPosts, markPublished, newSendRun, publishedCommand, recordAttempt, SendLocked, takeSendLock, type QueuedPost } from '../bus/posts.ts';
+import { oneLine } from '../matrix/pi.ts';
 import { adapterFor, type PublishConfig } from './config.ts';
-import { dryRunAdapter, isUncertain, loadAdapter, SAFE_ID, UNCERTAIN_PREFIX, type PostingAdapter } from './adapters.ts';
-import { duePosts, legalCleared, scheduleProblem, sendVerdict, stuckPosts } from './rules.ts';
+import type { PostingAdapter } from '../channels/types.ts';
+import { dryRunAdapter, isUncertain, loadAdapter, SAFE_ID, UNCERTAIN_PREFIX } from './adapters.ts';
+import { duePosts, heldNote, legalCleared, lockNote, lockView, scheduleProblem, sendVerdict, stuckPosts } from './rules.ts';
 
 export type RunOutcome = 'published' | 'dry-run' | 'blocked' | 'failed';
 
@@ -24,7 +31,16 @@ export interface RunResult {
   adapter?: string;
   url?: string;
   detail?: string;
+  /**
+   * Set on a blocked post that a human must settle: a send lock older than the fresh window (or
+   * unreadable), or a send hold. Never on a fresh lock. `posts run` exits 3 on it; decided by this
+   * field, never by the words in `detail`.
+   */
+  held?: true;
 }
+
+/** Is this lock one a human settles (old or unreadable), as opposed to a run at work? */
+const heldLock = (post: { sending?: unknown }, now: number) => lockView(post, now)?.fresh === false;
 
 export interface RunOptions {
   config: PublishConfig;
@@ -43,9 +59,12 @@ const sentMarker = (repo: string, id: string) => join(repo, '.lodestar', 'sent',
 /** A local note that a send may have gone out: the post is not sent again from here until a human settles it. */
 const heldMarker = (repo: string, id: string) => join(repo, '.lodestar', 'held', `${id}.json`);
 
+
 export async function runDue(repo: string, agent: Agent, opts: RunOptions): Promise<RunResult[]> {
   const now = opts.now ?? Date.now();
   const env = opts.env ?? process.env;
+  // Who holds a send lock is this id, never the agent id: two runners may share one identity.
+  const run = newSendRun();
   const all = listPosts(fetchBus(repo));
   const due = duePosts(all, now).slice(0, opts.limit ?? Infinity);
   // An approved post whose schedule cannot be read would otherwise wait forever, unseen.
@@ -64,43 +83,84 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
     }
     let adapter: PostingAdapter | undefined;
     try {
-      adapter = opts.dryRun ? dryRunAdapter : opts.adapterOf ? await opts.adapterOf(listed) : await loadAdapter(repo, adapterFor(opts.config, listed.channel));
-      // The list above is a snapshot, and earlier sends took time: a human may have pulled this
-      // post, or legal failed it, since. Read it again and decide on what the bus says now.
-      const post = listPosts(fetchBus(repo)).find((p) => p.id === listed.id);
-      const gate = post ? sendVerdict(opts.config, post, now, opts.humans) : { ok: false, reason: `post ${listed.id} is no longer on the bus` };
-      if (!post || !gate.ok) {
-        out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: gate.reason });
-        continue;
-      }
-      const marker = sentMarker(repo, post.id);
-      if (adapter.dryRun) {
-        await adapter.publish(post, { env, repo });
-        out.push({ ...base, outcome: 'dry-run', adapter: adapter.name });
+      adapter = opts.dryRun ? dryRunAdapter : opts.adapterOf ? await opts.adapterOf(listed) : await loadAdapter(repo, adapterFor(opts.config, listed.channel), listed.channel);
+      const marker = sentMarker(repo, listed.id);
+      const sentHere = existsSync(marker);
+      if (adapter.dryRun || sentHere) {
+        // Nothing is sent on these two paths, so no lock is taken. The list above is a snapshot, and
+        // earlier sends took time: a human may have pulled this post, or legal failed it, since.
+        // Read it again and decide on what the bus says now.
+        const post = listPosts(fetchBus(repo)).find((p) => p.id === listed.id);
+        const gate = post ? sendVerdict(opts.config, post, now, opts.humans) : { ok: false, reason: `post ${listed.id} is no longer on the bus` };
+        if (!post || !gate.ok) {
+          out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: gate.reason });
+          continue;
+        }
+        if (adapter.dryRun) {
+          // A dry run writes nothing to the bus, but it says what a real run would: a taken post is blocked.
+          const taken = lockNote(post, now);
+          if (taken) {
+            out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: taken, ...(heldLock(post, now) ? { held: true as const } : {}) });
+            continue;
+          }
+          await adapter.publish(post, { env, repo });
+          out.push({ ...base, outcome: 'dry-run', adapter: adapter.name });
+          continue;
+        }
+        // The marker means an earlier run on this machine sent the post but could not record it:
+        // record it now, send nothing. Recording it also ends that run's lock.
+        out.push(recordSent(repo, agent, opts, base, adapter.name, post.id, undefined));
         continue;
       }
       // An earlier send that may have gone out: sending again could put the post up twice. The
       // hold is on the bus record and in a local marker, in case the bus could not be reached then.
-      const heldAt = post.sendHeld ? String(post.sendHeld.at ?? 'time not recorded') : (existsSync(heldMarker(repo, post.id)) ? 'recorded on this machine only' : undefined);
-      if (!existsSync(marker) && heldAt) {
-        out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: `held: an earlier send may have gone out (${heldAt}). Check the channel, then record it with \`lodestar posts published ${post.id}\`, or reject it and queue it again` });
+      const heldAt = listed.sendHeld ? String(listed.sendHeld.at ?? 'time not recorded') : (existsSync(heldMarker(repo, listed.id)) ? 'recorded on this machine only' : undefined);
+      if (heldAt) {
+        out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: heldNote(listed.id, heldAt), held: true });
         continue;
       }
-      let url: string | undefined;
-      // A marker means an earlier run sent it but could not record it: record it now, don't send again.
-      if (!existsSync(marker)) {
-        url = (await adapter.publish(post, { env, repo })).url;
-        mkdirSync(join(repo, '.lodestar', 'sent'), { recursive: true });
-        writeFileSync(marker, JSON.stringify({ id: post.id, at: new Date().toISOString(), ...(url ? { url } : {}) }) + '\n');
-      }
+    } catch (e) {
+      // Nothing was sent and this run holds no lock: the attempt is recorded without a run id, so
+      // it can never remove a lock another run holds.
+      const detail = firstLine(e);
       try {
-        // The same legal check once more, inside the bus transaction, on the record as it is then.
-        markPublished(repo, agent, post.id, url, (p) => legalCleared(opts.config, p, opts.humans));
-      } catch (e) {
-        out.push({ ...base, outcome: 'failed', adapter: adapter.name, url, detail: `sent, but not recorded (${firstLine(e)}); run \`lodestar posts published ${post.id}\`` });
-        continue;
+        recordAttempt(repo, agent, listed.id, detail);
+      } catch {
+        // the failure is still reported below
       }
-      out.push({ ...base, outcome: 'published', adapter: adapter.name, url });
+      out.push({ ...base, outcome: 'failed', adapter: adapter?.name, detail });
+      continue;
+    }
+    const via = adapter.name;
+
+    // The take. It replaces "read again and check": the whole send gate, the hold and the lock are
+    // decided on the record as it is inside one bus transaction, and the write is a compare-and-set.
+    let post: QueuedPost;
+    try {
+      post = takeSendLock(repo, agent, listed.id, run, (p) => sendVerdict(opts.config, p, now, opts.humans));
+    } catch (e) {
+      // No take, no send: whatever went wrong, the adapter is not called.
+      if (e instanceof SendLocked) {
+        out.push({ ...base, outcome: 'blocked', adapter: via, detail: lockNote(e.existing, now) ?? 'another run took it', ...(heldLock(e.existing, now) ? { held: true as const } : {}) });
+      } else if (e instanceof BusConflict) {
+        out.push({ ...base, outcome: 'blocked', adapter: via, detail: e.message });
+      } else {
+        // The bus could not be reached, or the push failed. It may still have landed, so this says
+        // only what this run did, and promises nothing about the next one.
+        try {
+          recordAttempt(repo, agent, listed.id, 'the send lock could not be taken on the bus; nothing was sent by this run');
+        } catch {
+          // the failure is still reported below
+        }
+        out.push({ ...base, outcome: 'failed', adapter: via, detail: `the send lock could not be taken on the bus (${firstLine(e)}); nothing was sent by this run. If \`lodestar posts list\` now shows a run holding this post, settle it as a held post` });
+      }
+      continue;
+    }
+
+    // The send. Only a throw from this one call can free the lock for another try.
+    let sent: { url?: string } | undefined;
+    try {
+      sent = await adapter.publish(post, { env, repo });
     } catch (e) {
       const uncertain = isUncertain(e);
       let detail = firstLine(e);
@@ -114,30 +174,101 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
         }
       }
       try {
-        recordAttempt(repo, agent, listed.id, detail, uncertain);
+        // With this run's id: a definite failure frees the lock so that a later run tries again; an
+        // uncertain one swaps the lock for the hold. Both in the commit that records the attempt.
+        recordAttempt(repo, agent, listed.id, detail, uncertain, run);
       } catch {
-        // the failure is still reported below
-        if (uncertain) detail += ' (the hold could not be recorded on the bus: it is kept on this machine only, so do not run `posts run` elsewhere until it is settled)';
+        // The lock stays on the bus: no run sends this post until a human settles it.
+        detail += uncertain
+          ? ' (the hold could not be recorded on the bus: it is kept on this machine only, so do not run `posts run` elsewhere until it is settled)'
+          : ' (the failure could not be recorded on the bus, so this run still holds the post there: once the bus is back, a human rejects it and queues it again)';
       }
       if (uncertain) detail = `${UNCERTAIN_PREFIX}${detail}`;
-      out.push({ ...base, outcome: 'failed', adapter: adapter?.name, detail });
+      out.push({ ...base, outcome: 'failed', adapter: via, detail });
+      continue;
     }
+
+    // The adapter returned: the post is out. Nothing below frees the lock or sends again; if the
+    // result cannot be recorded the lock stays, and with it the post stays blocked for every run.
+    let url: string | undefined;
+    try {
+      if (typeof sent?.url === 'string') url = sent.url;
+    } catch {
+      // an answer that cannot be read is still a sent post
+    }
+    let noMarker = false;
+    try {
+      mkdirSync(join(repo, '.lodestar', 'sent'), { recursive: true });
+      writeFileSync(sentMarker(repo, post.id), JSON.stringify({ id: post.id, at: new Date().toISOString(), ...(url ? { url } : {}) }) + '\n');
+    } catch {
+      noMarker = true;
+    }
+    const result = recordSent(repo, agent, opts, base, via, post.id, url);
+    if (noMarker && result.outcome === 'failed') result.detail += ' (the sent marker could not be written on this machine either: the post stays held on the bus by this run until it is recorded)';
+    out.push(result);
   }
   return out;
 }
 
+/** Record a post that went out. On failure the send lock, if any, is left where it is. */
+function recordSent(repo: string, agent: Agent, opts: RunOptions, base: { id: string; channel: string }, adapter: string, id: string, url: string | undefined): RunResult {
+  try {
+    // The same legal check once more, inside the bus transaction, on the record as it is then.
+    markPublished(repo, agent, id, url, (p) => legalCleared(opts.config, p, opts.humans));
+  } catch (e) {
+    return { ...base, outcome: 'failed', adapter, url, detail: `sent, but not recorded (${firstLine(e)}); run ${publishedCommand(id)}` };
+  }
+  return { ...base, outcome: 'published', adapter, url };
+}
+
 const firstLine = (e: unknown) => ((e as Error)?.message ?? String(e)).split('\n')[0]!.slice(0, 300);
 
+/** The longest one part (id, channel, adapter, link) and the longest reason in a printed line. */
+const PART_MAX = 100;
+const DETAIL_MAX = 700;
+const LINK_MAX = 500;
+
+/**
+ * One line per result. Ids, channels, adapter names and reasons come from records agents write
+ * and from errors: each part is cut to one bounded line without control or direction-changing
+ * characters, on its own, so a long part cannot push the instruction at the end out of the line.
+ */
 export function describeResult(r: RunResult): string {
-  const via = r.adapter ? ` via ${r.adapter}` : '';
+  const id = oneLine(r.id, PART_MAX);
+  const channel = oneLine(r.channel, PART_MAX);
+  const adapter = r.adapter ? oneLine(r.adapter, PART_MAX) : '';
+  const via = adapter ? ` via ${adapter}` : '';
+  const detail = oneLine(r.detail ?? '', DETAIL_MAX);
+  // A link is printed whole or not at all: a cut or cleaned link could look valid and point elsewhere.
+  const url = !r.url ? '' : oneLine(r.url, LINK_MAX) === r.url ? r.url : `(link not shown: longer than ${LINK_MAX} characters or not printable as is)`;
   switch (r.outcome) {
     case 'published':
-      return `published ${r.id} to ${r.channel}${via}${r.url ? `: ${r.url}` : ''}`;
+      return `published ${id} to ${channel}${via}${url ? `: ${url}` : ''}`;
     case 'dry-run':
-      return `dry run   ${r.id} to ${r.channel}: nothing sent, written to .lodestar/outbox/${r.id}.json`;
+      // Only the built-in dry run writes the outbox file; another adapter that sends nothing (mock) just says so.
+      return adapter && adapter !== 'dry-run' ? `dry run   ${id} to ${channel}${via}: nothing sent` : `dry run   ${id} to ${channel}: nothing sent, written to .lodestar/outbox/${id}.json`;
     case 'blocked':
-      return `blocked   ${r.id} to ${r.channel}: ${r.detail}`;
+      return `blocked   ${id} to ${channel}: ${detail}`;
     case 'failed':
-      return `failed    ${r.id} to ${r.channel}${via}: ${r.detail}`;
+      return `failed    ${id} to ${channel}${via}: ${detail}`;
   }
+}
+
+/** Where the docs say how a human settles a held post. */
+export const HELD_DOCS = 'docs/publishing.md#the-send-lock';
+
+/**
+ * The exit code of `posts run`: 1 when anything failed, 3 when nothing failed but at least one
+ * post is held and needs a human (`held`), 0 otherwise. A fresh lock and every other blocked post
+ * keep 0. Exit 3 sends nothing and frees nothing: it only makes a held post visible to a scheduler.
+ */
+export function runExitCode(results: RunResult[]): 0 | 1 | 3 {
+  if (results.some((r) => r.outcome === 'failed')) return 1;
+  return results.some((r) => r.held) ? 3 : 0;
+}
+
+/** The summary line under the results when posts are held, or undefined when none is. */
+export function heldSummary(results: RunResult[]): string | undefined {
+  const n = results.filter((r) => r.held).length;
+  return n ? `${n} post(s) held: a human settles each (${HELD_DOCS})` : undefined;
 }

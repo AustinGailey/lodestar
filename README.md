@@ -56,6 +56,12 @@ and CI runs it on every PR. Guide: [docs/privacy.md](docs/privacy.md).
 Postgres copy inside the CLI process (no server, no network), with pgvector for document search later, and proves that
 every opportunity file comes back byte for byte. Guide: [docs/database.md](docs/database.md).
 
+**Discovery, read-only.** `npx lodestar discover vcs --org NAME --embedded --data-dir .lodestar/db` inventories an
+organisation's repositories (languages, CI, code owners, deploy configs) and writes Systems and Connections to the local
+database. It only sends GET requests, GitHub first, behind an interface any version control tool can implement.
+A read that fails or is cut short is unknown, never empty: earlier rows are kept and the command exits 2.
+Guide: [docs/discovery.md](docs/discovery.md).
+
 ### The Observatory
 
 `npx lodestar observatory` opens a live 3D sky of the whole operation, built on three.js. You are
@@ -106,7 +112,7 @@ Any item can carry a `due` day and an `owner` (a role such as `human`, `counsel`
 `lodestar.yaml` can date milestones (`milestones: { launch: '2027-01-04' }`). `npx lodestar due`
 prints the countdown: days to each milestone, open items by due day with owner and days left, and
 human-led items nobody has dated. `npx lodestar due --check` exits 1 when something is overdue or
-due after its milestone. The log and the Observatory flag the same slips. Details:
+due after its milestone, or a passed milestone still has open undated items. The log and the Observatory flag the same slips. Details:
 [matrix/README.md](matrix/README.md#due-dates-and-the-countdown).
 
 ## Architecture
@@ -156,6 +162,7 @@ npm ci
 # 1. The backlog
 npx lodestar rank            # every open item by WSJF, with what blocks it
 npx lodestar graph           # the dependency map as a Mermaid flowchart (paste into any Mermaid renderer)
+npx lodestar dashboard --out dashboard.html   # the static Matrix dashboard: one HTML page to open or share (docs/dashboard.md)
 npx lodestar due             # due dates and milestones: what is late, due soon, or undated
 npm run demo:claims          # two agents race for one item on a throwaway local bus; one wins
 npm run check                # typecheck + tests + matrix validation

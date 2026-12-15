@@ -1,0 +1,32 @@
+id: OPP-0086
+title: "scoring: candidates on main"
+type: skill
+pillar: risks-opportunities
+status: done
+summary: "One-off ask, registered with `lodestar quick`: scoring: candidates on main"
+source:
+  - quick:buddy-c4a1
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "scoring: candidates on main"
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/19
+  notes: "Scoring run. 16 candidates scored with `lodestar score`, each after reading its file, the code and decisions it names, its thread and the nearest finished items (OPP-0025, 0055, 0057, 0058, 0059, 0060, 0064, 0068, 0069, 0070, 0071, 0072, 0074, 0076, 0077, 0084); every effort is the velocity suggestion. OPP-0029 and OPP-0030 stay candidates with questions to the human on the bus (feasibility and effort; effort). OPP-0075 is human-led and was left for a human. Ran over the placeholder 1: nineteen items to dig into is a 3."

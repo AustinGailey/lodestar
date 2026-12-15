@@ -1,0 +1,58 @@
+id: OPP-0090
+title: A human's claim is stale to next, claim --steal and the log's stale-claim
+  warning, but never to the reaper
+type: build
+pillar: security-stability
+status: done
+summary: "From the plan review of OPP-0072. The reaper never treats a claim held
+  by a human identity as stale (src/bus/reaper.ts planClaims: people do not
+  heartbeat). Three other readers use isStale alone: nextReady
+  (src/matrix/next.ts) offers the item again, claim --steal (src/bus/claims.ts)
+  lets an agent take it over, and the log's 'claim on OPP-X by A is stale'
+  warning (src/report/report.ts) lists it. Since OPP-0072 the incident line
+  follows the reaper. Decide one rule for a human's claim and make these readers
+  agree; taking work from a human by --steal is the case that matters."
+source:
+  - OPP-0072
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - A claim held by a human identity is never treated as stale by next, claim
+    --steal, dispatch (plan and slots), the report's warning and in-progress
+    list, the CLI's next/status markers, graph, or the reaper; an agent's claim
+    behaves exactly as today.
+  - claim --steal of a human's claim exits non-zero, changes nothing on the bus,
+    and says to ask the holder to release it.
+  - One helper decides staleness with the human set as a required argument;
+    tests cover each reader listed.
+  - Decision 0043 records the rule.
+scores:
+  value: 4
+  time_criticality: 3
+  risk_reduction: 5
+  feasibility: 8
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "One rule for a human's claim across next, claim --steal and the log, so
+    the log and the next list stop contradicting the reaper. Confidence medium.
+    Evidence: src/bus/reaper.ts, src/matrix/next.ts, src/report/report.ts."
+  time_criticality: "At autopilot agents pick from next unattended, so a human's
+    quiet claim is offered again today; claims held by a human are rare (assign
+    and for-human use agents). Confidence medium. Evidence: lodestar.yaml,
+    src/matrix/next.ts."
+  risk_reduction: "Stops an agent being offered, and able to --steal, work a human
+    is doing; --steal still needs the explicit flag, so it is not silent.
+    Confidence medium. Evidence: src/bus/claims.ts, src/bus/reaper.ts."
+  feasibility: "humansOf is already available where each reader runs and report.ts
+    line 159 shows the pattern; the rule needs a short decision. Confidence
+    high. Evidence: src/report/report.ts, src/bus/agents.ts, src/bus/claims.ts."
+  effort: "Pass humans into nextReady, the steal check and the stale warning (and
+    check dispatch/plan.ts and graph.ts), a decision note, tests per reader.
+    Confidence medium. Evidence: src/matrix/next.ts, src/bus/claims.ts,
+    src/dispatch/plan.ts, src/matrix/graph.ts, OPP-0072."
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/43
+  notes: "isStaleFor(claim, humans, now) in src/bus/claims.ts, humans required; claim() refuses a human's claim with or without --steal, reading humansOf from its own transaction view, with a message that names neither --steal nor release --force. next, dispatch plan and sweep, the report (incident line, stale warning, in-progress, next up), status/rank/graph markers, score's question holder, the Course panel picks and the reaper all use it. Decision 0043; one line in docs/collaboration.md and docs/incidents.md. Tests in test/human-claims.test.ts (CLI exit and unchanged bus tip included). Candidates filed: OPP-0104 (release --force of a human's claim needs a human), OPP-0105 (Observatory), OPP-0106 (Matrix dashboard). Plan approved with seven conditions; all met."
