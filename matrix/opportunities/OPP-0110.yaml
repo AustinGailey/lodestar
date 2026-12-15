@@ -1,0 +1,38 @@
+id: OPP-0110
+title: "scoring: candidates on main"
+type: skill
+pillar: risks-opportunities
+status: done
+summary: "One-off ask, registered with `lodestar quick`: scoring: candidates on main"
+source:
+  - quick:buddy-3c7a
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "scoring: candidates on main"
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  notes: "Scored seven candidates with `lodestar score`, a reason, confidence and evidence per score:
+    OPP-0102, OPP-0103, OPP-0104, OPP-0105, OPP-0106, OPP-0107, OPP-0108. No question was needed.
+    Velocity calibration for build items is x1.01, so every effort is the raw guess. Observatory
+    wording and display items (OPP-0102, OPP-0105) are scored on technical grounds: the human said on
+    2026-12-15 he wants fewer items held for him. OPP-0103's open question (should --abort refuse) is
+    left to its plan review; feasibility notes the likely split. OPP-0029, 0030, 0075, 0092, 0095,
+    0097, 0098 and 0099 were left alone as asked. Acceptance lists were left empty: scoring never
+    edits acceptance."
