@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0085",
+  "agent": "builder-b016",
+  "title": "Route the version-control reads and the Discovery connector through the audited credential helper",
+  "at": "2026-12-15T05:38:25.311Z"
+}
