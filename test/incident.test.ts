@@ -1,16 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 import { fetchBus } from '../src/bus/bus.ts';
-import { listClaims } from '../src/bus/claims.ts';
+import { listClaims, type Claim } from '../src/bus/claims.ts';
 import { listEvents } from '../src/bus/events.ts';
 import { DEFAULT_TEMPLATE, MAX_DETAIL, MAX_URL, MAX_URLS, closeIncident, fixItem, incidentMessage, listIncidents, openIncident, openIncidents, renderWriteup, writeupPath, type Incident } from '../src/bus/incidents.ts';
 import { listMessages } from '../src/bus/messages.ts';
-import { resolve } from '../src/autonomy/policy.ts';
+import { LEVELS, planVerdict, resolve } from '../src/autonomy/policy.ts';
+import { unknownIds } from '../src/matrix/heading.ts';
 import { loadMatrix } from '../src/matrix/load.ts';
 import { nextReady, pickVerdict } from '../src/matrix/next.ts';
 import { Opportunity, type Opportunity as Opp } from '../src/matrix/schema.ts';
@@ -491,4 +492,82 @@ test('incident: control characters and escape sequences never reach the message,
   assert.equal(closed.resolution, 'fixed [2K\nsecond line');
   const reply = listMessages(fetchBus(a!)).find((m) => m.kind === 'answer')!;
   assert.doesNotMatch(reply.body.replace(/\n/g, ''), /[\u0000-\u001f\u007f-\u009f]/);
+});
+
+test('report: "held by" only for a live claim or a human; a stale agent claim is reported as stale, with how to take it over', () => {
+  const policy = resolve({ level: 'autopilot' }, 'file');
+  const humans = new Set(['human', 'austin']);
+  const hb = (hoursAgo: number) => new Date(NOW - hoursAgo * 3600_000).toISOString();
+  const claim = (agent: string, hoursAgo: number, extra: Partial<Claim> = {}): Claim => ({ opp: 'OPP-0009', agent, branch: 'b', claimedAt: hb(hoursAgo), heartbeatAt: hb(hoursAgo), ...extra });
+  const line = (c: Claim, paused = false) => {
+    const spend = paused ? ({ paused: true, reason: 'pickup is paused: 12 usd of 10', liftable: true, capSource: 'file', weekStart: '', weekEnd: '', spent: { usd: 12 } } as const) : undefined;
+    return buildReport(input({ incidents: [incident()], claims: [c] }), policy, humans, { spend }).trouble[0]!.title;
+  };
+
+  // A stale agent claim holds nothing (`next` offers the item), and `claim` refuses it without --steal.
+  const stale = line(claim('builder-a', 30));
+  assert.match(stale, /\(fix OPP-0009: the claim by builder-a is stale \(no heartbeat for 30h\), take it over with `lodestar claim OPP-0009 --steal`\)$/);
+  assert.doesNotMatch(stale, /held by|free to take|unclaimed/);
+  assert.deepEqual(nextReady([], [claim('builder-a', 30)], { now: NOW, incidents: [incident()] }).map((n) => n.opp.id), ['OPP-0009'], 'the item the log calls stale is one `next` offers');
+
+  // Just inside the TTL it is still held.
+  assert.match(line(claim('builder-a', 23.9)), /\(fix OPP-0009 held by builder-a\)$/);
+
+  // A paused pickup refuses the steal too, so the line says so.
+  assert.match(line(claim('builder-a', 30), true), /--steal`, agent pickup is paused\)$/);
+
+  // People do not heartbeat: a human's claim is held whatever its age, as the reaper sees it.
+  const human = line(claim('austin', 30));
+  assert.match(human, /\(fix OPP-0009 held by austin\)$/);
+  assert.doesNotMatch(human, /stale|free to take|unclaimed/);
+  assert.doesNotMatch(line(claim('austin', 30), true), /stale|free to take|unclaimed|paused/);
+
+  // A claim carrying a human decision is never released by the reaper, so it is not free either.
+  const carried = line(claim('builder-a', 30, { humanDecision: 'the human chose a rollback, in chat' }), true);
+  assert.match(carried, /\(fix OPP-0009 held by builder-a for a human decision, no heartbeat for 30h\)$/);
+  assert.doesNotMatch(carried, /--steal|free to take|unclaimed|is stale/);
+});
+
+// docs/incidents.md, "What you may see": each sentence there is pinned here.
+test('docs pin: `autonomy check plan` answers "no plan yet" for a fix item at every level, and the note says so', () => {
+  const fix = incident().item;
+  assert.equal(fix.agent_mode, 'autonomous', 'a fix item needs no plan');
+  for (const level of LEVELS) {
+    const v = planVerdict(resolve({ level }, 'file'), [], fix.id, 'builder-a', new Set(['human']), NOW, new Set(['reviewer-r']));
+    assert.equal(v.ok, false, level);
+    assert.match(v.reason, /^no plan yet: /, level);
+  }
+  const { clones: [a] } = makeRemote(1);
+  run(a!, ['incident', 'open', '--check', 'uptime', '--url', RUN]);
+  const out = spawnSync(process.execPath, ['--import', tsx, cli, 'autonomy', 'check', 'plan', '--opp', 'OPP-0002'], { cwd: a!, env: { ...process.env, ...BUILDER }, encoding: 'utf8' });
+  assert.equal(out.status, 1);
+  assert.match(out.stdout, /^WAIT \(plan: \w+, level \w+\): no plan yet: /);
+  const doc = readFileSync(fileURLToPath(new URL('../docs/incidents.md', import.meta.url)), 'utf8');
+  assert.match(doc, /WAIT \(plan: …\): no plan yet/);
+});
+
+test('docs pin: the heading warns about a fix item that is only on the bus, and its exclude applies all the same', () => {
+  const open = incident();
+  // The warning: the id is not among the matrix ids on the checkout.
+  assert.deepEqual(unknownIds({ exclude: ['OPP-0009'] }, ['OPP-0001']), ['OPP-0009']);
+  assert.deepEqual(unknownIds({ include: ['OPP-0009'] }, ['OPP-0001']), ['OPP-0009']);
+  assert.deepEqual(unknownIds({ exclude: ['OPP-0009'] }, ['OPP-0001', 'OPP-0009']), [], 'gone once the yaml is on the checkout');
+  // Exclude: a bus-only fix item is not offered at all, at any select mode.
+  for (const selectAuto of [false, true]) {
+    assert.deepEqual(nextReady([], [], { now: NOW, selectAuto, incidents: [open] }).map((n) => [n.opp.id, n.via]), [['OPP-0009', 'incident']]);
+    assert.deepEqual(nextReady([], [], { now: NOW, selectAuto, any: true, heading: { exclude: ['OPP-0009'] }, incidents: [open] }), []);
+    // Include changes nothing: the fix is first already.
+    assert.deepEqual(nextReady([], [], { now: NOW, selectAuto, heading: { include: ['OPP-0009'] }, incidents: [open] }).map((n) => [n.opp.id, n.via]), [['OPP-0009', 'incident']]);
+  }
+  // The command itself: the heading is recorded, the warning is printed, and `next` obeys the exclude.
+  const { clones: [a] } = makeRemote(1);
+  run(a!, ['incident', 'open', '--check', 'uptime', '--url', RUN]);
+  run(a!, ['hello', '--role', 'human', '--id', 'austin'], {});
+  const set = run(a!, ['heading', 'set', '--exclude', 'OPP-0002'], { LODESTAR_AGENT: 'austin', LODESTAR_ROLE: 'human' });
+  assert.match(set, /^heading: never OPP-0002 \(set by austin/, 'recorded');
+  assert.match(set, /warning: not in the matrix on this checkout: OPP-0002/);
+  assert.match(run(a!, ['heading', 'show'], BUILDER), /warning: not in the matrix on this checkout: OPP-0002/);
+  assert.doesNotMatch(run(a!, ['next', '--any'], BUILDER), /OPP-0002/);
+  const doc = readFileSync(fileURLToPath(new URL('../docs/incidents.md', import.meta.url)), 'utf8');
+  assert.match(doc, /warning: not in the matrix on this checkout: OPP-XXXX/);
 });

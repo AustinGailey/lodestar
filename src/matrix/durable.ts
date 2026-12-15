@@ -19,18 +19,40 @@ export function statusOnMain(repo: string, id: string): string | null {
   }
 }
 
-/** Ids that are done or rejected on the remote `main` (one fetch). Empty if main can't be read. */
-export function closedOnMain(repo: string): Set<string> {
-  const closed = new Set<string>();
+/** The matrix as the remote `main` has it. */
+export interface MainMatrix {
+  /** Every item with a file on main, by its file name: a file that does not parse is still on main. */
+  ids: Set<string>;
+  /** The ones done or rejected there. */
+  closed: Set<string>;
+}
+
+/**
+ * Which items are on the remote `main`, and which of them are closed there (one fetch). Null when
+ * main cannot be fetched or listed: "main could not be read" is never "the item is not on main".
+ */
+export function matrixOnMain(repo: string): MainMatrix | null {
+  let files: string[];
   try {
     git(repo, ['fetch', '--quiet', REMOTE, `+refs/heads/main:refs/lodestar/main`]);
-    const files = git(repo, ['ls-tree', '--name-only', `refs/lodestar/main`, '--', `${MATRIX_DIR}/`]).split('\n').filter((f) => f.endsWith('.yaml'));
+    files = git(repo, ['ls-tree', '--name-only', `refs/lodestar/main`, '--', `${MATRIX_DIR}/`]).split('\n').filter((f) => f.endsWith('.yaml'));
+  } catch {
+    return null;
+  }
+  const idOf = (f: string) => f.replace(/^.*\//, '').replace(/\.yaml$/, '');
+  const closed = new Set<string>();
+  try {
     for (const f of files) {
       const status = (YAML.parse(git(repo, ['cat-file', '-p', `refs/lodestar/main:${f}`], { raw: true })) as { status?: string } | null)?.status;
-      if (status === 'done' || status === 'rejected') closed.add(f.replace(/^.*\//, '').replace(/\.yaml$/, ''));
+      if (status === 'done' || status === 'rejected') closed.add(idOf(f));
     }
   } catch {
-    // no main yet: nothing is durably closed
+    // As `closedOnMain` always did: a file that cannot be read ends the list of closed items there.
   }
-  return closed;
+  return { ids: new Set(files.map(idOf)), closed };
+}
+
+/** Ids that are done or rejected on the remote `main` (one fetch). Empty if main can't be read. */
+export function closedOnMain(repo: string): Set<string> {
+  return matrixOnMain(repo)?.closed ?? new Set<string>();
 }

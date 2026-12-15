@@ -1,0 +1,19 @@
+id: OPP-0090
+title: A human's claim is stale to next, claim --steal and the log's stale-claim
+  warning, but never to the reaper
+type: build
+pillar: security-stability
+status: candidate
+summary: "From the plan review of OPP-0072. The reaper never treats a claim held
+  by a human identity as stale (src/bus/reaper.ts planClaims: people do not
+  heartbeat). Three other readers use isStale alone: nextReady
+  (src/matrix/next.ts) offers the item again, claim --steal (src/bus/claims.ts)
+  lets an agent take it over, and the log's 'claim on OPP-X by A is stale'
+  warning (src/report/report.ts) lists it. Since OPP-0072 the incident line
+  follows the reaper. Decide one rule for a human's claim and make these readers
+  agree; taking work from a human by --steal is the case that matters."
+source:
+  - OPP-0072
+depends_on: []
+agent_mode: agent+review
+acceptance: []
