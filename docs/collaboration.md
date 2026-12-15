@@ -91,7 +91,7 @@ Decisions that should outlive the conversation get written to `docs/decisions/` 
 A PR may merge only when an agent **other than its author** has recorded `approve` for the PR's
 **current head commit** (`docs/decisions/0002-review-gate.md`). `lodestar review status` checks this
 locally before merging (authoritative). The `review-gate` workflow mirrors it as the `lodestar/review`
-commit status, refreshed by PR events, PR comments and a 15-minute schedule. Bus pushes can't trigger
+commit status, refreshed by PR comments and a 15-minute schedule. Bus pushes can't trigger
 workflows.
 
 Inbox "unread" is tracked by bus commit, not timestamp: `inbox --mark-read` records the bus commit

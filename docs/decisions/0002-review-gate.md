@@ -18,8 +18,8 @@ parallel, nothing should reach `main` on the author's say-so alone.
   (`CLAUDE.md`). That's the authoritative check. The `review-gate` workflow also publishes
   `lodestar/review` as a commit status, to be marked a required check on `main` when the GitHub
   plan allows branch protection.
-- The status refreshes on PR events, on PR comments (the skill posts every verdict as one) and
-  every 15 minutes. A push to the bus can't trigger it: GitHub reads `push` workflows from the
+- The status refreshes on PR comments (the skill posts every verdict as one) and every 15 minutes,
+  so a new push shows no status until the next comment or scheduled run. A push to the bus can't trigger it: GitHub reads `push` workflows from the
   pushed commit, and the orphan bus branch has no workflow files.
 - Every review request names its opportunity (taken from the `opp/OPP-XXXX-*` branch, or
   `--opp`), which must be claimed, and only the claim holder may file it. "Author" then means
