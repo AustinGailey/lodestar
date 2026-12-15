@@ -43,6 +43,10 @@ name of a private product or client in one sentence. `npx lodestar privacy check
 from your own list (kept outside the repo) appears in a file, a commit message or a pull request,
 and CI runs it on every PR. Guide: [docs/privacy.md](docs/privacy.md).
 
+**A Postgres copy of the matrix.** The files stay the source of truth. `npx lodestar db check --embedded` builds a
+Postgres copy inside the CLI process (no server, no network), with pgvector for document search later, and proves that
+every opportunity file comes back byte for byte. Guide: [docs/database.md](docs/database.md).
+
 ### The Observatory
 
 `npx lodestar observatory` opens a live 3D sky of the whole operation, built on three.js. You are
@@ -63,7 +67,9 @@ Its Course panel sets the heading, the automation level and the hold windows:
 
 `npx lodestar report` writes a short markdown report meant to be read on a phone: what shipped,
 what needs a human (open decisions, posts held for approval, human-led items), what is in
-progress, what is stuck, and what is next. `--days 1` (the default) is the morning log and
+progress, what is stuck, and what is next. Each project also gets a spend line: what its agent runs
+cost in the period, the cost per shipped item, and whether an optional weekly cap has paused pickup
+([docs/autonomy.md](docs/autonomy.md#spend-and-the-weekly-cap)). `--days 1` (the default) is the morning log and
 `--days 7` the weekly report. Pass several repo paths to get one report across a portfolio:
 `npx lodestar report ../app ../site --days 7 --out weekly.md`. It only reads; schedule it however
 you like (cron, CI, an agent session) and send the file wherever you read things.

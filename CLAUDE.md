@@ -20,6 +20,8 @@ npx lodestar autonomy                 # this repo's automation level: who passes
    first; at autopilot and full the heading (`npx lodestar heading`) selects too, so scored items
    that fit it are yours to pick without waiting. Take the top one unless it is beyond you. If
    `npx lodestar autonomy check work` says WAIT, a human assigns work here: wait for an `order`.
+   If `next` says PAUSED, the weekly spend cap is reached: pick up nothing new, finish what you hold,
+   and leave lifting it to the human (`docs/autonomy.md`). Never raise the cap or lift the pause yourself.
 2. `npx lodestar claim OPP-XXXX`. If it fails, someone else has it. Pick another.
    **Never work on an opportunity you have not claimed.**
 3. Work on the branch the claim prints (`opp/OPP-XXXX-slug`), cut from latest `main`.
@@ -36,6 +38,7 @@ npx lodestar autonomy                 # this repo's automation level: who passes
 
 ## While working
 - `npx lodestar heartbeat` after each push (claims go stale after 24h without one).
+- When a run ends, log what it cost: `npx lodestar spend record --amount N --unit usd|tokens --opp OPP-XXXX`.
 - Check `npx lodestar inbox` between steps. Questions to you block someone else.
 - Stay inside the opportunity's `acceptance` criteria. Found more work? Create it:
   `npx lodestar new --title "..." --type build --pillar ... --source "OPP-XXXX"`
