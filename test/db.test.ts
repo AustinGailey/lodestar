@@ -356,7 +356,7 @@ test('db cli: runs only with --embedded, keeps a local data dir between runs, an
   const data = join(tmp('data'), 'pg');
   const imported = run('import', '--embedded', '--data-dir', data);
   assert.equal(imported.status, 0, imported.stderr);
-  assert.match(imported.stdout, /applied 2 migration\(s\)/);
+  assert.match(imported.stdout, new RegExp(`applied ${readMigrations().length} migration\\(s\\)`));
   const out = tmp('cli-out');
   const exported = run('export', '--embedded', '--data-dir', data, '--out', out);
   assert.equal(exported.status, 0, exported.stderr);

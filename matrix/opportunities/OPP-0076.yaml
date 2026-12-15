@@ -1,0 +1,19 @@
+id: OPP-0076
+title: "Docs connector: Confluence as a second docs source"
+type: data-feed
+pillar: existing-systems
+status: candidate
+summary: "OPP-0021 built the docs connector with Notion as its first source, behind the DocsSource interface
+  (src/docs/types.ts). Confluence is the other tool named in the original item. Add it as a second
+  implementation of the same interface, read-only with an exact request allowlist, so that import and flags
+  work unchanged. Open questions for the plan: Cloud or Data Center first, which API generation, and how the
+  storage format becomes markdown."
+source:
+  - OPP-0021
+depends_on:
+  - OPP-0021
+agent_mode: agent+review
+acceptance:
+  - A Confluence source implements DocsSource; `lodestar docs import --source confluence` imports a space with provenance and needs no change to the importer or the flag rules
+  - Read-only by an exact request allowlist with redirects refused, tested; synthetic fixtures only, no network and no token in tests
+  - Output carries counts and local row ids only; API assumptions are listed in the source file and the guide

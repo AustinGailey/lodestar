@@ -1,0 +1,51 @@
+{
+  "00000000-0000-4000-8000-000000000001": {
+    "object": "page_markdown",
+    "id": "00000000-0000-4000-8000-000000000001",
+    "markdown": "# Handbook\n\nThe made-up handbook of a made-up team. ZEBRA-MARKER-7731\n\n- Deploy checklist\n- Onboarding guide\n",
+    "truncated": false,
+    "unknown_block_ids": []
+  },
+  "00000000-0000-4000-8000-00000000000a": {
+    "object": "page_markdown",
+    "id": "00000000-0000-4000-8000-00000000000a",
+    "markdown": "# Deploy checklist\n\n- **Release day**: Tuesday\n- Freeze: none\n\nSee https://example.com/runbook for the steps. ZEBRA-MARKER-7731\n",
+    "truncated": false,
+    "unknown_block_ids": []
+  },
+  "00000000-0000-4000-8000-00000000000b": {
+    "object": "page_markdown",
+    "id": "00000000-0000-4000-8000-00000000000b",
+    "markdown": "# Deploy checklist\n\nRelease day: Thursday.\nFreeze: None\n\n```\nRelease day: never\n```\nZEBRA-MARKER-7731\n",
+    "truncated": false,
+    "unknown_block_ids": []
+  },
+  "00000000-0000-4000-8000-00000000000c": {
+    "object": "page_markdown",
+    "id": "00000000-0000-4000-8000-00000000000c",
+    "markdown": "# Onboarding\n\nSupport hours: 9 to 5\n\nOn the first day a new colleague collects a laptop from the front desk and signs in with the single sign-on account. The team lead walks through the handbook, the deploy checklist and the on-call calendar. By the end of the first week everyone has shipped one small change with a buddy and has read the incident guide from start to finish. ZEBRA-MARKER-7731\n\nQuestions go to the team channel.\n",
+    "truncated": false,
+    "unknown_block_ids": []
+  },
+  "00000000-0000-4000-8000-00000000000d": {
+    "object": "page_markdown",
+    "id": "00000000-0000-4000-8000-00000000000d",
+    "markdown": "# Onboarding\n\nSupport hours: 9 to 5\n\nOn the first day a new colleague collects a laptop from the front desk and signs in with the single sign-on account. The team lead walks through the handbook, the deploy checklist and the on-call calendar. By the end of the first week everyone has shipped one small change with a buddy and has read the incident guide from start to finish. ZEBRA-MARKER-7731\n\nQuestions go to the team lead.\n",
+    "truncated": true,
+    "unknown_block_ids": []
+  },
+  "00000000-0000-4000-8000-00000000000e": {
+    "object": "page_markdown",
+    "id": "00000000-0000-4000-8000-00000000000e",
+    "markdown": "Trashed text that must never be imported. ZEBRA-MARKER-7731\n",
+    "truncated": false,
+    "unknown_block_ids": []
+  },
+  "00000000-0000-4000-8000-00000000000f": {
+    "object": "page_markdown",
+    "id": "00000000-0000-4000-8000-00000000000f",
+    "markdown": "Lunch ideas for Friday, nothing else. ZEBRA-MARKER-7731\n",
+    "truncated": false,
+    "unknown_block_ids": []
+  }
+}
