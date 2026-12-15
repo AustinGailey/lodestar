@@ -60,4 +60,5 @@ actuals:
     fixtures. Decision 0030. No change to the importer, flag rules, types,
     notion source or schema. Follow-ups: OPP-0097 (verify live), OPP-0098 (Data
     Center/Server), OPP-0099 (vault). As estimated: the converter and the query
-    allowlist were most of the work."
+    allowlist were most of the work. Review round 1: page text outside code is
+    now escaped so it can never become a link or HTML."

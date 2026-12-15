@@ -38,9 +38,13 @@ documentation was not reachable from the session that built this.
   outside the list keeps its plain text and marks the page partial, so the importer never passes it
   off as whole (0019, "unknown is not empty"). The four generated macros `toc`, `anchor`, `children`
   and `pagetree` hold no text of their own and are dropped without marking partial; that list is
-  closed and tested. The converter is bounded: an input size, a nesting depth and an output size
-  limit (over any: that page is unreadable, scope `doc`), a single forward scan with no
+  closed and tested; one of them that carries text of its own marks the page partial. The converter
+  is bounded: an input size, a nesting depth and an output size limit, the output limit checked as
+  each block is built (over any: that page is unreadable, scope `doc`), a single forward scan with no
   backtracking regular expression, and links kept only for `http`, `https` and `mailto` hrefs.
+  Page text outside code is backslash-escaped wherever it could start markup (`\`, `<`, `>`, `[`,
+  `]`, backticks, `&` before a letter or `#`), so text that decodes to `<script>` or
+  `[x](javascript:...)` stays text: the only links and tags in the output are the converter's own.
   Storage format is used rather than `view` (which expands includes from other spaces) or the
   Atlassian document format (which would need a second converter of the same size), and because it
   names macros, so what was not understood can be detected.

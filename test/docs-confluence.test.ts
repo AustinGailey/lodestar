@@ -8,7 +8,7 @@ import { openEmbedded, type Db } from '../src/db/engine.ts';
 import { migrate } from '../src/db/migrate.ts';
 import { docsCommand } from '../src/docs/cli.ts';
 import { CONFLUENCE_TOKEN_ENV, ENV_NAME_REFUSED, PAGE_LIMIT, REQUESTS, assertAllowedRequest, confluencePageId, confluenceSite, confluenceSource, isSpaceKey } from '../src/docs/confluence.ts';
-import { DROPPED_MACROS, MAX_STORAGE_CHARS, MAX_STORAGE_DEPTH, safeHref, storageToMarkdown } from '../src/docs/confluence-storage.ts';
+import { DROPPED_MACROS, MAX_MARKDOWN_CHARS, MAX_STORAGE_CHARS, MAX_STORAGE_DEPTH, escapeText, safeHref, storageToMarkdown } from '../src/docs/confluence-storage.ts';
 import { EXIT_PARTIAL, importDocs, isPartial } from '../src/docs/import.ts';
 import { DocsSourceError } from '../src/docs/types.ts';
 
@@ -422,7 +422,7 @@ test('storage: every supported element converts, and the page counts as whole', 
       '### Small',
       '',
       'Hello **bold**, **b**, _it_, _i_, ~~gone~~, ~~d~~, under, span, `a_b` and [a link](https://e.example/a%28b%29)',
-      'next line <tag> © ☺  x',
+      'next line \\<tag\\> © ☺  x',
       '',
       '- one\n  - nested\n- two',
       '',
@@ -487,6 +487,85 @@ test('storage: links are kept only for http, https and mailto; any other href ke
     assert.equal(r.markdown, 'click', href);
   }
   assert.equal(storageToMarkdown('<p><a href="&#106;avascript:alert(1)">click</a></p>').markdown, 'click', 'an encoded scheme is decoded before the check');
+});
+
+/** Markdown with its fenced blocks and code spans taken out, and its backslash escapes turned into a placeholder. */
+const activeMarkdown = (md: string) =>
+  md
+    .replace(/^(`{3,})[^\n]*\n[\s\S]*?\n\1$/gm, '')
+    .replace(/\\[\\`*_{}[\]()#+\-.!<>&|~]/g, '·')
+    .replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, '');
+
+test('storage: page text never becomes a link or HTML, whatever it decodes to', () => {
+  const inputs: [string, string][] = [
+    // The review's three inputs.
+    ['<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>', '\\<script\\>alert(1)\\</script\\>'],
+    ['<p>[x](javascript:alert(1))</p>', '\\[x\\](javascript:alert(1))'],
+    ['<p>&lt;img src=x onerror=alert(1)&gt;</p>', '\\<img src=x onerror=alert(1)\\>'],
+    // Numeric and nested entities.
+    ['<p>&#60;script&#x3E;x&#60;/script&#62;</p>', '\\<script\\>x\\</script\\>'],
+    ['<p>&amp;lt;script&amp;gt;</p>', '\\&lt;script\\&gt;'],
+    ['<p>&amp;#60;b&amp;#62;</p>', '\\&#60;b\\&#62;'],
+    // CDATA outside a code macro, alone and mixed with text.
+    ['<p><![CDATA[<script>alert(1)</script>]]></p>', '\\<script\\>alert(1)\\</script\\>'],
+    ['<p>a <![CDATA[[x](javascript:alert(1))]]> &lt;b&gt;</p>', 'a \\[x\\](javascript:alert(1)) \\<b\\>'],
+    // Autolinks and reference-style links.
+    ['<p>&lt;javascript:alert(1)&gt;</p>', '\\<javascript:alert(1)\\>'],
+    ['<p>[x][1]</p><p>[1]: javascript:alert(1)</p>', '\\[x\\]\\[1\\]\n\n\\[1\\]: javascript:alert(1)'],
+    ['<p>![i](javascript:alert(1))</p>', '!\\[i\\](javascript:alert(1))'],
+    // Text split across elements, a backslash that would escape the escape, a stray backtick.
+    ['<p>[<strong>x</strong>](javascript:alert(1))</p>', '\\[**x**\\](javascript:alert(1))'],
+    ['<p>\\[x](javascript:alert(1))</p>', '\\\\\\[x\\](javascript:alert(1))'],
+    ['<p>` &lt;b&gt; <code>c</code></p>', '\\` \\<b\\> `c`'],
+    // A code span whose own text holds a double backtick cannot be closed early.
+    ['<p><code>a``&lt;script&gt;</code></p>', '``` a``<script> ```'],
+    // Text in link bodies, page titles, link bodies in CDATA and panel titles.
+    ['<p><a href="https://e.example">[y](javascript:alert(1))</a></p>', '[\\[y\\](javascript:alert(1))](https://e.example)'],
+    ['<p><ac:link><ri:page ri:content-title="&lt;b&gt;[t](javascript:x)" /></ac:link></p>', '\\<b\\>\\[t\\](javascript:x)'],
+    ['<p><ac:link><ri:page ri:content-title="P" /><ac:plain-text-link-body><![CDATA[<i>p</i>]]></ac:plain-text-link-body></ac:link></p>', '\\<i\\>p\\</i\\>'],
+    ['<ac:structured-macro ac:name="info"><ac:parameter ac:name="title">&lt;b&gt;</ac:parameter></ac:structured-macro>', '> **Info: \\<b\\>**'],
+  ];
+  for (const [x, want] of inputs) {
+    const r = storageToMarkdown(x);
+    assert.equal(r.markdown, want, x);
+    assert.equal(r.partial, false, x);
+    // With the one kept link taken out (it came from safeHref), nothing left can open a link or a tag.
+    assert.doesNotMatch(activeMarkdown(r.markdown).replace(/\]\(https:\/\/e\.example\)$/, '').replace(/^\[/, x.includes('<a ') ? '' : '['), /[<[\]]/, `no live markup: ${x}`);
+  }
+  // Text inside code is kept verbatim.
+  assert.equal(storageToMarkdown('<p><code>&lt;b&gt;[x](y)</code></p>').markdown, '`<b>[x](y)`');
+  assert.equal(storageToMarkdown('<pre>&lt;b&gt;</pre>').markdown, '```\n<b>\n```');
+  // Ordinary prose keeps its look.
+  assert.equal(escapeText('Tom & Jerry (2 * 3) snake_case'), 'Tom & Jerry (2 * 3) snake_case');
+  // The only links in the output are the ones safeHref kept.
+  const mixed = storageToMarkdown('<p><a href="https://e.example">ok</a> [x](javascript:1) <a href="javascript:2">no</a> &lt;https://e.example&gt;</p>').markdown;
+  assert.equal(mixed, '[ok](https://e.example) \\[x\\](javascript:1) no \\<https://e.example\\>');
+});
+
+test('storage: safeHref percent-encodes quotes and backticks; an href shown as text is escaped', () => {
+  assert.equal(safeHref(`http://a/"x'y\`z`), 'http://a/%22x%27y%60z');
+  assert.equal(storageToMarkdown('<p><a href="https://e.example/[x]"></a></p>').markdown, '[https://e.example/\\[x\\]](https://e.example/[x])');
+});
+
+test('storage: a navigation macro that carries text of its own marks the page partial', () => {
+  for (const name of DROPPED_MACROS) {
+    assert.equal(storageToMarkdown(`<ac:structured-macro ac:name="${name}"><ac:parameter ac:name="x">1</ac:parameter></ac:structured-macro>`).partial, false, name);
+    assert.equal(storageToMarkdown(`<ac:structured-macro ac:name="${name}"><ac:rich-text-body><p>hidden</p></ac:rich-text-body></ac:structured-macro>`).partial, true, name);
+    assert.equal(storageToMarkdown(`<ac:structured-macro ac:name="${name}">hidden</ac:structured-macro>`).partial, true, name);
+  }
+});
+
+test('storage: the output bound is checked while rendering, not only at the end', () => {
+  // Nested quotes around many line breaks grow the text at every level; the bound stops it at the level that crosses it.
+  const depth = 39;
+  const lines = Math.floor((MAX_STORAGE_CHARS - depth * 30) / 6);
+  const x = `${'<blockquote>'.repeat(depth)}${'a<br/>'.repeat(lines)}${'</blockquote>'.repeat(depth)}`;
+  const started = Date.now();
+  assert.throws(() => storageToMarkdown(x), (e: Error) => e instanceof DocsSourceError && e.scope === 'doc');
+  assert.ok(Date.now() - started < 10_000, 'stops early');
+  // Below the bound the same shape converts.
+  assert.ok(storageToMarkdown(`${'<blockquote>'.repeat(3)}${'a<br/>'.repeat(10)}${'</blockquote>'.repeat(3)}`).markdown.startsWith('> > > a'));
+  assert.ok(MAX_MARKDOWN_CHARS > 0);
 });
 
 test('storage: malformed markup, too much input or too deep nesting makes that page unreadable, not empty', () => {

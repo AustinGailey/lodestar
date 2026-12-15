@@ -17,7 +17,10 @@
  * tree it is given.
  *
  * Links are kept only for `http`, `https` and `mailto` hrefs; any other href (`javascript:`,
- * `data:`, a relative path, anything odd) keeps only its text.
+ * `data:`, a relative path, anything odd) keeps only its text. Page text is escaped (`escapeText`)
+ * everywhere outside code, so text that reads as markup after entity decoding (`&lt;script&gt;`,
+ * `[x](javascript:...)`, `<javascript:...>`, `[x][1]`) stays literal text: the only links and the
+ * only HTML-looking markup in the output are the ones this converter writes itself.
  */
 import { DocsSourceError } from './types.ts';
 
@@ -212,6 +215,44 @@ const codeBlock = (text: string, language = '') => {
   return `${f}${language}\n${text.replace(/^\n/, '').replace(/\n$/, '')}\n${f}`;
 };
 
+/**
+ * Page text made literal for markdown. Backslash-escapes the characters that could start a link,
+ * an image, an autolink, raw HTML, an entity or a code span (`\`, `<`, `>`, `[`, `]`, a backtick,
+ * and `&` before a letter or `#`), so no text from a page can become markup. Ordinary prose keeps
+ * its look: `*`, `_`, `(`, `)` and a lone `&` are left alone, since none of them can make a link or HTML
+ * once brackets and angle brackets are escaped.
+ */
+export function escapeText(text: string): string {
+  let out = '';
+  for (let k = 0; k < text.length; k++) {
+    const ch = text[k]!;
+    if (ch === '\\' || ch === '<' || ch === '>' || ch === '[' || ch === ']' || ch === '`') out += `\\${ch}`;
+    else if (ch === '&' && k + 1 < text.length && (text[k + 1] === '#' || isNameStart(text.charCodeAt(k + 1)))) out += '\\&';
+    else out += ch;
+  }
+  return out;
+}
+
+/** Throws when one piece of output is already over the output bound, so intermediate strings stay bounded too. */
+const bounded = (text: string): string => {
+  if (text.length > MAX_MARKDOWN_CHARS) malformed();
+  return text;
+};
+
+/** A code span that its own text cannot close: the fence is longer than any run of backticks in it. */
+function codeSpan(text: string): string {
+  if (!text) return '';
+  let longest = 0;
+  let run = 0;
+  for (const ch of text) {
+    run = ch === '`' ? run + 1 : 0;
+    if (run > longest) longest = run;
+  }
+  const f = '`'.repeat(longest + 1);
+  const pad = text.includes('`') ? ' ' : '';
+  return `${f}${pad}${text}${pad}${f}`;
+}
+
 /** The href when it is kept as a link, or undefined. Only http, https and mailto, with no space or control character anywhere. */
 export function safeHref(href: string | undefined): string | undefined {
   if (href === undefined) return undefined;
@@ -221,7 +262,14 @@ export function safeHref(href: string | undefined): string | undefined {
   }
   const colon = href.indexOf(':');
   if (colon < 0 || !LINK_SCHEMES.includes(href.slice(0, colon).toLowerCase())) return undefined;
-  return href.replaceAll('(', '%28').replaceAll(')', '%29').replaceAll('<', '%3C').replaceAll('>', '%3E');
+  return href
+    .replaceAll('(', '%28')
+    .replaceAll(')', '%29')
+    .replaceAll('<', '%3C')
+    .replaceAll('>', '%3E')
+    .replaceAll('"', '%22')
+    .replaceAll("'", '%27')
+    .replaceAll('`', '%60');
 }
 
 class Renderer {
@@ -234,11 +282,11 @@ class Renderer {
   }
 
   inline(nodes: Node[]): string {
-    return nodes.map((node) => this.inlineNode(node)).join('');
+    return bounded(nodes.map((node) => this.inlineNode(node)).join(''));
   }
 
   inlineNode(node: Node): string {
-    if (!isEl(node)) return collapse(node);
+    if (!isEl(node)) return escapeText(collapse(node));
     const t = node.tag;
     // A block inside inline text (a list in a table cell, say) keeps its text on one line.
     if (BLOCK_TAGS.has(t) || /^h[1-6]$/.test(t)) return ` ${oneLine(this.block(node))} `;
@@ -249,16 +297,15 @@ class Renderer {
     }
     if (PLAIN_INLINE.has(t)) return this.inline(node.children);
     if (t === 'code') {
-      const text = oneLine(collapse(rawText(node)));
-      const f = text.includes('`') ? '``' : '`';
-      return text ? `${f}${f === '``' ? ' ' : ''}${text}${f === '``' ? ' ' : ''}${f}` : '';
+      return codeSpan(oneLine(collapse(rawText(node))));
     }
     if (t === 'br') return '\n';
     if (t === 'a') {
-      const text = oneLine(this.inline(node.children)).replaceAll('[', '\\[').replaceAll(']', '\\]');
+      // The text is already escaped by inline(), so it cannot close the brackets.
+      const text = oneLine(this.inline(node.children));
       const href = safeHref(node.attrs.get('href'));
       if (!href) return text;
-      return `[${text || href}](${href})`;
+      return `[${text || escapeText(href)}](${href})`;
     }
     if (t === 'ac:link') return this.acLink(node);
     if (t === 'ac:image') return '[image]';
@@ -273,8 +320,8 @@ class Renderer {
     if (!page || others.length) this.partial = true;
     const body = firstEl(node, 'ac:link-body');
     const plain = firstEl(node, 'ac:plain-text-link-body');
-    const text = body ? oneLine(this.inline(body.children)) : plain ? oneLine(collapse(rawText(plain))) : (page?.attrs.get('ri:content-title') ?? '');
-    return text;
+    if (body) return oneLine(this.inline(body.children));
+    return escapeText(plain ? oneLine(collapse(rawText(plain))) : oneLine(collapse(page?.attrs.get('ri:content-title') ?? '')));
   }
 
   /** A run of nodes as markdown blocks: inline pieces between blocks become paragraphs. */
@@ -294,7 +341,7 @@ class Renderer {
       } else run.push(node);
     }
     flush();
-    return out.join(sep);
+    return bounded(out.join(sep));
   }
 
   block(el: El): string {
@@ -313,7 +360,7 @@ class Renderer {
         return codeBlock(rawText(el));
       case 'blockquote': {
         const inner = this.blocks(el.children);
-        return inner ? quote(inner) : '';
+        return inner ? bounded(quote(inner)) : '';
       }
       case 'ul':
       case 'ol':
@@ -336,7 +383,7 @@ class Renderer {
       if (!isEl(child)) {
         if (child.trim()) {
           this.partial = true;
-          items.push(`- ${collapse(child).trim()}`);
+          items.push(`- ${escapeText(collapse(child).trim())}`);
         }
         continue;
       }
@@ -346,7 +393,7 @@ class Renderer {
       const body = this.blocks(child.children, '\n');
       items.push(indent(body || '', marker, ' '.repeat(marker.length)));
     }
-    return items.join('\n');
+    return bounded(items.join('\n'));
   }
 
   table(el: El): string {
@@ -379,7 +426,7 @@ class Renderer {
       lines.push(`| ${cells.join(' | ')} |`);
       if (lines.length === 1) lines.push(`|${cells.map(() => ' --- |').join('')}`);
     }
-    return lines.join('\n');
+    return bounded(lines.join('\n'));
   }
 
   taskList(el: El): string {
@@ -400,12 +447,16 @@ class Renderer {
       const text = body ? oneLine(this.blocks(body.children, '\n')) : '';
       items.push(`- [${done === 'complete' ? 'x' : ' '}] ${text}`.trimEnd());
     }
-    return items.join('\n');
+    return bounded(items.join('\n'));
   }
 
   macro(el: El): string {
     const name = el.attrs.get('ac:name') ?? '';
-    if (DROPPED_MACROS.includes(name)) return '';
+    if (DROPPED_MACROS.includes(name)) {
+      // These macros hold no text of their own. One that does carries text this converter drops: not whole.
+      if (el.children.some((c) => (isEl(c) ? c.tag !== 'ac:parameter' : c.trim() !== ''))) this.partial = true;
+      return '';
+    }
     if (CODE_MACROS.includes(name)) {
       const body = firstEl(el, 'ac:plain-text-body');
       const language = this.param(el, 'language') ?? '';
@@ -413,10 +464,11 @@ class Renderer {
     }
     if (PANEL_MACROS.includes(name)) {
       const body = firstEl(el, 'ac:rich-text-body');
-      const title = this.param(el, 'title');
+      const rawTitle = this.param(el, 'title');
+      const title = rawTitle ? escapeText(rawTitle) : rawTitle;
       const label = `**${name[0]!.toUpperCase()}${name.slice(1)}${title ? `: ${title}` : ''}**`;
       const inner = body ? this.blocks(body.children) : '';
-      return quote(inner ? `${label}\n\n${inner}` : label);
+      return bounded(quote(inner ? `${label}\n\n${inner}` : label));
     }
     // Any other macro: its text is kept, the page is partial.
     this.partial = true;

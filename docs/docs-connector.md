@@ -228,7 +228,8 @@ converted by `src/docs/confluence-storage.ts`, written here with no dependency:
 | `ac:task-list` | `- [x]` and `- [ ]` |
 | `ac:link` to a page | Its link text, or the page's title |
 | `ac:image` | `[image]` (attachments are not imported) |
-| `toc`, `anchor`, `children`, `pagetree` macros | Dropped: they hold no text of their own. This list is closed |
+| `toc`, `anchor`, `children`, `pagetree` macros | Dropped: they hold no text of their own. This list is closed. One that does hold text (a body other than its parameters) marks the page partial |
+| Text outside code (from entities and CDATA too) | Backslash-escaped where it could start markup (`\`, `<`, `>`, `[`, `]`, backticks, and `&` before a letter or `#`), so page text never becomes a link or HTML. Code is kept verbatim |
 
 **What the converter misses.** Every other element or macro (for example `jira`, `include`,
 `excerpt-include`, page layouts, emoticons, user mentions, dates, `sup`/`sub`, an unknown entity
