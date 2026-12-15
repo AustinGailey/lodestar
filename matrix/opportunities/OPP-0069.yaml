@@ -57,7 +57,7 @@ rationale:
 actuals:
   effort: 5
   completed_at: '2026-12-15'
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/29
   notes: "Driver is postgres 4.3.0 (devDependency, one lockfile entry, dynamic import). Two client
     differences surfaced on the real server and were fixed in the driver, not the tests: a JSON
     string for a jsonb parameter was encoded twice (the docs became jsonb strings), so json/jsonb
