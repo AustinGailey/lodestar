@@ -22,7 +22,7 @@ npx lodestar signal list --json --since 30         # the read path for intake
 |---|---|---|
 | `name` | yes | Which count this is. A lowercase slug (`weekly-signups`), at most 48 characters, letters and digits in up to five groups joined by hyphens, starting with a letter. It must be declared under `signals:` in `lodestar.yaml`. |
 | `period` | yes | The period the number covers: a day `2026-12-14`, an ISO week `2026-W50` or a month `2026-12`. It must exist: `2026-02-30` and `2026-W54` are refused. |
-| `value` | yes | The number: 0 or more, at most 1e15, written in plain decimal digits. |
+| `value` | yes | The number: 0 or more, written in plain decimal digits with at most 2 decimal places. At most 999999 unless the declaration raises the limit with `max_value` (see below). |
 | `unit` | no | One of `count` (the default), `seconds`, `minutes`, `hours`, `days`, `percent`. |
 
 That is the whole format. A batch file is a JSON array of such records:
@@ -36,7 +36,11 @@ That is the whole format. A batch file is a JSON array of such records:
 
 A batch is all or nothing: one refused record and none is written. Recording the same name and
 period again is a correction, and the latest write wins. Each record is one immutable file on the
-bus, `signals/<name>/<stamp>-<agent>-<hex>.json`, holding the signal plus who recorded it and when.
+bus, `signals/<name>/<stamp>-<agent>-<period>-<nnnn>.json`, holding the signal plus who recorded it
+and when. `nnnn` counts the earlier writes of that name and period (`0000` for the first, `0001`
+for its first correction), so two records never share a file, in one batch or across runs. A write
+that would land on a file that already exists fails, with nothing written: a record is never
+replaced or dropped quietly.
 
 ## What is refused, and why
 
@@ -49,12 +53,22 @@ The bus is a public branch and it is permanent. So the rules are strict, and the
 | A name with an `@`, a space or a capital | It is an email address or a sentence, not a slug. |
 | A name shaped like an id: a UUID, four or more digits in a row, eight or more hex characters in a row | An id points at one person or one record. The check also runs with the hyphens removed, so `user-123-456` and a hex id split into groups are refused too. |
 | A value that is a JSON string, has text after the digits (`12abc`), a sign, an exponent (`1e3`) or hex (`0x1F`) | Values are parsed strictly and never coerced. A "number" that carries text is text. |
+| A value above the signal's limit: 999999 by default, or the name's `max_value` | A long number can be a phone number or a record id. No count needs that many digits unless its declaration says so, in a reviewed pull request. |
+| A value with more than 2 decimal places, or written `-0` | Digits after the point can carry an id as well as digits before it. |
 | A period that is not a real day, ISO week or month | So "the previous period" always means something. |
 | A second granularity for a name | A name recorded by week stays by week. The change is only ever between like periods. |
 
 No refusal repeats what it refused. The message says which record (by position) and which rule,
 never the name, key or value, so a public job log does not become the leak. Malformed files on the
 bus are counted and skipped when read, never quoted, and never take the report down.
+
+These rules are the same on every way in: the flags, a `--file` batch, and the code path under
+both.
+
+**The value is the one place a number can still carry an id.** It has to be a number, and a short
+id is a number too: nothing can tell a count of 48213 from a record id of 48213. The limit and the
+two decimal places keep out anything as long as a phone number, a card number or a national id
+number, and that is all they do. Raise `max_value` only as far as the count needs.
 
 **The pattern checks are a backstop, not a proof.** Someone determined can still spell a person
 into a slug. The real controls are the closed shape (a number and nothing else) and the declared
@@ -70,6 +84,7 @@ signals:
   weekly-signups: { min: 20, drop_pct: 30 }
   checkout-wait: { max: 10, rise_pct: 50 }
   active-accounts: {}
+  page-views: { max_value: 50000000 }
 ```
 
 `name: {}` declares a signal with no thresholds. All four thresholds are optional:
@@ -81,8 +96,14 @@ signals:
 | `drop_pct` | the value fell by at least this percentage since the previous period (above 0, at most 100) |
 | `rise_pct` | the value rose by at least this percentage since the previous period |
 
-`lodestar validate` fails on a bad block: an unknown threshold, a name that would be refused, or
-more than 100 names. Names are public the moment they are declared. Use generic ones
+One more key is not a threshold but a limit on the value itself:
+
+| Limit | What it does |
+|---|---|
+| `max_value` | The most a recorded value may be for this name: a whole number from 1 to 999999999. Without it the limit is 999999. A higher value is refused, not flagged, and a record above the limit that is already on the bus is never shown. `min` and `max` cannot be above it. |
+
+`lodestar validate` fails on a bad block: an unknown key, a limit out of range, a name that would
+be refused, or more than 100 names. Names are public the moment they are declared. Use generic ones
 (`weekly-signups`), never the name of a private product, a client or a person
 ([privacy.md](privacy.md)).
 
@@ -119,7 +140,8 @@ The product owns the counting. Its job computes the aggregates from its own data
 2. **Push rights to the bus branch, and nothing more.** Give the job's token the narrowest write
    scope that works: contents write on this one repository. It does not need issues, pull
    requests, workflows or any other repository.
-3. **The names declared** in `lodestar.yaml` on the branch it checks out.
+3. **The names declared** in `lodestar.yaml` on the branch it checks out. Check out `main`: the
+   declared list and its limits are only as reviewed as the branch the job reads them from.
 
 A GitHub Actions example:
 
@@ -171,7 +193,7 @@ npx lodestar signal list --json --since 30
       "previous": { "period": "2026-W49", "value": 150 }, "change": -30, "changePct": -20, "flags": [] }
   ],
   "records": [
-    { "id": "20261214T053002114Z-signals-bot-4c1e", "name": "weekly-signups", "period": "2026-W50", "value": 120,
+    { "id": "20261214T053002114Z-signals-bot-2026-W50-0000", "name": "weekly-signups", "period": "2026-W50", "value": 120,
       "by": "signals-bot", "at": "2026-12-14T05:30:02.114Z" }
   ],
   "skipped": 0
@@ -192,7 +214,7 @@ In code, the same data comes from `readSignals`, `recentSignals` and `assessSign
 - Count anything. The product computes its own aggregates.
 - Create backlog items by itself. A flagged signal is shown; turning it into an item is intake's job.
 - Draw charts, or prune old records.
-- Recognise personal data in general. It refuses what is shaped like an email address or an id,
-  and it has no field for anything else.
+- Recognise personal data in general. It refuses a name shaped like an email address or an id, it
+  bounds the value, and it has no field for anything else.
 
 Design choices are in [decision 0013](decisions/0013-signals-counts-only.md).

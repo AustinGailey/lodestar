@@ -24,7 +24,16 @@ public, permanent branch.
   backstop. The closed shape and the declared list are the controls.
 - **No refusal repeats what it refused**: not the name, the key or the value, on any path,
   including batches, the argument parser and malformed files skipped on read.
-- **Signals are their own records** at `signals/<name>/<stamp>-<agent>-<hex>.json`, not ops events.
+- **The value is bounded, because it is the one place a number shaped like an id could ride.** At
+  most 999999 unless the declaration raises it with `max_value` (never past 999999999), and at most
+  two decimal places, checked on the number itself so flags, batches and code share one rule. Review
+  found that a phone number passed as a value; a number field cannot be fully closed (a short id is
+  a number), so the bound keeps out anything as long as a phone, card or national id number and the
+  guide says what remains.
+- **Record ids are deterministic and cannot clash**: stamp, agent, period, then the count of earlier
+  writes of that name and period. Review found that random suffixes lost a record in a large batch.
+  A write onto an existing path fails with nothing written.
+- **Signals are their own records** at `signals/<name>/<stamp>-<agent>-<period>-<nnnn>.json`, not ops events.
   The event stream stays readable and intake gets a typed read. One `warning` event is logged when
   a signal turns flagged: once per crossing, not again on a correction.
 - **A name keeps one period granularity** (that of its first record). The change in the report is

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { LEVELS, MODES } from '../src/autonomy/policy.ts';
-import { GRANULARITIES, SIGNAL_KEYS, THRESHOLD_KEYS, UNITS, nameProblem } from '../src/signals/signals.ts';
+import { DEFAULT_MAX_VALUE, GRANULARITIES, MAX_VALUE_CEILING, SIGNAL_KEYS, THRESHOLD_KEYS, UNITS, nameProblem } from '../src/signals/signals.ts';
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../${rel}`, import.meta.url)), 'utf8');
 /** Prose only: fenced blocks, inline code and link targets hold command and file names, which stay. */
@@ -41,7 +41,9 @@ test('docs: the signals guide documents every field, unit and threshold, and use
   for (const unit of UNITS) assert.ok(guide.includes(`\`${unit}\``), `unit ${unit} is listed`);
   for (const key of THRESHOLD_KEYS) assert.match(guide, new RegExp(`\\| \`${key}\` \\|`), `a threshold table row for ${key}`);
   for (const g of GRANULARITIES) assert.match(guide, new RegExp(`\\b${g}\\b`), `granularity ${g} is explained`);
-  for (const rule of ['email address', 'shaped like an id', 'hyphens removed', 'never coerced', 'not declared']) assert.ok(guide.includes(rule), `the guide explains: ${rule}`);
+  assert.match(guide, /\| `max_value` \|/, 'a row for the limit on the value');
+  assert.ok(guide.includes(String(DEFAULT_MAX_VALUE)) && guide.includes(String(MAX_VALUE_CEILING)), 'the guide gives the default limit and the ceiling');
+  for (const rule of ['email address', 'shaped like an id', 'hyphens removed', 'never coerced', 'not declared', 'the one place a number can still carry an id', 'at most 2 decimal places']) assert.ok(guide.includes(rule), `the guide explains: ${rule}`);
   for (const promise of ['Names are public', "The bot's id is public", 'narrowest write', 'Never give a job a human role']) assert.ok(guide.includes(promise), `the guide says: ${promise}`);
   // Every name in an example is one the validator takes: generic, and shaped like a count.
   const names = [...guide.matchAll(/"name": "([^"]+)"/g), ...guide.matchAll(/--name (\S+)/g), ...guide.matchAll(/^  ([a-z0-9-]+): \{/gm)].map((m) => m[1]!);

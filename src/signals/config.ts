@@ -6,6 +6,7 @@
  *   signals:
  *     weekly-signups: { min: 20, drop_pct: 30 }
  *     checkout-wait: {}
+ *     page-views: { max_value: 50000000 }   # raises the limit on the value itself
  *
  * With no section nothing is declared, and nothing can be recorded.
  */
@@ -13,7 +14,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import YAML from 'yaml';
 import { CONFIG_FILE } from '../autonomy/policy.ts';
-import { MAX_DECLARED, MAX_VALUE, THRESHOLD_KEYS, nameProblem, type SignalThresholds, type SignalsConfig } from './signals.ts';
+import { DECLARATION_KEYS, DEFAULT_MAX_VALUE, MAX_DECLARED, MAX_VALUE_CEILING, THRESHOLD_KEYS, nameProblem, type SignalThresholds, type SignalsConfig } from './signals.ts';
 
 export const NO_SIGNALS: SignalsConfig = new Map();
 
@@ -36,14 +37,20 @@ export function parseSignalsConfig(raw: unknown): SignalsConfig {
     const t = value ?? {};
     if (typeof t !== 'object' || Array.isArray(t)) return void problems.push(`${name} must be a map of thresholds, or {}`);
     const given = t as Record<string, unknown>;
-    if (Object.keys(given).some((k) => !(THRESHOLD_KEYS as readonly string[]).includes(k))) problems.push(`${name} has a key that is not a threshold (the only keys are ${THRESHOLD_KEYS.join(', ')})`);
+    if (Object.keys(given).some((k) => !(DECLARATION_KEYS as readonly string[]).includes(k))) problems.push(`${name} has a key that is not allowed (the only keys are ${DECLARATION_KEYS.join(', ')})`);
     const thresholds: SignalThresholds = {};
+    const cap = given.max_value;
+    if (cap !== undefined) {
+      if (typeof cap === 'number' && Number.isInteger(cap) && cap >= 1 && cap <= MAX_VALUE_CEILING) thresholds.max_value = cap;
+      else problems.push(`${name}.max_value must be a whole number from 1 to ${MAX_VALUE_CEILING}`);
+    }
+    const limit = thresholds.max_value ?? DEFAULT_MAX_VALUE;
     for (const key of THRESHOLD_KEYS) {
       const v = given[key];
       if (v === undefined) continue;
       const pct = key === 'drop_pct' || key === 'rise_pct';
-      const ok = typeof v === 'number' && Number.isFinite(v) && (pct ? v > 0 : v >= 0) && v <= (key === 'drop_pct' ? 100 : MAX_VALUE);
-      if (!ok) problems.push(`${name}.${key} must be a number ${key === 'drop_pct' ? 'above 0 and at most 100' : pct ? 'above 0' : 'of 0 or more'}`);
+      const ok = typeof v === 'number' && Number.isFinite(v) && (pct ? v > 0 : v >= 0) && v <= (key === 'drop_pct' ? 100 : pct ? MAX_VALUE_CEILING : limit);
+      if (!ok) problems.push(`${name}.${key} must be a number ${key === 'drop_pct' ? 'above 0 and at most 100' : pct ? 'above 0' : `from 0 to the signal's limit of ${limit}`}`);
       else thresholds[key] = v;
     }
     if (thresholds.min !== undefined && thresholds.max !== undefined && thresholds.min > thresholds.max) problems.push(`${name}.min is above its max`);

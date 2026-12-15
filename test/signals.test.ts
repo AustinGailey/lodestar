@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchBus, transact } from '../src/bus/bus.ts';
 import { listEvents } from '../src/bus/events.ts';
+import type { Agent } from '../src/bus/agents.ts';
 import { parseSignalsConfig } from '../src/signals/config.ts';
-import { SignalRefused, assessSignal, assessSignals, granularityOf, idShaped, listSignals, nameProblem, parseBatch, parseSignal, parseValueText, readSignals, recentSignals, signalLine, type SignalRecord, type SignalsConfig } from '../src/signals/signals.ts';
+import { DEFAULT_MAX_VALUE, MAX_VALUE_CEILING, SignalRefused, recordSignals, assessSignal, assessSignals, granularityOf, idShaped, listSignals, nameProblem, parseBatch, parseSignal, parseValueText, readSignals, recentSignals, signalLine, type SignalRecord, type SignalsConfig } from '../src/signals/signals.ts';
 import { readLive } from '../src/warroom/sources.ts';
 import { makeRemote } from './helpers.ts';
 
@@ -120,7 +121,7 @@ test('signals: the lodestar.yaml block declares names and thresholds, and a bad 
   assert.deepEqual(c.get('weekly-signups'), { min: 20, drop_pct: 30 });
   assert.deepEqual(c.get('checkout-wait'), {}, '`name:` with nothing after it declares the name');
   assert.throws(() => parseSignalsConfig(['weekly-signups']), /must map each signal name/);
-  assert.throws(() => parseSignalsConfig({ 'weekly-signups': { minimum: 3 } }), /weekly-signups has a key that is not a threshold/);
+  assert.throws(() => parseSignalsConfig({ 'weekly-signups': { minimum: 3 } }), /weekly-signups has a key that is not allowed/);
   assert.throws(() => parseSignalsConfig({ 'weekly-signups': { min: '3' } }), /weekly-signups\.min must be a number/);
   assert.throws(() => parseSignalsConfig({ 'weekly-signups': { drop_pct: 0 } }), /drop_pct must be a number above 0 and at most 100/);
   assert.throws(() => parseSignalsConfig({ 'weekly-signups': { min: 9, max: 3 } }), /min is above its max/);
@@ -205,7 +206,7 @@ test('signal record: a scheduled job writes counts to the bus by flags and by a 
   const records = listSignals(view);
   assert.deepEqual(records.map((r) => [r.name, r.period, r.value, r.unit, r.by].join(' ')).sort(), ['checkout-wait 2026-W50 4.5 minutes signals-bot', 'weekly-signups 2026-W49 150  signals-bot', 'weekly-signups 2026-W50 120  signals-bot']);
   for (const path of view.list('signals')) {
-    assert.match(path, /^signals\/(weekly-signups|checkout-wait)\/\d{8}T\d{9}Z-signals-bot-[0-9a-f]{4}\.json$/);
+    assert.match(path, /^signals\/(weekly-signups|checkout-wait)\/\d{8}T\d{9}Z-signals-bot-2026-W(49|50)-0000\.json$/);
     assert.deepEqual(Object.keys(view.readJson<object>(path)!).filter((k) => !['id', 'name', 'period', 'value', 'unit', 'by', 'at'].includes(k)), [], 'a record holds the count and who recorded it, nothing else');
   }
 
@@ -345,6 +346,103 @@ test('validate: a bad signals block in lodestar.yaml is an error', () => {
   assert.equal(bad.code, 1);
   assert.match(bad.err, /lodestar\.yaml: signals is invalid: /);
   assert.match(bad.err, /entry 2: name is shaped like an id/);
-  assert.match(bad.err, /weekly-signups has a key that is not a threshold/);
+  assert.match(bad.err, /weekly-signups has a key that is not allowed/);
   assert.doesNotMatch(bad.err, /quokka|20481/);
+});
+
+// A value is the one field that is a number, so it is where a phone number or a record id could ride.
+const PHONE = '15558675309';
+const PHONE_AS_DECIMALS = '0.5558675309';
+
+test('signals: a value shaped like a phone number or an id is refused on every path, and never repeated', () => {
+  // The number itself: over the ceiling, too many decimals, or negative zero.
+  for (const value of [Number(PHONE), Number(PHONE_AS_DECIMALS), 4111111111111111, 1.123, 0.001, 1e-7, MAX_VALUE_CEILING + 1, -0]) {
+    const message = problems({ name: 'weekly-signups', period: '2026-W50', value });
+    assert.match(message, /value must be a plain number/, String(value));
+    assert.ok(!message.includes(String(value)) || Object.is(value, -0), 'the message does not repeat the value');
+  }
+  for (const text of [PHONE, PHONE_AS_DECIMALS, '1234567890', '1.123', '0.001', '4111111111111111']) assert.equal(parseValueText(text), null, text);
+  assert.equal(parseValueText('999999.99'), 999999.99);
+  assert.equal(ok({ name: 'weekly-signups', period: '2026-W50', value: 4.25 }).value, 4.25);
+  assert.throws(() => parseBatch(`[{"name":"weekly-signups","period":"2026-W50","value":${PHONE_AS_DECIMALS}}]`), /record 1: value must be a plain number/);
+  assert.throws(() => parseBatch(`[{"name":"weekly-signups","period":"2026-W50","value":${PHONE}}]`), /record 1: value must be a plain number/);
+  assert.throws(() => parseBatch('[{"name":"weekly-signups","period":"2026-W50","value":-0}]'), /record 1: value must be a plain number/);
+
+  // The reviewer's example, as a job would send it: by flags and by a batch.
+  const repo = repoWithSignals(`${CONFIG}  page-views: { max_value: 50000000 }\n`);
+  const cases: [string, string[], string | undefined, RegExp][] = [
+    ['a phone number by flag', ['--name', 'weekly-signups', '--period', '2026-W50', '--value', PHONE], undefined, /value must be a plain number/],
+    ['a phone number in the decimals by flag', ['--name', 'weekly-signups', '--period', '2026-W50', '--value', PHONE_AS_DECIMALS], undefined, /value must be a plain number/],
+    ['a phone number in a batch', ['--file', '-'], `[{"name":"weekly-signups","period":"2026-W50","value":${PHONE}}]`, /value must be a plain number/],
+    ['a phone number in the decimals of a batch', ['--file', '-'], `[{"name":"weekly-signups","period":"2026-W50","value":${PHONE_AS_DECIMALS}}]`, /value must be a plain number/],
+    ['seven digits by flag, over the default limit', ['--name', 'weekly-signups', '--period', '2026-W50', '--value', '8675309'], undefined, /value is above this signal's limit of 999999/],
+    ['seven digits in a batch, over the default limit', ['--file', '-'], '[{"name":"active-accounts","period":"2026-W50","value":40},{"name":"weekly-signups","period":"2026-W50","value":8675309}]', /record 2: value is above this signal's limit of 999999/],
+    ['over a raised limit', ['--name', 'page-views', '--period', '2026-W50', '--value', '50000001'], undefined, /value is above this signal's limit of 50000000/],
+    ['negative zero in a batch', ['--file', '-'], '[{"name":"weekly-signups","period":"2026-W50","value":-0}]', /value must be a plain number/],
+  ];
+  for (const [what, args, stdin, why] of cases) {
+    const r = run(repo, ['signal', 'record', ...args], stdin);
+    assert.equal(r.code, 1, what);
+    assert.match(r.err, why, what);
+    assert.doesNotMatch(r.err + r.out, /5558675309|8675309|50000001/, `${what}: the refused value is not in the output`);
+  }
+  assert.equal(fetchBus(repo).list('signals').length, 0, 'nothing refused reached the bus');
+
+  // A declaration can raise the limit for one name, in a reviewed PR; the default holds for the rest.
+  assert.equal(DEFAULT_MAX_VALUE, 999_999);
+  assert.equal(run(repo, ['signal', 'record', '--name', 'page-views', '--period', '2026-W50', '--value', '31250000']).code, 0);
+  assert.equal(run(repo, ['signal', 'record', '--name', 'weekly-signups', '--period', '2026-W50', '--value', '999999']).code, 0);
+
+  // The limit is validated like the rest of the block.
+  assert.equal(parseSignalsConfig({ 'page-views': { max_value: 50_000_000, max: 40_000_000 } }).get('page-views')?.max_value, 50_000_000);
+  assert.throws(() => parseSignalsConfig({ 'page-views': { max_value: Number(PHONE) } }), /page-views\.max_value must be a whole number from 1 to 999999999/);
+  assert.throws(() => parseSignalsConfig({ 'page-views': { max_value: 10.5 } }), /max_value must be a whole number/);
+  assert.throws(() => parseSignalsConfig({ 'page-views': { max_value: '5000' } }), /max_value must be a whole number/);
+  assert.throws(() => parseSignalsConfig({ 'page-views': { max_value: 0 } }), /max_value must be a whole number/);
+  assert.throws(() => parseSignalsConfig({ 'weekly-signups': { max: 2_000_000 } }), /weekly-signups\.max must be a number from 0 to the signal's limit of 999999/);
+
+  // A record already on the bus above its name's limit (written by hand, or before the limit) is never shown.
+  const config: SignalsConfig = new Map([['weekly-signups', {}]]);
+  const old = [rec('weekly-signups', '2026-W49', 150, '2026-12-07T05:30:00.000Z'), rec('weekly-signups', '2026-W50', 8675309, '2026-12-14T05:30:00.000Z')];
+  assert.deepEqual(assessSignals(old, config).map((v) => v.value), [150]);
+  assert.deepEqual(recentSignals(old, config, Date.parse('2026-12-15T00:00:00.000Z')).map((r) => r.value), [150]);
+});
+
+test('signal record: every record of a large batch lands, ids never collide, and a write never replaces a record', () => {
+  const config = parseSignalsConfig({ 'daily-orders': {} });
+  const agent: Agent = { id: 'signals-bot', role: 'builder' };
+  const day = (i: number) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+  // One instant for every record of every run: the stamp gives no help, so only the id scheme keeps records apart.
+  const now = Date.parse('2026-12-14T05:30:00.000Z');
+  const batch = Array.from({ length: 500 }, (_, i) => ({ name: 'daily-orders', period: day(i), value: i }));
+  let repo = '';
+  for (let n = 1; n <= 10; n++) {
+    repo = repoWithSignals('signals:\n  daily-orders: {}\n');
+    const { records } = recordSignals(repo, agent, batch, config, { now });
+    assert.equal(records.length, 500, `run ${n}`);
+    assert.equal(new Set(records.map((r) => r.id)).size, 500, `run ${n}: 500 unique ids`);
+    const view = fetchBus(repo);
+    assert.deepEqual(view.list('signals'), records.map((r) => `signals/daily-orders/${r.id}.json`).sort(), `run ${n}: 500 files on the bus, one per record`);
+    assert.equal(view.list('signals').length, 500);
+    if (n > 1) continue;
+    // Read every file back once: each period and value is there.
+    const kept = listSignals(view);
+    assert.deepEqual(kept.map((r) => r.period).sort(), batch.map((s) => s.period).sort());
+    assert.deepEqual(kept.map((r) => r.value).sort((a, b) => a - b), batch.map((s) => s.value));
+  }
+
+  // The same name and period again, even at the same instant, is a correction with its own file: the later write wins.
+  const small = repoWithSignals('signals:\n  daily-orders: {}\n');
+  recordSignals(small, agent, batch.slice(0, 3), config, { now });
+  const again = recordSignals(small, agent, [{ name: 'daily-orders', period: day(0), value: 7 }], config, { now });
+  assert.match(again.records[0]!.id, /-2026-01-01-0001$/);
+  assert.equal(fetchBus(small).list('signals').length, 4, 'the first write is still there');
+  assert.equal(assessSignal('daily-orders', listSignals(fetchBus(small)).filter((r) => r.period === day(0)))?.value, 7);
+
+  // A path that is already taken (here by a hand-written file) fails loudly, and nothing is written.
+  const taken = `signals/daily-orders/20261214T053000000Z-signals-bot-${day(1)}-0001.json`;
+  transact(small, 'test: a file in the way', { name: 'test', email: 'test@example.invalid' }, () => [{ path: taken, content: 'not a record\n' }]);
+  assert.throws(() => recordSignals(small, agent, [{ name: 'daily-orders', period: day(5), value: 9 }, { name: 'daily-orders', period: day(1), value: 9 }], config, { now }), /signal record 2 would overwrite a record already on the bus; nothing was written/);
+  assert.equal(fetchBus(small).read(taken), 'not a record\n');
+  assert.equal(fetchBus(small).list('signals').length, 5);
 });

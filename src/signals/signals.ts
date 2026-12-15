@@ -4,14 +4,20 @@
  * that could carry one: no note, label or dimension, unknown keys are refused, and a name must be
  * declared under `signals:` in lodestar.yaml, which changes only by a reviewed PR.
  *
- * Records are immutable files on the bus, `signals/<name>/<stamp>-<agent>-<hex>.json`, like
- * channel snapshots. Recording the same name and period again is a correction: the latest wins.
+ * Records are immutable files on the bus, `signals/<name>/<stamp>-<agent>-<period>-<nnnn>.json`,
+ * where nnnn counts the writes of that name and period: no two records can share a path, and a
+ * write that would land on an existing file fails instead of replacing it. Recording the same
+ * name and period again is a correction: the latest wins.
  * A signal that turns flagged logs one `warning` ops event in the business theater.
+ *
+ * The value is the one field that is a number, so it is the one place a number shaped like an id
+ * (a phone number, a record id) could ride. It is bounded: at most DEFAULT_MAX_VALUE unless the
+ * declaration raises it with `max_value` (never past MAX_VALUE_CEILING), and at most
+ * MAX_DECIMALS decimal places. The same rule runs on every path in: flags, a batch, and code.
  *
  * No message built here repeats a refused name, key or value: the bus, a job's log and a CI log
  * are public, and the refused text is exactly what must not land there.
  */
-import { randomBytes } from 'node:crypto';
 import { transact, type BusView, type Change } from '../bus/bus.ts';
 import { identityOf, type Agent } from '../bus/agents.ts';
 import { newEvent, stampOf, type OpsEvent } from '../bus/events.ts';
@@ -25,7 +31,12 @@ export const GRANULARITIES = ['day', 'week', 'month'] as const;
 export type Granularity = (typeof GRANULARITIES)[number];
 
 export const MAX_NAME_LENGTH = 48;
-export const MAX_VALUE = 1e15;
+/** The most a value may be unless its declaration says otherwise: six digits, too short for a phone number or most ids. */
+export const DEFAULT_MAX_VALUE = 999_999;
+/** The most a declaration's `max_value` may allow. Nine digits: still shorter than a full phone number. */
+export const MAX_VALUE_CEILING = 999_999_999;
+/** Decimal places a value may have. More would let digits ride after the point. */
+export const MAX_DECIMALS = 2;
 export const MAX_BATCH = 200;
 export const MAX_DECLARED = 100;
 
@@ -50,7 +61,12 @@ export interface SignalThresholds {
   max?: number;
   drop_pct?: number;
   rise_pct?: number;
+  /** Not a threshold: the most a recorded value may be for this name (default DEFAULT_MAX_VALUE). A higher value is refused, not flagged. */
+  max_value?: number;
 }
+
+/** The keys a declaration may hold: the thresholds and the cap. */
+export const DECLARATION_KEYS = [...THRESHOLD_KEYS, 'max_value'] as const;
 
 /** The declared names (the `signals:` key of lodestar.yaml) with their thresholds. */
 export type SignalsConfig = Map<string, SignalThresholds>;
@@ -132,16 +148,29 @@ export function granularityOf(period: unknown): Granularity | null {
 }
 
 const PERIOD_HELP = 'period must be a real day (YYYY-MM-DD), ISO week (YYYY-Www) or month (YYYY-MM)';
-const VALUE_HELP = `value must be a plain number from 0 to ${MAX_VALUE} (a count, never text)`;
+const VALUE_HELP = `value must be a plain number from 0 up to the signal's limit, with at most ${MAX_DECIMALS} decimal places and no sign (a count, never text or an id)`;
 
-const validValue = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_VALUE;
+/** The most a value may be for a declared name. */
+export const maxValueOf = (config: SignalsConfig, name: string): number => config.get(name)?.max_value ?? DEFAULT_MAX_VALUE;
+const overLimit = (max: number) =>
+  `value is above this signal's limit of ${max}; a number that long can be an id or a phone number. If the count is really that large, raise \`max_value\` for the name in ${CONFIG_FILE} in a reviewed PR`;
+
+const PLAIN = new RegExp(`^(0|[1-9]\\d*)(\\.\\d{1,${MAX_DECIMALS}})?$`);
+/**
+ * A number no id can ride in beyond the ceiling: finite, 0 or more, not negative zero, at most
+ * MAX_VALUE_CEILING and at most MAX_DECIMALS decimal places. Checked on the number itself (its
+ * shortest decimal form), so the rule is the same however the number arrived. The per-name limit
+ * is checked where the declaration is known (recordSignals, and the views).
+ */
+const validValue = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 && !Object.is(v, -0) && v <= MAX_VALUE_CEILING && PLAIN.test(String(v));
 
 /**
- * A `--value` flag as a number, or null. Plain decimal digits only: no sign, exponent, hex,
- * separators or trailing text. `Number()` would take several of those; nothing here is coerced.
+ * A `--value` flag as a number, or null. Plain decimal digits only, at most MAX_DECIMALS after
+ * the point: no sign, exponent, hex, separators or trailing text. `Number()` would take several of those; nothing here is coerced.
  */
 export function parseValueText(text: string): number | null {
-  if (!/^(0|[1-9]\d{0,15})(\.\d{1,6})?$/.test(text)) return null;
+  if (!/^(0|[1-9]\d{0,8})(\.\d{1,2})?$/.test(text)) return null;
   const n = Number(text);
   return validValue(n) ? n : null;
 }
@@ -237,7 +266,7 @@ export const listSignals = (view: BusView): SignalRecord[] => readSignals(view).
 /** The records the intake reads: declared names only, recorded in the last `sinceDays`, oldest first. */
 export function recentSignals(records: SignalRecord[], config: SignalsConfig, now: number, sinceDays?: number): SignalRecord[] {
   const from = sinceDays === undefined ? -Infinity : now - sinceDays * 24 * 3_600_000;
-  return records.filter((r) => config.has(r.name) && Date.parse(r.at) >= from).sort(written);
+  return records.filter((r) => config.has(r.name) && r.value <= maxValueOf(config, r.name) && Date.parse(r.at) >= from).sort(written);
 }
 
 /** A name keeps the granularity of its first record: the change is only ever between like periods. */
@@ -290,8 +319,13 @@ export function assessSignal(name: string, records: SignalRecord[], thresholds: 
   };
 }
 
-/** One view per declared name that has a value: flagged ones first, then by name. Undeclared names are never shown. */
-export function assessSignals(records: SignalRecord[], config: SignalsConfig): SignalView[] {
+/**
+ * One view per declared name that has a value: flagged ones first, then by name. Undeclared names
+ * are never shown, and neither is a record above its name's limit (one written before the limit
+ * existed, or by hand).
+ */
+export function assessSignals(all: SignalRecord[], config: SignalsConfig): SignalView[] {
+  const records = all.filter((r) => r.value <= maxValueOf(config, r.name));
   const views = [...config].map(([name, t]) => assessSignal(name, records, t)).filter((v): v is SignalView => v !== null);
   return views.sort((a, b) => Number(b.flags.length > 0) - Number(a.flags.length > 0) || a.name.localeCompare(b.name));
 }
@@ -311,8 +345,11 @@ export function signalLine(v: SignalView): string {
 
 /**
  * Keep signals on the bus, all in one transaction: every record is written or none is. Refused,
- * with nothing written, when a name is not declared, a name and period appear twice in the batch,
- * or a period's granularity differs from the one the name already has. A signal that turns
+ * with nothing written, when a name is not declared, a value is above its name's limit, a name
+ * and period appear twice in the batch, or a period's granularity differs from the one the name
+ * already has. Each record's id ends in the period and the count of earlier writes of that name
+ * and period, so ids cannot clash inside a batch; a path that is somehow taken throws, and the
+ * files are counted before the transaction commits. A signal that turns
  * flagged logs one warning event in the same transaction; one that was already flagged, or a
  * correction of a period that already raised one, logs nothing more.
  */
@@ -331,6 +368,8 @@ export function recordSignals(
     const checked = parseSignal(s);
     if ('problems' in checked) return void problems.push(...checked.problems.map((p) => where(i) + p));
     if (!config.has(s.name)) return void problems.push(`${where(i)}name is not declared under \`signals:\` in ${CONFIG_FILE}; declare it there in a reviewed PR first`);
+    const max = maxValueOf(config, s.name);
+    if (s.value > max) problems.push(where(i) + overLimit(max));
     const key = `${s.name} ${s.period}`;
     if (seen.has(key)) problems.push(`${where(i)}repeats a name and period already in this batch`);
     seen.add(key);
@@ -348,13 +387,21 @@ export function recordSignals(
     const history = listSignals(view);
     const changes: Change[] = [];
     const late: string[] = [];
+    const paths = new Set<string>();
+    // Every file under signals/, well-formed or not: a record never lands on a path that is taken.
+    const onBus = new Set(view.list('signals'));
     records = [];
     warnings = [];
     signals.forEach((s, i) => {
       const own = history.filter((r) => r.name === s.name);
       const kept = granularityOfName(own);
       if (kept && kept !== granularityOf(s.period)) return void late.push(`${where(i)}the name is recorded by ${kept}, and this period is not a ${kept}; a name keeps one granularity`);
-      const record: SignalRecord = { id: `${stampOf(at)}-${agent.id}-${randomBytes(2).toString('hex')}`, ...s, by: agent.id, at };
+      // Deterministic and unique: the period, then how many writes of this name and period came before.
+      const nth = own.filter((r) => r.period === s.period).length;
+      const record: SignalRecord = { id: `${stampOf(at)}-${agent.id}-${s.period}-${String(nth).padStart(4, '0')}`, ...s, by: agent.id, at };
+      const path = signalPath(record);
+      if (onBus.has(path) || paths.has(path)) throw new Error(`signal record ${i + 1} would overwrite a record already on the bus; nothing was written`);
+      paths.add(path);
       const thresholds = config.get(s.name);
       const flagged = (upTo: SignalRecord[]) => (assessSignal(s.name, upTo, thresholds)?.flags.length ?? 0) > 0;
       // Was this period already reported as flagged by an earlier write? Then this is a correction, not news.
@@ -363,13 +410,15 @@ export function recordSignals(
       const turned = !flagged(own) && !reportedBefore && flagged([...own, record]);
       history.push(record);
       records.push(record);
-      changes.push({ path: signalPath(record), content: JSON.stringify(record, null, 2) + '\n' });
+      changes.push({ path, content: JSON.stringify(record, null, 2) + '\n' });
       if (!turned) return;
       const e = newEvent(agent.id, { theater: 'business', severity: 'warning', title: flagTitle(assessSignal(s.name, history, thresholds)!).slice(0, 200) }, at);
       warnings.push(e.event);
       changes.push({ path: e.path, content: e.content });
     });
     if (late.length) throw new SignalRefused(late);
+    // Loud, never silent: every signal has its own file, or nothing is written.
+    if (paths.size !== signals.length || records.length !== signals.length) throw new Error(`signal record would write ${paths.size} file(s) for ${signals.length} record(s); nothing was written`);
     return changes;
   });
   return { records, warnings };
