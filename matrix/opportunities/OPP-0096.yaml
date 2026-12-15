@@ -1,0 +1,27 @@
+id: OPP-0096
+title: "Release gate: --done with no lock held records published without verifying"
+type: build
+pillar: security-stability
+status: candidate
+summary: "Found while building OPP-0057 and left unchanged there because the
+  approved plan and its review said 'no lock: exit as today'. `lodestar release
+  <app> --done <token>` for an app whose lane is not locked (a second --done
+  after the first finished, a token typed after an --abort, or --done with no
+  token value at all) does not fail: it records a `published` row and exits 0
+  without running verify. Since a later `published` row clears the Needs-you
+  item of a release that is stuck live (gate.stuck), a repeated --done after a
+  `rollback-failed` or `verify-failed` verdict hides that item. Proposed: with
+  no lock, --done exits 1 and records nothing ('no release in progress for this
+  app'), and --done / --abort without a token value are usage errors. This
+  changes the behaviour of an existing call, so it needs its own decision note
+  and a line in the backward-compatibility list of
+  reliability/docs/adding-an-app.md. Evidence: reliability/lodestar/gate.py
+  (_done, 'no lock at all'), reliability/tests/test_external.py
+  (test_done_with_a_wrong_token_or_twice_runs_nothing),
+  docs/decisions/0026-release-gate-done-path-and-timeouts.md ('Consequences and
+  limits')."
+source:
+  - OPP-0057
+depends_on: []
+agent_mode: agent+review
+acceptance: []

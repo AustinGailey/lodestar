@@ -3,7 +3,7 @@ title: "Release gate: verify on the GO/--done path, and timeouts for publish,
   verify and rollback"
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: "Two gaps left open by OPP-0043 (decision 0012, 'Not done here').
   First, when the publish happens outside the process (`lodestar release <app>`
   prints `GO <token>` and the caller finishes with `--done <token>`), the verify
@@ -61,3 +61,17 @@ rationale:
     kill, a SIGTERM verdict, tests for each and three documents; clearly more
     than the 3 the original gate took. Confidence medium. Evidence:
     reliability/lodestar/gate.py, OPP-0043, OPP-0054."
+actuals:
+  effort: 8
+  completed_at: '2026-12-15'
+  pr: PR_URL_PLACEHOLDER
+  notes: "The gate is Python (reliability/lodestar/gate.py), so the process-group kill is start_new_session plus
+    killpg, not a Node detached spawn. One function (finish) now ends a release on both paths; --done runs verify and
+    rollback with the same verdicts and exit codes, guarded by a GO mark on the lock and a per-token .finishing
+    marker, and never executes a command read back from the lock file. Each command has a timeout (3600 / 600 per
+    attempt / 900 s) and is killed with its group; SIGTERM and SIGHUP set a flag, so the verdict is decided from
+    what happened, recorded and the lock freed before the command is ended (exit 128 + signal). Decision 0026;
+    decision 0012 (release gate) amended. Effort 8 against a scored 5: the plan review added nine conditions on the
+    --done guard and the signal handling, and those took most of the work and most of the 27 new tests. Follow-ups
+    filed: OPP-0095 (should a killed publish raise a Needs-you item: the human's call) and OPP-0096 (--done with no
+    lock still records published, as before this change)."
