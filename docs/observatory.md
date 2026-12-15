@@ -146,7 +146,7 @@ releases, and the command reference.
 The plan gate lists a request until a human answers it, at every automation level. Where the `plan`
 check is `auto` or `hold` ([autonomy.md](autonomy.md)) the plan may already have passed for the
 agent (`npx lodestar autonomy check plan --opp OPP-XXXX`) while it is still listed here. In the same
-way the rule lines the page prints on the plan and publish gates describe the `human` mode; under
+way the rule lines the page prints on the plan and publish gates name the check that decides them; under
 `hold` and `auto` an agent may pass them as the automation level allows.
 
 ## Giving commands
