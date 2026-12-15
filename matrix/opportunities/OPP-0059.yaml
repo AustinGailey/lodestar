@@ -56,5 +56,5 @@ rationale:
 actuals:
   effort: 5
   completed_at: '2026-12-15'
-  pr: PR_URL_PLACEHOLDER
+  pr: https://github.com/AustinGailey/lodestar/pull/27
   notes: "The send lock is a `sending: {run, by, at}` field on the post's bus record, taken by compare-and-set (takeSendLock) behind the whole send gate just before the adapter is called. Only a non-uncertain throw from adapter.publish itself, recorded by the run that holds the lock, frees it; an uncertain one swaps it for the existing hold; anything after the adapter returned leaves it. It never expires: a human settles a lock nobody finished (posts published, or reject and queue again), and no unlock command was added. Any `sending` value locks, whatever its shape. Lock text in posts run, due, list and reject is one bounded line with control characters stripped. Decision record 0025. Runners on an older version ignore the lock (docs/publishing.md, Limits). Follow-ups filed: OPP-0091 (reap and exit code for a held post), OPP-0092 (human-only resend, human-led). Effort was above the estimate of 3: the plan review's 13 conditions roughly doubled the test surface (10 new tests)."
