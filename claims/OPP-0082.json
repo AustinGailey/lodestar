@@ -1,8 +1,0 @@
-{
-  "opp": "OPP-0082",
-  "agent": "builder-1ebb",
-  "branch": "opp/OPP-0082-pr-privacy-check-use-the-pull-request-tr",
-  "claimedAt": "2026-12-15T04:56:30.058Z",
-  "heartbeatAt": "2026-12-15T04:58:42.759Z",
-  "note": "quick: PR privacy check: use the pull_request trigger, which GitHub allows on public r…"
-}
