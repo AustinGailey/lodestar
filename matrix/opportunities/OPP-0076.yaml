@@ -71,4 +71,10 @@ actuals:
     LF once entities are decoded, so code nested in a container keeps its
     prefix; a line-start pipe is a reference so a table cell stays one cell.
     About 52k generated pages with every break kind in every container: 0
-    failures in all three renderers."
+    failures in all three renderers. Round 4: inside a table cell all code
+    (inline, pre, code and noformat macros) is escaped plain text, never a
+    code span or fence, and the cell's pipe is a reference, so a page
+    backslash cannot pair with it; C0 controls other than tab and LF are
+    dropped. 30k generated tables of two and three columns with every code
+    form, backslash runs and pipes: 0 failures (the previous head: about 1.2k
+    per 10k in marked)."

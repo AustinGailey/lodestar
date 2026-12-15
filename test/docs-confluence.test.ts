@@ -428,7 +428,7 @@ test('storage: every supported element converts, and the page counts as whole', 
       '',
       '1. first\n2. second',
       '',
-      '| K | V |\n| --- | --- |\n| a\\|b | x y |',
+      '| K | V |\n| --- | --- |\n| a&#124;b | x y |',
       '',
       '````bash\necho "<hi>" && ```x```\n````',
       '',
@@ -609,7 +609,7 @@ test('storage: a carriage return in code is a line break like any other, so nest
     ],
     // Flattened to one line: the CR goes with the other line breaks.
     [`<h1><pre>a&#13;${S}</pre></h1>`, '# ``` a <script>alert(1)</script> ```'],
-    [`<table><tbody><tr><td><pre>a&#13;${S}</pre></td></tr></tbody></table>`, '| ``` a <script>alert(1)</script> ``` |\n| --- |'],
+    [`<table><tbody><tr><td><pre>a&#13;${S}</pre></td></tr></tbody></table>`, '| a &lt;script&gt;alert(1)&lt;/script&gt; |\n| --- |'],
     [
       `<ac:task-list><ac:task><ac:task-status>incomplete</ac:task-status><ac:task-body><pre>a&#13;${S}</pre></ac:task-body></ac:task></ac:task-list>`,
       '- [ ] ``` a <script>alert(1)</script> ```',
@@ -629,9 +629,50 @@ test('storage: a carriage return in code is a line break like any other, so nest
 
 test('storage: a table cell that starts with a pipe stays one cell (third review)', () => {
   const r = storageToMarkdown('<table><tbody><tr><td>|x</td><td>a|b</td></tr></tbody></table>');
-  assert.equal(r.markdown, '| &#124;x | a\\|b |\n| --- | --- |');
+  assert.equal(r.markdown, '| &#124;x | a&#124;b |\n| --- | --- |');
   assert.equal(storageToMarkdown('<p>|x</p>').markdown, '&#124;x');
   assert.deepEqual(liveMarkup(storageToMarkdown('<p>|x</p>').markdown), []);
+});
+
+test('storage: code in a table cell is escaped plain text, and a pipe after a backslash stays in its cell (fourth review)', () => {
+  const cdata = (macro: string, text: string) =>
+    `<ac:structured-macro ac:name="${macro}"><ac:plain-text-body><![CDATA[${text}]]></ac:plain-text-body></ac:structured-macro>`;
+  const table = (cells: string[]) =>
+    `<table><tr>${cells.map((_, k) => `<th>h${k}</th>`).join('')}</tr><tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr></table>`;
+  const head = (n: number) => `| ${Array.from({ length: n }, (_, k) => `h${k}`).join(' | ')} |\n|${' --- |'.repeat(n)}`;
+  const cases: [string[], string[]][] = [
+    // The fourth review's two inputs.
+    [['<code>a\\|&lt;img src=x onerror=alert(1)&gt;</code>', 'b'], ['a&#92;&#124;&lt;img src=x onerror=alert(1)&gt;', 'b']],
+    [[cdata('code', 'grep a\\|<script>alert(1)</script>'), 'b'], ['grep a&#92;&#124;&lt;script&gt;alert(1)&lt;/script&gt;', 'b']],
+    // Backslash runs before a pipe, and pipes at either end.
+    [['<code>a\\\\|b</code>', '<code>|x|</code>'], ['a&#92;&#92;&#124;b', '&#124;x&#124;']],
+    [['<code>\\|</code>', '<pre>|\\</pre>', '<code>\\</code>|'], ['&#92;&#124;', '&#124;&#92;', '&#92;&#124;']],
+    // Backtick runs and markup characters stay literal.
+    [['<code>``` x `` y ` *a* _b_</code>', '<code>~~~</code>'], ['&#96;&#96;&#96; x &#96;&#96; y &#96; &#42;a&#42; &#95;b&#95;', '&#126;&#126;&#126;']],
+    // A pre and a noformat macro with line breaks: one line, every line kept.
+    [['<pre>a|\n&lt;b&gt;\n\n```c</pre>', cdata('noformat', 'x\\\n|y')], ['a&#124; &lt;b&gt; &#96;&#96;&#96;c', 'x&#92; &#124;y']],
+  ];
+  for (const [cells, want] of cases) {
+    const x = table(cells);
+    const r = storageToMarkdown(x);
+    assert.equal(r.markdown, `${head(cells.length)}\n| ${want.join(' | ')} |`, x);
+    assert.equal(r.partial, false, x);
+    // No raw pipe or backslash inside a cell: every cell separator is one this converter wrote.
+    const body = r.markdown.split('\n')[2]!;
+    assert.equal(body.split('|').length, cells.length + 2, x);
+    assert.doesNotMatch(body, /\\/, x);
+    for (const cell of body.slice(2, -2).split(' | ')) assert.deepEqual(liveMarkup(cell), [], x);
+  }
+  // Outside a table, code is still a code span or a fence.
+  assert.equal(storageToMarkdown('<p><code>a\\|b</code></p>').markdown, '`a\\|b`');
+});
+
+test('storage: NUL and other C0 controls are dropped from text, attributes and CDATA; line breaks stay', () => {
+  const r = storageToMarkdown(
+    '<p>a&#1;b\u0000c\u0007d\te</p><pre>x&#x1f;y\u000bz\tw</pre><ac:structured-macro ac:name="code"><ac:plain-text-body><![CDATA[p\u0000q\r\nr]]></ac:plain-text-body></ac:structured-macro><p><a href="https://e.example/&#2;">l</a></p>',
+  );
+  assert.equal(r.markdown, 'abcd e\n\n```\nxyz\tw\n```\n\n```\npq\nr\n```\n\n[l](https://e.example/)');
+  assert.doesNotMatch(r.markdown, /[\u0000-\u0008\u000b-\u001f]/);
 });
 
 test('storage: an image placeholder cannot become a link reference definition (second review)', () => {

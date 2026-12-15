@@ -49,6 +49,10 @@ documentation was not reachable from the session that built this.
   list, quote, table, thematic break) are backslash-escaped. So text that decodes to `<script>`,
   `~~~` or `[x](javascript:...)` stays text: the only links, fences and tags in the output are the
   converter's own.
+  Inside a table cell (and inside link text) code is written the same way, as escaped plain text,
+  never as a code span or fence, and the cell writes `|` as `&#124;`: nothing raw reaches a cell, so
+  no backslash from a page can pair with a cell's pipe escape. NUL and other C0 control characters
+  (all but tab and line feed) are dropped from decoded text and CDATA.
   Storage format is used rather than `view` (which expands includes from other spaces) or the
   Atlassian document format (which would need a second converter of the same size), and because it
   names macros, so what was not understood can be detected.

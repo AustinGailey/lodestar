@@ -18,7 +18,7 @@
  *
  * Links are kept only for `http`, `https` and `mailto` hrefs; any other href (`javascript:`,
  * `data:`, a relative path, anything odd) keeps only its text. Page text is escaped (`escapeText`,
- * `escapeLineStart`) everywhere outside code, so text that reads as markup after entity decoding
+ * `escapeLineStart`) everywhere outside code (and code too inside a table cell or link text), so text that reads as markup after entity decoding
  * (`&lt;script&gt;`, `[x](javascript:...)`, `<javascript:...>`, `[x][1]`, `~~~`, `# x`, a bare URL)
  * stays literal text: the only links, fences and HTML-looking markup in the output are the ones this
  * converter writes itself.
@@ -76,7 +76,10 @@ const isSpace = (c: number) => c === 32 || c === 9 || c === 10 || c === 13;
  * they become `\n` too. Applied to every piece of text after its entities are decoded (`&#13;` is a CR).
  */
 const NEWLINES = /\r\n?|[\u2028\u2029]/g;
-const normalizeNewlines = (text: string) => text.replace(NEWLINES, '\n');
+/** C0 control characters other than tab and LF (CR is already LF here). They carry no text, and NUL above all should not reach a stored body. */
+const CONTROLS = /[\u0000-\u0008\u000b-\u001f]/g;
+/** Every line break as `\n` (see NEWLINES) and no C0 control character but tab and LF. */
+const normalizeNewlines = (text: string) => text.replace(NEWLINES, '\n').replace(CONTROLS, '');
 
 /** Decodes entities in one run of text. Bad entity syntax is malformed; a well-formed but unknown name is kept as written and marks the page partial. */
 function decode(raw: string, state: { partial: boolean }): string {
@@ -300,6 +303,13 @@ const bounded = (text: string): string => {
   return text;
 };
 
+/**
+ * Code text inside a table cell, written as literal plain text: `escapeText`, plus `*` and `_` as
+ * references so the code keeps its look. No code span or fence goes in a cell, so nothing in a cell
+ * is kept raw, and the cell's `|` escape (a reference too) never meets a backslash from page text.
+ */
+const cellCode = (text: string) => escapeText(text).replaceAll('*', '&#42;').replaceAll('_', '&#95;');
+
 /** A code span that its own text cannot close: the fence is longer than any run of backticks in it. */
 function codeSpan(text: string): string {
   if (!text) return '';
@@ -338,6 +348,12 @@ class Renderer {
   partial = false;
   /** More than zero while rendering a link's text: no code span and no link goes inside a link. */
   inLink = 0;
+  /**
+   * More than zero while rendering a table cell: code (inline, `pre`, code macros) is written as
+   * escaped plain text (`cellCode`), never as a code span or fence, so every character in a cell has
+   * passed through `escapeText` and the cell can escape `|` as `&#124;` with no backslash interplay.
+   */
+  inCell = 0;
 
   /** The parameter of a macro by name, as plain text. */
   param(macro: El, name: string): string | undefined {
@@ -398,6 +414,8 @@ class Renderer {
       // Inside link text, code is kept as plain text: a code span there can stop a renderer from
       // reading the link at all (marked, with a multi-backtick span after other text), and the
       // destination left behind as a bare URL would run on into whatever follows it.
+      // In a table cell, too: see `inCell`.
+      if (this.inCell) return cellCode(code);
       return this.inLink ? escapeText(code) : codeSpan(code);
     }
     if (t === 'br') return '\n';
@@ -461,7 +479,7 @@ class Renderer {
       case 'hr':
         return '---';
       case 'pre':
-        return codeBlock(rawText(el));
+        return this.inCell ? cellCode(oneLine(rawText(el))) : codeBlock(rawText(el));
       case 'blockquote': {
         const inner = this.blocks(el.children);
         return inner ? bounded(quote(inner)) : '';
@@ -524,7 +542,12 @@ class Renderer {
           continue;
         }
         if (cell.tag !== 'td' && cell.tag !== 'th') this.partial = true;
-        cells.push(oneLine(this.blocks(cell.children, '\n')).replaceAll('|', '\\|'));
+        // Every `|` as a reference, not `\|`: with no code kept raw in a cell (`inCell`), no page
+        // backslash can sit before it, and a reference has no backslash for a renderer to pair up.
+        this.inCell++;
+        const text = oneLine(this.blocks(cell.children, '\n'));
+        this.inCell--;
+        cells.push(text.replaceAll('|', '&#124;'));
       }
       if (!cells.length) continue;
       lines.push(`| ${cells.join(' | ')} |`);
@@ -564,6 +587,7 @@ class Renderer {
     if (CODE_MACROS.includes(name)) {
       const body = firstEl(el, 'ac:plain-text-body');
       const language = this.param(el, 'language') ?? '';
+      if (this.inCell) return cellCode(oneLine(body ? rawText(body) : ''));
       return codeBlock(body ? rawText(body) : '', /^[A-Za-z0-9_+#.-]{1,32}$/.test(language) ? language : '');
     }
     if (PANEL_MACROS.includes(name)) {
