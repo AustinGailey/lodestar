@@ -1,6 +1,8 @@
 /**
- * Platform adapters behind the one `ChannelAdapter` interface (read, publish, or both).
- * `mock` is built in and sends nothing; `linkedin` is built in and only reads (linkedin.ts). Anything else is a module inside the repo, written by the
+ * Platform adapters behind the one `ChannelAdapter` interface (read, publish, or both), and the
+ * one loader for a project's own adapter module, which the publishing pipeline uses too
+ * (src/publish/adapters.ts). `mock` is built in and sends nothing; `linkedin`, `instagram` and
+ * `facebook` are built in and only read. Anything else is a module inside the repo, written by the
  * project for its own account. Adapters are third-party code: what they return is sanitized, and
  * error messages may name environment variables, never their values.
  */
@@ -98,19 +100,28 @@ export function mockAdapter(config: AdapterConfig = { use: 'mock' }): ChannelAda
   };
 }
 
-const isModuleUse = (use: string) => use.startsWith('./') || use.startsWith('../') || /\.(mjs|js|ts)$/.test(use);
+/** Is this `use` a module path (as opposed to a built-in name)? The same rule for channels.yaml and `publish.adapters`. */
+export const isModuleUse = (use: string) => use.startsWith('./') || use.startsWith('../') || use.startsWith('/') || /\.(mjs|js|ts)$/.test(use);
 
 /** The real path of an adapter module. It must be an existing file inside the repo, symlinks resolved. */
 export function modulePath(repo: string, use: string): string {
   const root = realpathSync(repo);
+  const where = (p: string) => {
+    const rel = relative(root, p);
+    return rel === '' ? 'root' : rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? 'outside' : 'inside';
+  };
+  // Where it points is checked before whether it exists: nothing is said about files outside the repo.
+  const target = resolve(root, use);
+  const at = where(target);
+  if (at === 'outside') throw new Error(`adapter module "${use}" is outside the repo; it must be a file inside the repo`);
+  if (at === 'root') throw new Error(`adapter module "${use}" must be a file inside the repo`);
   let real: string;
   try {
-    real = realpathSync(resolve(root, use));
+    real = realpathSync(target);
   } catch {
     throw new Error(`adapter module "${use}" was not found in the repo`);
   }
-  const rel = relative(root, real);
-  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error(`adapter module "${use}" must be a file inside the repo`);
+  if (where(real) !== 'inside') throw new Error(`adapter module "${use}" points outside the repo; it must be a file inside the repo`);
   if (!statSync(real).isFile()) throw new Error(`adapter module "${use}" is not a file`);
   return real;
 }
@@ -125,9 +136,20 @@ function isAdapter(a: unknown): a is ChannelAdapter {
 }
 
 /**
- * The adapter a channel names, or null when it is not connected. A module's default export is a
- * ChannelAdapter, or a factory that is given the channel's AdapterConfig and returns one.
+ * A project's own adapter, for `channels check` and `posts run` alike. The module's default export
+ * is a ChannelAdapter, or a factory that is given the adapter's config entry and returns one.
  */
+export async function loadModuleAdapter(repo: string, config: AdapterConfig): Promise<ChannelAdapter> {
+  const mod = (await import(pathToFileURL(modulePath(repo, config.use)).href)) as { default?: unknown };
+  let made = mod.default;
+  if (typeof made === 'function') made = await (made as (c: AdapterConfig) => unknown)(config);
+  if (!isAdapter(made)) {
+    throw new Error(`adapter module "${config.use}" must default-export a ChannelAdapter (a name, and read or publish), or a factory that returns one`);
+  }
+  return made;
+}
+
+/** The adapter a channel names in channels.yaml, or null when it is not connected. */
 export async function loadChannelAdapter(repo: string, channel: Channel): Promise<ChannelAdapter | null> {
   const config = adapterConfigOf(channel);
   if (!config) return null;
@@ -136,11 +158,5 @@ export async function loadChannelAdapter(repo: string, channel: Channel): Promis
   if (config.use === 'instagram') return instagramAdapter(config);
   if (config.use === 'facebook') return facebookAdapter(config);
   if (!isModuleUse(config.use)) throw new Error(`unknown adapter "${config.use}"`);
-  const mod = (await import(pathToFileURL(modulePath(repo, config.use)).href)) as { default?: unknown };
-  let made = mod.default;
-  if (typeof made === 'function') made = await (made as (c: AdapterConfig) => unknown)(config);
-  if (!isAdapter(made)) {
-    throw new Error(`adapter module "${config.use}" must default-export a ChannelAdapter (a name, and read or publish), or a factory that returns one`);
-  }
-  return made;
+  return loadModuleAdapter(repo, config);
 }
