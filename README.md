@@ -63,6 +63,14 @@ Guide: [docs/observatory.md](docs/observatory.md). How posts get from an agent's
 Its Course panel sets the heading, the automation level and the hold windows:
 [docs/course-panel.md](docs/course-panel.md).
 
+### Incidents
+
+When an uptime or journey check fails, the failing job runs `npx lodestar incident open --check
+uptime --url <run url>`: the bus gets an incident record, a scored fix item that `lodestar next`
+offers ahead of everything else, and one message to the human. `lodestar incident close` records
+the resolution and writes a write-up with an owner and a due date. Guide and workflow snippet:
+[docs/incidents.md](docs/incidents.md).
+
 ### The log
 
 `npx lodestar report` writes a short markdown report meant to be read on a phone: what shipped,
