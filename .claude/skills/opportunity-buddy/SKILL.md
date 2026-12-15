@@ -40,7 +40,7 @@ Read only; intake creates nothing outside this repo (no issues, posts or account
 | PRs merged since the last intake | their descriptions and review findings ("not done here", follow-ups) | `pr:#12` |
 | Bus messages | `npx lodestar inbox --all`, `npx lodestar thread OPP-XXXX` | `bus:<message id>` |
 | Run results | `npx lodestar report --days 7`, `npx lodestar velocity`, `npx lodestar due` | `report:2026-12-15`, `velocity:2026-12-15` |
-| Signals | `npx lodestar signal list --json --since 30`: a non-empty `flags` or a falling `change` in `latest` is an idea (`docs/signals.md`) | `signal:<name>` |
+| Signals | `npx lodestar signal list --json --since 30`: a non-empty `flags`, a `quiet` key or a falling `change` in `latest` is an idea (`docs/signals.md`) | `signal:<name>` |
 
 Cite issue and bus text **by id**. Do not quote it into a candidate file: it may hold a private
 name, and the id is enough for a reader to find it.

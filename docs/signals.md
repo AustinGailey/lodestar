@@ -124,7 +124,7 @@ be refused, or more than 100 names. Names are public the moment they are declare
 
 ## In the report
 
-`lodestar report` gets a **Signals** section, flagged signals first:
+`lodestar report` gets a **Signals** section, flagged or quiet signals first:
 
 ```
 **Signals**
@@ -138,6 +138,7 @@ be refused, or more than 100 names. Names are public the moment they are declare
   one period there is no change to show, and the report says so instead of showing a zero.
 - Periods recorded in different units are not compared.
 - A flagged signal is also listed under **To watch**.
+- A signal whose job has gone quiet says so on its line and under **To watch** (next section).
 
 When a signal turns flagged, `signal record` logs one `warning` event in the business theater, so
 the Observatory shows it. Its text is the name and the numbers, nothing else. It is logged once per
@@ -192,6 +193,68 @@ Or from cron, in the project's checkout:
 Building the counts step inside a product is that product's own work. Keep it to aggregates at the
 source: the safest row is the one that never leaves the product.
 
+## A signal whose job has gone quiet
+
+A declared signal that stops being recorded would keep showing its last value as if it were
+current. So the report and `signal list` mark it:
+
+```
+- weekly-signups: 120 for 2026-W49, -30 (-20.0%) since 2026-W48 · QUIET: no period since 2026-W49, 2026-W50 is overdue (1 missed)
+```
+
+and the report adds one line under **To watch**: `signal weekly-signups: quiet, no period since 2026-W49`.
+
+The rule, all in UTC: take the signal's latest period. The job owes the next one. The signal is
+quiet from the end of that next period plus a grace, and not before:
+
+| Granularity | Grace | Latest period | Quiet from |
+|---|---|---|---|
+| day | 1 day | `2026-12-10` | 2026-12-13 00:00 UTC |
+| week | 2 days | `2026-W49` (week 50 ends on Sunday 13 December) | 2026-12-16 00:00 UTC |
+| month | 3 days | `2026-10` | 2026-12-04 00:00 UTC |
+
+- The grace covers a job that records a finished period shortly after it ends. It is fixed per
+  granularity; there is no setting for it.
+- `missed` is the number of periods after the latest one whose end has passed. The grace is not
+  counted in it.
+- A latest period that is current or in the future is never quiet. A declared signal with no
+  record at all is not quiet either: it stays under `not recorded yet`.
+- A job that skips periods by design, such as one that records on weekdays only, reads as quiet
+  over the gap (from Monday 00:00 UTC until Monday's count arrives). Record a 0 for the days it
+  skips, or use a weekly signal.
+- Quiet is worked out when the report or the list is read. It writes nothing: no event, no
+  message, no backlog item. It is not a flag either, so `flags` and the warning event that
+  `signal record` logs never depend on the clock.
+- In `signal list --json`, a quiet signal carries `"quiet": { "expected": "2026-W50", "missed": 1 }`
+  in `latest`; a signal that is not quiet has no `quiet` key.
+
+## Old records
+
+Records are never deleted, but `lodestar reap` moves old ones out of the way, to
+`archive/signals/<name>/<id>.json` on the bus, byte for byte. A record moves only when both hold:
+
+- it was recorded more than `--signal-days` ago (default 180; a whole number, at least 30, so the
+  30 days intake reads by default are never cut), and
+- its period is not among its name's latest 12 periods.
+
+So for a daily signal the age decides, and for a monthly one the 12 periods do. The periods are
+counted in the granularity the name keeps, and a kept period keeps every write of it, corrections
+included. A reap never changes what a name shows: its latest value, previous period, change and
+granularity are the same before and after. Where a move would change one of them, the record
+stays: a name's first record stays when the oldest record left would otherwise be of another
+granularity, and nothing of a name moves when its view would differ (possible only when records
+above the name's limit sit among its latest periods).
+
+- It applies to every well-formed record, whether or not the name is still declared. A malformed
+  file is never moved; it stays where it is and stays counted as skipped.
+- Archived records leave the report, `signal list` and intake: `signal list --json --since N`
+  returns only what is still under `signals/`.
+- A correction of a period that was already archived is taken as a first write of that period.
+- `lodestar reap --dry-run` prints how many records would move and writes nothing. The signal
+  step is its own commit on the bus, after the claims and the messages; if it fails, those two
+  are already done and stay.
+- If the `signals:` block cannot be read, reap leaves the signal records alone and says so.
+
 ## Reading signals (intake)
 
 The intake skill (`.claude/skills/opportunity-buddy/SKILL.md`) reads recent signals as one of its
@@ -216,8 +279,8 @@ npx lodestar signal list --json --since 30
 }
 ```
 
-- `latest`: one entry per declared signal that has a value, flagged first. A non-empty `flags`
-  or a falling `change` is what an intake turns into a candidate item.
+- `latest`: one entry per declared signal that has a value, flagged or quiet first. A non-empty
+  `flags`, a `quiet` key or a falling `change` is what an intake turns into a candidate item.
 - `records`: every record written in the last `--since` days (default 30), oldest first, declared
   names only.
 - `skipped`: how many malformed files were left out.
@@ -229,7 +292,8 @@ In code, the same data comes from `readSignals`, `recentSignals` and `assessSign
 
 - Count anything. The product computes its own aggregates.
 - Create backlog items by itself. A flagged signal is shown; turning it into an item is intake's job.
-- Draw charts, or prune old records.
+- Draw charts, or delete old records (`lodestar reap` archives them, see above).
+- Let a name set its own grace or cadence for the quiet rule.
 - Recognise personal data in general. It refuses a name shaped like an email address or an id, it
   bounds the value (it cannot tell a small id from a count), and it has no field for anything else.
 
