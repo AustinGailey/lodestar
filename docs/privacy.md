@@ -60,14 +60,15 @@ messages, and its title and description, which become the squash commit) and on 
 `main`. To turn it on, add the list as a repository secret named `LODESTAR_PRIVATE_NAMES`
 (Settings, Secrets and variables, Actions). Until the secret exists the job passes with a note.
 
-Pull requests are checked by the checker on `main`, not by the pull request's own code: the
-pull request is checked out as data, nothing in it is installed or run, and the checker never
-uses it as its working directory. The workflow takes effect once it is on `main`.
+The secret reaches pull requests from branches of the repository itself, which is where agents
+and collaborators work. GitHub does not pass secrets to a pull request from a fork, so that run
+checks nothing and passes; the push to `main` after it merges is checked, so read a fork's
+diff for names before you merge it. The workflow uses the plain `pull_request` trigger because
+GitHub blocks `pull_request_target` on public repositories by default.
 
-A pull request from a fork is told how many places hold a name but not where. Otherwise anyone
-could open a pull request with a list of guesses and read off which ones are on your list. The
-count alone still confirms that at least one guess was right, so treat the list as hard to
-guess, not secret from a determined guesser.
+The checker comes from `main` and reads the pull request as data, so a pull request cannot
+break its own check by accident. Anyone who can push a branch to the repository can already
+change the workflow, so treat the list as something collaborators could read.
 
 ## For agents
 
