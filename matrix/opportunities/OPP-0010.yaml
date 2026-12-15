@@ -23,6 +23,7 @@ acceptance:
 actuals:
   effort: 5
   completed_at: 2026-12-15T05:45:00Z
+  pr: https://github.com/AustinGailey/lodestar/pull/18
   notes: "Sprint files (`matrix/sprints/SPRINT-NN.yaml`: start, end, goal, items; `draft` or
     `accepted`) and `lodestar sprint draft|accept|burndown`. The burndown reads each item's
     estimate and finish day from git at one commit (the first-parent commit that set the file to
