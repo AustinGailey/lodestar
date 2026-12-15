@@ -351,7 +351,7 @@ test('report --index: a project whose bus or settings cannot be read is named by
     git(dir, ['init', '--quiet', '-b', 'main']);
     // An origin that cannot be read: git's error quotes it.
     git(dir, ['remote', 'add', 'origin', secretRemote]);
-    writeFileSync(join(dir, 'matrix', 'opportunities', `${id}.yaml`), JSON.stringify(opp(id, { title: `Work in ${name}`, status: 'selected' })));
+    writeFileSync(join(dir, 'matrix', 'opportunities', `${id}.yaml`), JSON.stringify(opp(id, { title: `Work in ${name}`, status: 'selected', rationale: { value: 'a reason', time_criticality: 'a reason', risk_reduction: 'a reason', feasibility: 'a reason', effort: 'a reason' } })));
     return dir;
   };
   const alpha = checkout('alpha', 'OPP-0001');

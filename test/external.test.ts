@@ -33,6 +33,7 @@ const item = (id: string, over: Record<string, unknown> = {}) => ({
   summary: 'An example.',
   source: ['test'],
   scores: { value: 5, time_criticality: 5, risk_reduction: 5, feasibility: 8, effort: 3 },
+  rationale: { value: 'a reason', time_criticality: 'a reason', risk_reduction: 'a reason', feasibility: 'a reason', effort: 'a reason' },
   agent_mode: 'autonomous',
   acceptance: ['it works'],
   ...over,

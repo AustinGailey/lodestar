@@ -1,0 +1,20 @@
+id: OPP-0077
+title: Write the missing score rationale for the nine legacy open items
+type: skill
+pillar: risks-opportunities
+status: candidate
+summary: "Nine open items scored before the rationale rule (OPP-0008) lack a
+  reason for each score and are exempt through matrix/rationale-legacy.yaml:
+  OPP-0009, 0010, 0014, 0016, 0018, 0019, 0020, 0021, 0022. Dig into each (code
+  it touches, similar items, velocity, its thread), write a rationale for all
+  five scores, and remove its id from the list until the list is empty and the
+  file is deleted. OPP-0019 is human-led: ask the human for its rationale by a
+  question on the bus and record the answer; no agent writes it. Scores change
+  only where the digging shows one is wrong, and that goes to the human as a
+  question first. No rationale is written for done items."
+source:
+  - OPP-0008
+depends_on:
+  - OPP-0008
+agent_mode: agent+review
+acceptance: []
