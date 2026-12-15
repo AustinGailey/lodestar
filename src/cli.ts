@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join, resolve as resolvePath } from 'node:path';
@@ -62,8 +62,8 @@ import { DB_HELP, dbCommand } from './db/cli.ts';
 import { DISCOVER_HELP, discoverCommand } from './discovery/cli.ts';
 import { DOCS_HELP, docsCommand } from './docs/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS, DEFAULT_SIGNAL_DAYS, MIN_SIGNAL_DAYS, KEEP_PERIODS } from './bus/reaper.ts';
-import { effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
-import { dispatchPass, resetSlot } from './dispatch/dispatch.ts';
+import { dispatchState, effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
+import { dispatchPass, passLine, resetSlot } from './dispatch/dispatch.ts';
 import { DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher } from './dispatch/launcher.ts';
 import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, planVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
 
@@ -145,6 +145,8 @@ Dispatch (docs/dispatch.md): start a builder session per ready item, up to dispa
   dispatch [--limit N] [--dry-run] [--json]   One pass: launch sessions for what \`next\` offers while there is room.
                                    Off until max_agents is above 0, and a dry run until ${'`LODESTAR_DISPATCH_CMD`'} names
                                    a launch command. --limit lowers the limit for this pass, never raises it
+                                   --summary-line ends with one line of counts and item ids for a scheduler (exit 1 if a launch failed)
+  dispatch enabled                 Read-only: \`on\` or \`off\` and why, from lodestar.yaml alone (no bus, no identity)
   dispatch reset OPP               Human only. Let dispatch try an item again after its sessions failed to claim it
 
 Observatory (the live 3D star chart of agents, gates and comms; \`warroom\` is an alias)
@@ -626,6 +628,7 @@ async function main(argv: string[]) {
       steal: { type: 'boolean' },
       'for-human': { type: 'boolean' },
       'dry-run': { type: 'boolean' },
+      'summary-line': { type: 'boolean' },
       force: { type: 'boolean' },
       to: { type: 'string' },
       kind: { type: 'string' },
@@ -1362,12 +1365,18 @@ async function main(argv: string[]) {
     }
 
     case 'dispatch': {
+      if (positionals[0] === 'enabled') {
+        // lodestar.yaml only: no bus, no identity, nothing started. A scheduler asks this first.
+        if (positionals.length > 1) fail('dispatch enabled takes no arguments');
+        const state = dispatchState(repo);
+        return console.log(`${state.on ? 'on' : 'off'}: ${state.reason}`);
+      }
       const agent = requireAgent(repo);
       if (positionals[0] === 'reset') {
         const oppId = positionals[1] ?? fail('dispatch reset requires an opportunity id');
         return console.log(resetSlot(repo, agent, oppId) ? `${oppId}: dispatch may launch for it again` : `${oppId}: nothing to reset`);
       }
-      if (positionals.length) fail(`unknown dispatch subcommand "${positionals[0]}" (dispatch takes no arguments, or \`reset OPP\`)`);
+      if (positionals.length) fail(`unknown dispatch subcommand "${positionals[0]}" (dispatch takes no arguments, \`enabled\`, or \`reset OPP\`)`);
       let config;
       const lower = flags.limit === undefined ? undefined : Number(flags.limit);
       try {
@@ -1381,9 +1390,20 @@ async function main(argv: string[]) {
       const r = await dispatchPass(repo, agent, launcher, { config, opps, closed: closedOnMain(repo), limit: lower, external: externalOf(repo, opps, flags.index) });
       const { plan } = r;
       if (flags.json) {
-        return console.log(JSON.stringify({ ...r, plan: { ...plan, launches: plan.launches.map((l) => ({ opp: l.opp.id, via: l.via })) } }, null, 2));
+        return console.log(JSON.stringify({ ...r, failed: r.failed.map(({ opp }) => ({ opp })), plan: { ...plan, launches: plan.launches.map((l) => ({ opp: l.opp.id, via: l.via })) } }, null, 2));
       }
-      if (plan.blocked) return console.log(`${plan.blocked}. Nothing launched.`);
+      // A scheduler's one line (docs/dispatch.md, "Running it on a timer"): last on stdout, and in the run summary on GitHub.
+      const summarize = () => {
+        if (!flags['summary-line']) return;
+        const line = passLine(r);
+        console.log(line);
+        if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
+        if (r.failed.length) process.exitCode = 1;
+      };
+      if (plan.blocked) {
+        console.log(`${plan.blocked}. Nothing launched.`);
+        return summarize();
+      }
       console.log(
         `dispatch: limit ${plan.limit}, ${plan.live.claims + plan.live.starting} live (${plan.live.claims} claimed, ${plan.live.starting} starting), ` +
           `${plan.launchedToday} of ${plan.maxPerDay} launches in the last 24h, room for ${plan.room}`,
@@ -1391,11 +1411,12 @@ async function main(argv: string[]) {
       if (r.dryRun) console.log(`dry run${flags['dry-run'] ? '' : ` (no launch command: ${DISPATCH_CMD_ENV} is not set)`}: nothing is started and nothing is recorded`);
       for (const f of r.freed) console.log(`freed ${f.opp}: ${f.agent} did not claim it in time (failed start ${f.failures})`);
       for (const l of r.launched) console.log(`${r.dryRun ? 'would launch' : 'launched'} ${l.agentId} for ${l.opp} (${l.via})${r.dryRun ? '' : ` ${l.sessionRef}`}`);
-      for (const f of r.failed) console.error(`failed to start a session for ${f.opp}: ${f.error}`);
+      // The launcher's error is not echoed: it may hold paths or names. The launch command logs its own failures.
+      for (const f of r.failed) console.error(`failed to start a session for ${f.opp}: the launch command did not start (its error is not shown)`);
       const tried = new Set([...r.launched, ...r.failed].map((x) => x.opp));
       for (const w of plan.waiting) if (!tried.has(w.opp)) console.log(`WAIT ${w.opp}: ${w.reason}`);
       if (!r.launched.length && !r.failed.length && !plan.waiting.length) console.log('Nothing ready and unclaimed to launch for.');
-      return;
+      return summarize();
     }
 
     case 'heartbeat': {
