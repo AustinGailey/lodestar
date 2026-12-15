@@ -54,6 +54,7 @@ import { SIGNALS_HELP, signalCommand } from './signals/cli.ts';
 import { loadSignalsConfig } from './signals/config.ts';
 import { SignalRefused } from './signals/signals.ts';
 import { DB_HELP, dbCommand } from './db/cli.ts';
+import { DOCS_HELP, docsCommand } from './docs/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS } from './bus/reaper.ts';
 import { effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
 import { dispatchPass, resetSlot } from './dispatch/dispatch.ts';
@@ -186,6 +187,8 @@ Spend (docs/autonomy.md): what the runs cost, and the weekly cap that pauses pic
 ${PRIVACY_HELP}
 
 ${DB_HELP}
+
+${DOCS_HELP}
 
 Issues sync (one-way: the matrix is canonical; needs GITHUB_TOKEN, GITHUB_REPOSITORY)
   issues sync [--dry-run]          Mirror scored/selected items to GitHub Issues; close done/rejected ones
@@ -655,6 +658,9 @@ async function main(argv: string[]) {
       'count-only': { type: 'boolean' },
       embedded: { type: 'boolean' },
       'data-dir': { type: 'string' },
+      root: { type: 'string' },
+      'stale-days': { type: 'string' },
+      overlap: { type: 'string' },
       weeks: { type: 'string' },
       estimate: { type: 'string' },
       period: { type: 'string' },
@@ -682,6 +688,8 @@ async function main(argv: string[]) {
     // The parser's own message quotes the argument it did not know. For a signal that argument may
     // be the very text that must stay out of a public job log, so it is not repeated.
     if (command === 'signal') fail('signal: an argument was not recognised. A signal has a name, a period, a value and an optional unit, and nothing else (docs/signals.md)');
+    // The same for docs: what was mistyped may be a token pasted in the wrong place.
+    if (command === 'docs') fail('docs: an argument was not recognised (docs/docs-connector.md). What was passed is not repeated here');
     throw e;
   }
   const { values: flags, positionals } = parsed;
@@ -1620,6 +1628,10 @@ async function main(argv: string[]) {
 
     case 'db':
       process.exitCode = await dbCommand(repo, positionals[0], flags);
+      return;
+
+    case 'docs':
+      process.exitCode = await docsCommand(repo, positionals[0], flags);
       return;
 
     case 'issues': {
