@@ -3,7 +3,7 @@ title: A human's claim is stale to next, claim --steal and the log's stale-claim
   warning, but never to the reaper
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: "From the plan review of OPP-0072. The reaper never treats a claim held
   by a human identity as stale (src/bus/reaper.ts planClaims: people do not
   heartbeat). Three other readers use isStale alone: nextReady
@@ -16,7 +16,16 @@ source:
   - OPP-0072
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - A claim held by a human identity is never treated as stale by next, claim
+    --steal, dispatch (plan and slots), the report's warning and in-progress
+    list, the CLI's next/status markers, graph, or the reaper; an agent's claim
+    behaves exactly as today.
+  - claim --steal of a human's claim exits non-zero, changes nothing on the bus,
+    and says to ask the holder to release it.
+  - One helper decides staleness with the human set as a required argument;
+    tests cover each reader listed.
+  - Decision 0043 records the rule.
 scores:
   value: 4
   time_criticality: 3
@@ -42,3 +51,8 @@ rationale:
     check dispatch/plan.ts and graph.ts), a decision note, tests per reader.
     Confidence medium. Evidence: src/matrix/next.ts, src/bus/claims.ts,
     src/dispatch/plan.ts, src/matrix/graph.ts, OPP-0072."
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: PR_URL
+  notes: "isStaleFor(claim, humans, now) in src/bus/claims.ts, humans required; claim() refuses a human's claim with or without --steal, reading humansOf from its own transaction view, with a message that names neither --steal nor release --force. next, dispatch plan and sweep, the report (incident line, stale warning, in-progress, next up), status/rank/graph markers, score's question holder, the Course panel picks and the reaper all use it. Decision 0043; one line in docs/collaboration.md and docs/incidents.md. Tests in test/human-claims.test.ts (CLI exit and unchanged bus tip included). Candidates filed: OPP-0104 (release --force of a human's claim needs a human), OPP-0105 (Observatory), OPP-0106 (Matrix dashboard). Plan approved with seven conditions; all met."

@@ -8,7 +8,7 @@
  */
 import { fetchBus, transact, type BusView, type Change } from './bus.ts';
 import { identityOf, type Agent } from './agents.ts';
-import { claimPath, isStale, listClaims, skippedClaimItems, UNREADABLE_HOLDER, type Claim } from './claims.ts';
+import { claimPath, isStaleFor, listClaims, skippedClaimItems, UNREADABLE_HOLDER, type Claim } from './claims.ts';
 import { listIncidents, type Incident } from './incidents.ts';
 import { listMessages, newMessage, parseMessage, type Message } from './messages.ts';
 import { newEvent } from './events.ts';
@@ -68,8 +68,8 @@ export function planClaims(
 ): ClaimPlan {
   const plan: ClaimPlan = { warn: [], release: [], keptForHuman: [] };
   for (const c of claims) {
-    // People don't heartbeat; a claim a human holds is theirs until they release it.
-    if (!isStale(c, now) || humans.has(c.agent)) continue;
+    // People don't heartbeat; a claim a human holds is theirs until they release it (decision 0043).
+    if (!isStaleFor(c, humans, now)) continue;
     const warned = lastWarning(messages, c);
     if (!warned) plan.warn.push(c);
     else if (c.humanDecision) plan.keptForHuman.push(c);

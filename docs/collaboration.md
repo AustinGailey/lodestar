@@ -53,6 +53,9 @@ conflict with each other. They only cost a retry.
 ## Claims and liveness
 - A claim is live while its `heartbeatAt` is within `LODESTAR_CLAIM_TTL_HOURS` (default 24).
 - A stale claim can be taken with `claim --steal` after messaging the holder.
+- A claim held by a human identity is never stale (decision 0043): people do not heartbeat, so
+  `next` never offers its item, dispatch never launches on it, and `claim` refuses it even with
+  `--steal`. Ask the person to release it.
 - Re-claiming something you already hold is just a heartbeat.
 
 ## Messages

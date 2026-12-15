@@ -1,4 +1,4 @@
-import { isStale, type Claim } from '../bus/claims.ts';
+import { isStaleFor, type Claim } from '../bus/claims.ts';
 import { readiness, wsjf } from './score.ts';
 import { PILLARS, type Opportunity } from './schema.ts';
 
@@ -31,6 +31,8 @@ export interface GraphOptions {
   /** Draw every item, finished and rejected ones too. Default: open items, plus the items they depend on. */
   includeClosed?: boolean;
   now?: number;
+  /** The human identities (`humansOf`): a claim one of them holds is never drawn stale (decision 0043). */
+  humans?: ReadonlySet<string>;
 }
 
 const nodeId = (id: string) => id.replace(/[^A-Za-z0-9]/g, '_');
@@ -74,7 +76,7 @@ export interface Graph {
  * the closed items they depend on so that every arrow has both ends. Pure; `renderGraph` and the
  * Matrix dashboard both draw from it.
  */
-export function buildGraph(opps: Opportunity[], claims: Claim[] = [], { includeClosed = false, now = Date.now() }: GraphOptions = {}): Graph {
+export function buildGraph(opps: Opportunity[], claims: Claim[] = [], { includeClosed = false, now = Date.now(), humans = new Set<string>() }: GraphOptions = {}): Graph {
   const all = new Map(opps.map((o) => [o.id, o]));
   const held = new Map(claims.map((c) => [c.opp, c]));
   const isOpen = (o: Opportunity) => o.status !== 'done' && o.status !== 'rejected';
@@ -86,7 +88,7 @@ export function buildGraph(opps: Opportunity[], claims: Claim[] = [], { includeC
 
   const nodes = sorted.map((o): GraphNode => {
     const claim = isOpen(o) ? held.get(o.id) : undefined;
-    return { opp: o, ...(claim ? { claim } : {}), stale: claim ? isStale(claim, now) : false, blocked: isOpen(o) && readiness(o, all).blockedBy.length > 0, wsjf: wsjf(o) };
+    return { opp: o, ...(claim ? { claim } : {}), stale: claim ? isStaleFor(claim, humans, now) : false, blocked: isOpen(o) && readiness(o, all).blockedBy.length > 0, wsjf: wsjf(o) };
   });
   const edges: GraphEdge[] = [];
   for (const o of sorted) {

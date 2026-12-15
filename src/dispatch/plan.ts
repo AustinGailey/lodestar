@@ -10,7 +10,7 @@
  */
 import type { Agent } from '../bus/agents.ts';
 import type { BusView } from '../bus/bus.ts';
-import { isStale, unnamedClaimRefusal, UNREADABLE_HOLDER, type Claim } from '../bus/claims.ts';
+import { isStaleFor, unnamedClaimRefusal, UNREADABLE_HOLDER, type Claim } from '../bus/claims.ts';
 import type { OpsEvent } from '../bus/events.ts';
 import type { Message } from '../bus/messages.ts';
 import { pickupVerdict, type SpendStatus } from '../bus/spend.ts';
@@ -121,7 +121,7 @@ export interface DispatchPlan {
 export function planDispatch(input: DispatchInput): DispatchPlan {
   const { opps, claims, slots, events, messages, policy, heading, humans, config, closed = new Set<string>(), now = Date.now() } = input;
   const limit = effectiveLimit(config, input.limit);
-  const liveClaims = claims.filter((c) => !isStale(c, now));
+  const liveClaims = claims.filter((c) => !isStaleFor(c, humans, now));
   const claimed = new Set(liveClaims.map((c) => c.opp));
   const counted = input.unreadable ? liveClaims.filter((c) => c.agent !== UNREADABLE_HOLDER).length + input.unreadable.length : liveClaims.length;
   const slotOf = new Map(slots.map((s) => [s.opp, s]));
@@ -151,7 +151,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
     return plan;
   }
 
-  const offered = nextReady(opps, claims, { limit: Infinity, now, selectAuto: policy.checks.select === 'auto', heading, external: input.external });
+  const offered = nextReady(opps, claims, { limit: Infinity, now, selectAuto: policy.checks.select === 'auto', heading, external: input.external, humans });
   for (const next of offered) {
     const id = next.opp.id;
     const slot = slotOf.get(id);

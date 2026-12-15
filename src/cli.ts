@@ -7,7 +7,7 @@ import YAML from 'yaml';
 import { git, repoRoot } from './git.ts';
 import { BUS_BRANCH, BusConflict, fetchBus, transact, type BusView } from './bus/bus.ts';
 import { agentPath, ensureRegistered, hello, humansOf, identityOf, reviewersOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
-import { branchFor, claim, claimPath, claimRefusal, claimsHeld, heartbeat, unnamedClaimRefusal, isStale, listClaims, release, type Claim } from './bus/claims.ts';
+import { branchFor, claim, claimPath, claimRefusal, claimsHeld, heartbeat, unnamedClaimRefusal, isStaleFor, listClaims, release, type Claim } from './bus/claims.ts';
 import { inbox, listMessages, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
@@ -289,6 +289,20 @@ function sprintForDashboard(repo: string, wanted: string | undefined, asOf: stri
   } catch (e) {
     if (e instanceof HistoryError) return { note: 'The sprint history could not be read from git, so no burndown is shown.' };
     throw e;
+  }
+}
+
+/**
+ * The human identities for a display-only stale mark (`status`, `rank`, `graph`). Those lists
+ * answer even while an unreadable presence record hides who is a human: the mark then falls back
+ * to the heartbeat alone, and a warning says so.
+ */
+function humansForMarks(view: BusView | null): Set<string> {
+  try {
+    return humansOf(view);
+  } catch (e) {
+    console.error(`warning: stale marks go by heartbeat alone, a human's claim may show as stale (${(e as Error).message.split('\n')[0]})`);
+    return new Set();
   }
 }
 
@@ -835,18 +849,19 @@ async function main(argv: string[]) {
       const ranked = rank(opps, { includeClosed: flags.all, external });
       const view = tryBus(repo);
       const claims = new Map((view ? listClaims(view) : []).map((c) => [c.opp, c]));
+      const humans = humansForMarks(view);
       const rows = [['ID', 'WSJF', 'STATUS', 'READY', 'MODE', 'CLAIM', 'TITLE']];
       for (const r of ranked) {
         const c = claims.get(r.opp.id);
         const ready = r.readiness.ready ? 'yes' : r.readiness.blockedBy.length ? `blocked:${r.readiness.blockedBy.map((d) => blockLabel(d, external)).join(',')}` : `no:${r.readiness.reason}`;
-        rows.push([r.opp.id, r.wsjf?.toFixed(2) ?? '-', r.opp.status, ready, r.opp.agent_mode, c ? `${c.agent}${isStale(c) ? ' (stale)' : ''}` : '', r.opp.title]);
+        rows.push([r.opp.id, r.wsjf?.toFixed(2) ?? '-', r.opp.status, ready, r.opp.agent_mode, c ? `${c.agent}${isStaleFor(c, humans) ? ' (stale)' : ''}` : '', r.opp.title]);
       }
       return console.log(table(rows));
     }
 
     case 'graph': {
       const view = tryBus(repo);
-      return process.stdout.write(renderGraph(matrixOrDie(repo), view ? listClaims(view) : [], { includeClosed: flags.all }));
+      return process.stdout.write(renderGraph(matrixOrDie(repo), view ? listClaims(view) : [], { includeClosed: flags.all, humans: humansForMarks(view) }));
     }
 
     case 'dashboard': {
@@ -897,7 +912,7 @@ async function main(argv: string[]) {
       const held = claimsHeld(view);
       const unnamed = unnamedClaimRefusal(held.unnamed);
       if (unnamed) return console.log(`HELD: nothing is offered. ${unnamed}.`);
-      const ready = nextReady(opps, held.claims, { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index) });
+      const ready = nextReady(opps, held.claims, { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index), humans });
       if (selectAuto) console.log(describeHeading(current));
       if (!ready.length) {
         if (flags.any) return console.log('Nothing ready and unclaimed.');
@@ -1194,7 +1209,7 @@ async function main(argv: string[]) {
         const questions = decision.uncertain.map((u) => ({ dimension: u.dimension, body: questionText(id, proposal, u) }));
         if (!questions.every((q) => clean(q.body))) fail('a question would hold a name from the private list; nothing was posted. Reword the proposal (`lodestar privacy check --stdin`)');
         // To whoever holds the item, else to the human. A human-led item is never claimed by an agent, so it goes to the human.
-        const holder = opp.agent_mode === 'human-led' ? undefined : claims.find((c) => c.opp === id && !isStale(c))?.agent;
+        const holder = opp.agent_mode === 'human-led' ? undefined : claims.find((c) => c.opp === id && !isStaleFor(c, humansOf(view)))?.agent;
         const to = [holder ?? 'human'];
         const drafts = questions.map((q) => ({ ...q, ...newMessage(agent.id, { to, kind: 'question', opp: id, body: q.body }) }));
         let asked = drafts.filter((d) => !openQuestions(thread(view, id), id).has(d.dimension));
@@ -1318,7 +1333,8 @@ async function main(argv: string[]) {
       const agents = listAgents(view).sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
       console.log(`AGENTS\n${agents.length ? table([['ID', 'ROLE', 'LAST SEEN', 'NOTE'], ...agents.map((a) => [a.id + (a.id === me?.id ? ' *' : ''), a.role, ago(a.lastSeenAt), a.note ?? ''])]) : '(none)'}\n`);
       const claims = listClaims(view);
-      console.log(`CLAIMS\n${claims.length ? table([['OPP', 'AGENT', 'HEARTBEAT', 'BRANCH', 'NOTE'], ...claims.map((c: Claim) => [c.opp, c.agent, ago(c.heartbeatAt) + (isStale(c) ? ' STALE' : ''), c.branch, (c.humanDecision ? `[for human: ${c.humanDecision}] ` : '') + (c.note ?? '')])]) : '(none)'}\n`);
+      const humans = humansForMarks(view);
+      console.log(`CLAIMS\n${claims.length ? table([['OPP', 'AGENT', 'HEARTBEAT', 'BRANCH', 'NOTE'], ...claims.map((c: Claim) => [c.opp, c.agent, ago(c.heartbeatAt) + (isStaleFor(c, humans) ? ' STALE' : ''), c.branch, (c.humanDecision ? `[for human: ${c.humanDecision}] ` : '') + (c.note ?? '')])]) : '(none)'}\n`);
       if (me) console.log(`UNREAD for ${me.id}: ${inbox(view, me).length}`);
       return;
     }

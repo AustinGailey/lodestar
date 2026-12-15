@@ -1,0 +1,15 @@
+id: OPP-0104
+title: release --force of a human's claim needs a human
+type: build
+pillar: security-stability
+status: candidate
+summary: From OPP-0090 (decision 0043). A human's claim is never stale and claim
+  --steal cannot take it, but lodestar release OPP-X --force by any agent still
+  deletes it (src/bus/claims.ts release). Make release --force of a claim held
+  by a human identity need a human (or a human's order), and say so in the
+  refusal.
+source:
+  - OPP-0090
+depends_on: []
+agent_mode: agent+review
+acceptance: []
