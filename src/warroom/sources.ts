@@ -241,7 +241,7 @@ export async function readLive(repo: string, me: Agent | null, { reliability = t
     spend: view ? spendRecords(view, warnings) : [],
     posts: view ? listPosts(view) : [],
     channels: channelViews(registry.channels, view ? listSnapshots(view) : [], now),
-    signals: view && signals.size ? assessSignals(listSignals(view), signals) : [],
+    signals: view && signals.size ? assessSignals(listSignals(view), signals, now) : [],
     prs: view ? await readPrs(repo, view, done, warnings) : [],
     apps: reliability ? await readApps(repo, warnings) : [],
     warnings,

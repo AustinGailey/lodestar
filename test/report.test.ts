@@ -258,6 +258,24 @@ test('report: signals get their own section with the latest value and the change
   assert.doesNotMatch(renderReport([buildReport(input(), resolve({ level: 'guided' }, 'file'), HUMANS)]), /Signals/, 'no signals, no section');
 });
 
+test('report: a quiet signal is marked in its section and is one line to watch, beside a flag when it has both', () => {
+  const signals: NonNullable<WarInput['signals']> = [
+    { name: 'weekly-signups', period: '2026-W40', value: 15, at: hoursAgo(1500), flags: ['below the minimum of 20'], quiet: { expected: '2026-W41', missed: 9 } },
+    { name: 'active-accounts', period: '2026-10', value: 40, at: hoursAgo(900), flags: [], quiet: { expected: '2026-11', missed: 1 } },
+    { name: 'checkout-wait', period: '2026-W50', value: 4.5, unit: 'minutes', at: hoursAgo(3), flags: [] },
+  ];
+  const r = buildReport(input({ signals }), resolve({ level: 'guided' }, 'file'), HUMANS, { days: 1 });
+  assert.deepEqual(r.trouble, [
+    { severity: 'warning', title: 'signal weekly-signups: 15 for 2026-W40, below the minimum of 20' },
+    { severity: 'warning', title: 'signal weekly-signups: quiet, no period since 2026-W40' },
+    { severity: 'warning', title: 'signal active-accounts: quiet, no period since 2026-10' },
+  ]);
+  const text = renderReport([r]);
+  assert.match(text, /\*\*Signals\*\*\n- weekly-signups: 15 for 2026-W40, no earlier period to compare · FLAGGED: below the minimum of 20 · QUIET: no period since 2026-W40, 2026-W41 is overdue \(9 missed\)\n- active-accounts: 40 for 2026-10, no earlier period to compare · QUIET: no period since 2026-10, 2026-11 is overdue \(1 missed\)\n- checkout-wait: 4\.5 minutes for 2026-W50, no earlier period to compare\n/);
+  assert.match(text, /- warning: signal active-accounts: quiet, no period since 2026-10\n/);
+  assert.doesNotMatch(text, /signal checkout-wait/);
+});
+
 test('report --index: the project list comes from the portfolio index; entries with no local path are named as skipped', () => {
   const cli = fileURLToPath(new URL('../bin/lodestar.mjs', import.meta.url));
   const tmp = (name: string) => mkdtempSync(join(tmpdir(), `lodestar-report-${name}-`));
