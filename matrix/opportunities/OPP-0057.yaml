@@ -64,7 +64,7 @@ rationale:
 actuals:
   effort: 8
   completed_at: '2026-12-15'
-  pr: PR_URL_PLACEHOLDER
+  pr: https://github.com/AustinGailey/lodestar/pull/28
   notes: "The gate is Python (reliability/lodestar/gate.py), so the process-group kill is start_new_session plus
     killpg, not a Node detached spawn. One function (finish) now ends a release on both paths; --done runs verify and
     rollback with the same verdicts and exit codes, guarded by a GO mark on the lock and a per-token .finishing
