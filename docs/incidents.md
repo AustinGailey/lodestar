@@ -36,7 +36,25 @@ In one bus transaction this writes:
 
 It is safe to call again. While an incident for the same check is open, a repeat call attaches to
 it: a new run url is added to the record, and no second item, event or message is written. The
-same check failing after its incident was closed opens a new incident.
+record keeps the first run and the nine most recent ones, and counts them all (`runs`). The same
+check failing after its incident was closed opens a new incident.
+
+**What it accepts.** The text a caller passes ends up in front of a human and in a matrix item, so
+it is held tight, and anything else is refused before the bus is touched:
+
+- `--check` is a slug: letters, digits, `.`, `_` and `-`, starting with a letter or a digit, at
+  most 64 characters (`uptime`, `journey-checkout`). No spaces, quotes or shell characters.
+- `--url` is an http(s) address of at most 500 characters, with no spaces, quotes, backticks,
+  backslashes or any of `< > $ ( ) { } | ;`.
+- The detail is at most 1000 characters; the run url carries the rest.
+
+Every command the message suggests is built from the tool's own ids (the item id and the incident
+id). The check name, the url and the detail are never part of a command, and the detail is quoted
+as the reporter's words: paste the commands, read the rest.
+
+**Who may call it.** A CI job has no session, so an identity the bus has not seen is registered on
+the first call, as a `builder` only. With `LODESTAR_ROLE=human` or `reviewer` on an unregistered
+id the command refuses: those roles register themselves with `lodestar hello`.
 
 The command only talks to the bus. It sends no email and posts nothing publicly.
 
@@ -89,6 +107,14 @@ whether an agent may claim on its own (where a human assigns work, wait for the 
 must be unclaimed, and a human can keep it from jumping the queue by listing it under the
 heading's `exclude`, or close it for good with `status: rejected`.
 
+**The spend cap still applies.** An incident's fix is a pickup like any other, so while the weekly
+spend cap has paused pickup ([docs/autonomy.md](autonomy.md#spend-and-the-weekly-cap)) `lodestar
+next` offers nothing, the fix included, and `lodestar claim` refuses it. Jumping the queue changes
+the order of what is offered, not whether anything is. Only a human lifts the pause, so an
+incident opened while it is in force says so in its one message, and names `lodestar spend resume`
+as the one action open to the human; the log shows the fix as unclaimed because pickup is paused.
+A claim already held continues, and a human may claim the fix themselves.
+
 ```bash
 npx lodestar incident list            # open incidents (--all: closed too, --json)
 npx lodestar next                     # the fix item is first
@@ -108,11 +134,19 @@ file in a PR, usually the one that carries the fix; the owner fills in what happ
 and the follow-ups. `--check uptime` closes the open incident for that check without its id.
 Closing an incident that is already closed changes nothing.
 
+Closing also closes what the incident asked of the human: the same bus transaction answers the
+`blocker` message with the resolution, and the log and the Observatory stop listing that blocker
+whoever closed it. This holds for a false alarm too, whose fix item never reaches `main`.
+
 ## The morning log
 
 `lodestar report` lists every open incident once under **To watch**, first, with how long it has
 been open and who holds the fix. It reads the incident records, so nobody posts an event by hand,
 and an incident stays on the log for as long as it is open, however old.
+
+Once closed, an incident is neither under **Needs you** nor under **To watch**. The log covering
+the time it was closed lists it once under **Incidents closed**, with the resolution and who owes
+the write-up by when.
 
 ## Out of scope
 

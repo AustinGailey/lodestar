@@ -50,7 +50,8 @@ guided with `select: auto` to keep plan approval while the backlog feeds itself.
 - **An open incident comes first.** The fix item of an open incident is offered ahead of
   everything else, a human's `selected` items included, until the incident is closed
   ([docs/incidents.md](incidents.md), decision 0013). The `work` check still decides whether an
-  agent may claim it, and a human's `exclude` or `status: rejected` still keeps it away.
+  agent may claim it, and a human's `exclude` or `status: rejected` still keeps it away. The
+  spend cap below still applies to it: first in the queue is not past the pause.
 - **A human's selection outranks the heading.** Items a human marked `selected` are offered first,
   whatever the heading says. A human can keep any item away from agents by listing it under the
   heading's `exclude`, or close it for good with `status: rejected`.
@@ -179,6 +180,10 @@ against it. With no `spend:` key there is no cap and nothing is ever paused.
 - `lodestar next` prints that pickup is paused, why, and how it ends, and offers nothing;
 - `lodestar claim` refuses a new self-claim, with or without `--steal`, and `lodestar quick` refuses;
 - `lodestar autonomy check work` says WAIT with the same reason.
+
+The fix item of an open incident is no exception ([docs/incidents.md](incidents.md)): it is first
+in the queue, and the queue is paused. An incident opened during a pause tells the human so in
+its one message, with `lodestar spend resume` as the action open to them.
 
 **What it leaves alone.** Claims already held (re-claiming your own item, `heartbeat`, `release`),
 reviews, the review gate and merges all continue, so work in progress finishes. A human identity can

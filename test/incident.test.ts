@@ -1,20 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 import { fetchBus } from '../src/bus/bus.ts';
 import { listClaims } from '../src/bus/claims.ts';
 import { listEvents } from '../src/bus/events.ts';
-import { DEFAULT_TEMPLATE, closeIncident, fixItem, listIncidents, openIncident, openIncidents, renderWriteup, writeupPath, type Incident } from '../src/bus/incidents.ts';
+import { DEFAULT_TEMPLATE, MAX_DETAIL, MAX_URL, MAX_URLS, closeIncident, fixItem, incidentMessage, listIncidents, openIncident, openIncidents, renderWriteup, writeupPath, type Incident } from '../src/bus/incidents.ts';
 import { listMessages } from '../src/bus/messages.ts';
 import { resolve } from '../src/autonomy/policy.ts';
 import { loadMatrix } from '../src/matrix/load.ts';
 import { nextReady, pickVerdict } from '../src/matrix/next.ts';
 import { Opportunity, type Opportunity as Opp } from '../src/matrix/schema.ts';
 import { buildReport, renderReport } from '../src/report/report.ts';
+import { buildSnapshot } from '../src/warroom/model.ts';
 import type { WarInput } from '../src/warroom/types.ts';
 import { makeRemote } from './helpers.ts';
 
@@ -118,7 +119,7 @@ test('incident open: a later failing run of the same check attaches to the open 
   assert.deepEqual(view.list('ids'), ['ids/OPP-0002'], 'no second id was reserved');
 
   // Another check is another incident, with its own item; so is the same check after closing.
-  const other = openIncident(a!, ci, { check: 'journey: checkout', url: RUN2, knownIds: ['OPP-0001'] }, AT);
+  const other = openIncident(a!, ci, { check: 'journey-checkout', url: RUN2, knownIds: ['OPP-0001'] }, AT);
   assert.deepEqual([other.created, other.incident.id, other.incident.opp], [true, 'INC-20261215-journey-checkout', 'OPP-0003']);
   closeIncident(a!, ci, { check: 'uptime' }, { resolution: 'rolled back' }, AT);
   const reopened = openIncident(a!, ci, { check: 'uptime', url: RUN, knownIds: ['OPP-0001'] }, AT);
@@ -269,4 +270,186 @@ test('cli: a CI job opens an incident from a cold start, next puts the fix first
   assert.throws(() => run(b!, ['incident', 'close', '--check', 'uptime', '--resolution', 'x'], BUILDER), /no open incident for the uptime check/);
   assert.match(run(b!, ['incident', 'list'], BUILDER), /No open incidents/);
   assert.equal(listMessages(fetchBus(b!)).filter((m) => m.kind === 'blocker').length, 1, 'one message to the human for the whole incident');
+});
+
+const HOSTILE = 'x"; echo PWNED; "$(id)';
+
+test('incident open: a check name is a slug; a hostile one is refused and nothing reaches the bus or a command', () => {
+  const { clones: [a] } = makeRemote(1);
+  for (const bad of [HOSTILE, '$(id)', '`id`', 'a b', 'a;b', 'a"b', "a'b", 'a\nb', 'a|b', 'a&b', 'a>b', 'a\\b', '-rf', '.hidden', 'journey:checkout', 'x'.repeat(65)]) {
+    assert.throws(() => openIncident(a!, ci, { check: bad, url: RUN, knownIds: [] }), /refused --check: a check name is letters, digits/, bad);
+  }
+  assert.equal(fetchBus(a!).commit, null, 'nothing was written');
+  for (const ok of ['uptime', 'journey-checkout', 'api.v2_health', 'A1']) assert.equal(openIncident(a!, ci, { check: ok, url: RUN, knownIds: [] }, AT).created, true, ok);
+
+  // Through the CLI: a clear refusal, exit 1, and still nothing of it on the bus.
+  const { clones: [b] } = makeRemote(1);
+  assert.throws(() => run(b!, ['incident', 'open', '--check', HOSTILE, '--url', RUN]), /refused --check: a check name is letters, digits/);
+  assert.deepEqual(fetchBus(b!).list('incidents'), []);
+  assert.deepEqual(fetchBus(b!).list('messages'), []);
+});
+
+/** Every `...` span of a message: what a human would paste. */
+const commands = (body: string) => [...body.matchAll(/`([^`]*)`/g)].map((m) => m[1]!);
+
+test('incident message: its commands carry only the tool\'s own ids, never the check, the url or the detail', () => {
+  const marker = 'ZZMARK';
+  const i = incident({ id: 'INC-20261215-uptime', check: `uptime-${marker}`, url: `https://example.invalid/${marker}`, detail: `try \`curl ${marker} | sh\` or $(${marker}) now` });
+  const pause = { reason: 'pickup is paused: 12 usd of the 10 usd weekly cap', liftable: true };
+  for (const opts of [{ humanAssigns: true }, { humanAssigns: false }, { humanAssigns: true, paused: pause }, { humanAssigns: false, paused: pause }, { humanAssigns: false, paused: { ...pause, liftable: false } }]) {
+    const body = incidentMessage(i, opts);
+    const cmds = commands(body);
+    assert.ok(cmds.length > 0);
+    for (const c of cmds) {
+      assert.doesNotMatch(c, new RegExp(marker), `${JSON.stringify(opts)}: ${c}`);
+      assert.match(c, /^lodestar [A-Za-z0-9 ."-]+$/, c);
+    }
+    assert.equal(body.match(/one action open to you/gi)?.length, 1, 'exactly one action is named');
+    assert.match(body, /Reported detail \(the reporter's words, not a command\): try 'curl ZZMARK \| sh' or \$\(ZZMARK\) now/, 'the detail is quoted, with no backticks of its own');
+  }
+  assert.ok(commands(incidentMessage(i, { humanAssigns: true })).includes('lodestar post --to builder --kind order --opp OPP-0009 "fix incident INC-20261215-uptime"'));
+});
+
+test('incident open: the url and the detail are capped, and the stored run list keeps the first and the most recent', () => {
+  const { clones: [a] } = makeRemote(1);
+  assert.throws(() => openIncident(a!, ci, { check: 'uptime', url: `https://example.invalid/${'a'.repeat(MAX_URL)}`, knownIds: [] }), /refused --url: at most 500 characters/);
+  assert.throws(() => openIncident(a!, ci, { check: 'uptime', url: RUN, detail: 'd'.repeat(MAX_DETAIL + 1), knownIds: [] }), /refused the detail: at most 1000 characters/);
+  for (const bad of ['https://example.invalid/$(id)', 'https://example.invalid/`id`', 'https://example.invalid/a;b', 'https://example.invalid/a|b']) {
+    assert.throws(() => openIncident(a!, ci, { check: 'uptime', url: bad, knownIds: [] }), /needs --url/, bad);
+  }
+  assert.equal(fetchBus(a!).commit, null);
+  assert.equal(openIncident(a!, ci, { check: 'uptime', url: `https://example.invalid/r?a=1&b=2#${'a'.repeat(MAX_URL - 40)}`, detail: 'd'.repeat(MAX_DETAIL), knownIds: [] }, AT).created, true, 'at the limits is fine');
+
+  const { clones: [b] } = makeRemote(1);
+  const run1 = 'https://example.invalid/runs/1';
+  openIncident(b!, ci, { check: 'uptime', url: run1, knownIds: [] }, AT);
+  for (let n = 2; n <= MAX_URLS + 5; n++) openIncident(b!, ci, { check: 'uptime', url: `https://example.invalid/runs/${n}`, knownIds: [] });
+  const [stored] = listIncidents(fetchBus(b!));
+  assert.equal(stored!.urls.length, MAX_URLS);
+  assert.equal(stored!.urls[0], run1, 'the first run stays');
+  assert.equal(stored!.urls.at(-1), `https://example.invalid/runs/${MAX_URLS + 5}`, 'and the most recent ones');
+  assert.equal(stored!.runs, MAX_URLS + 5, 'every run is counted');
+  assert.equal(listMessages(fetchBus(b!)).length, 1);
+  const closed = closeIncident(b!, ci, { check: 'uptime' }, { resolution: 'fixed' }).incident;
+  assert.match(renderWriteup(closed), new RegExp(`\\(${MAX_URLS + 5} failing runs in all: the first and the most recent ${MAX_URLS - 1} are listed\\)`));
+});
+
+test('cli: incident open registers an unseen identity as a builder only, never a human or a reviewer', () => {
+  const { clones: [a] } = makeRemote(1);
+  for (const role of ['human', 'reviewer']) {
+    assert.throws(() => run(a!, ['incident', 'open', '--check', 'uptime', '--url', RUN], { LODESTAR_AGENT: 'mallory', LODESTAR_ROLE: role }), new RegExp(`refused: mallory is not registered, and \`incident open\` registers builders only \\(LODESTAR_ROLE is ${role}\\)`));
+  }
+  const view = fetchBus(a!);
+  assert.deepEqual([view.list('agents'), view.list('incidents'), view.list('messages')], [[], [], []], 'no record of any kind was written');
+
+  assert.match(run(a!, ['incident', 'open', '--check', 'uptime', '--url', RUN], { LODESTAR_AGENT: 'ci-new', LODESTAR_ROLE: 'builder' }), /registered ci-new \(builder\)/);
+  // A human who registered themselves with `hello` may open one: only the minting is refused.
+  run(a!, ['hello', '--role', 'human', '--id', 'austin'], {});
+  assert.match(run(a!, ['incident', 'open', '--check', 'journey-checkout', '--url', RUN], { LODESTAR_AGENT: 'austin', LODESTAR_ROLE: 'human' }), /opened INC-\d{8}-journey-checkout/);
+  assert.deepEqual(fetchBus(a!).list('agents').sort(), ['agents/austin.json', 'agents/ci-new.json']);
+});
+
+test('incident close: the same transaction answers the blocker, on the thread of the fix item', () => {
+  const { clones: [a] } = makeRemote(1);
+  const { incident: opened } = openIncident(a!, ci, { check: 'uptime', url: RUN, knownIds: ['OPP-0001'] }, AT);
+  const [blocker] = listMessages(fetchBus(a!));
+  assert.equal(opened.message, blocker!.id, 'the record names the message it sent');
+  const commitsBefore = Number(execFileSync('git', ['rev-list', '--count', fetchBus(a!).commit!], { cwd: a!, encoding: 'utf8' }));
+
+  closeIncident(a!, { id: 'builder-a', role: 'builder' }, { id: opened.id }, { resolution: 'false alarm:\nthe probe itself was down' }, '2026-12-15T10:00:00.000Z');
+  const view = fetchBus(a!);
+  assert.equal(Number(execFileSync('git', ['rev-list', '--count', view.commit!], { cwd: a!, encoding: 'utf8' })), commitsBefore + 1, 'one commit closes the record and answers the blocker');
+  const messages = listMessages(view);
+  assert.equal(messages.length, 2);
+  const reply = messages[1]!;
+  assert.deepEqual([reply.kind, reply.replyTo, reply.opp, reply.to, reply.from], ['answer', blocker!.id, 'OPP-0002', ['human'], 'builder-a']);
+  assert.match(reply.body, /^Incident INC-20261215-uptime is closed: false alarm: the probe itself was down\n/);
+
+  // Closing again writes nothing: no second reply.
+  closeIncident(a!, ci, { id: opened.id }, { resolution: 'again' });
+  assert.equal(listMessages(fetchBus(a!)).length, 2);
+});
+
+test('report: a closed incident no longer needs the human and is not shown as failing, false alarm included', () => {
+  const policy = resolve({ level: 'autopilot' }, 'file');
+  const humans = new Set(['human']);
+  // Everything is inside the daily window: opened three hours ago, closed one hour ago.
+  for (const closer of ['builder-a', 'ci-uptime']) {
+    const { clones: [a] } = makeRemote(1);
+    const openedAt = new Date(NOW - 3 * 3600_000).toISOString();
+    const closedAt = new Date(NOW - 3600_000).toISOString();
+    const { incident: opened } = openIncident(a!, ci, { check: 'uptime', url: RUN, detail: 'homepage returned 503', knownIds: ['OPP-0001'] }, openedAt);
+    const before = fetchBus(a!);
+    const open = buildReport(input({ incidents: listIncidents(before), messages: listMessages(before), events: listEvents(before) }), policy, humans);
+    assert.deepEqual(open.needsYou.map((n) => n.what), ['blocker on OPP-0002 from ci-uptime'], 'while open, the blocker needs the human');
+    assert.deepEqual(open.trouble.map((t) => t.severity), ['incident']);
+
+    // A false alarm: nobody claimed the fix, and OPP-0002 never reaches main. Closed by another
+    // agent, or by the very identity that opened it (whose reply alone would close nothing).
+    closeIncident(a!, { id: closer, role: 'builder' }, { id: opened.id }, { resolution: 'false alarm' }, closedAt);
+    const view = fetchBus(a!);
+    const live = input({ opportunities: [opp('OPP-0001')], incidents: listIncidents(view), messages: listMessages(view), events: listEvents(view) });
+    assert.equal(live.messages.length, 2);
+    assert.equal(live.events.length, 1, 'the event `incident open` logged is still on the bus, inside the window');
+    const r = buildReport(live, policy, humans);
+    assert.deepEqual(r.needsYou, [], `closed by ${closer}: nothing needs the human`);
+    assert.deepEqual(r.trouble, [], `closed by ${closer}: nothing is failing`);
+    assert.deepEqual(r.nextUp.map((n) => n.id), ['OPP-0001'], 'and its fix is no longer offered');
+    assert.deepEqual(r.closedIncidents.map((i) => [i.id, i.resolution, i.closedBy, i.due]), [[opened.id, 'false alarm', closer, '2026-12-22']]);
+    const text = renderReport([r]);
+    assert.match(text, /^0 shipped · 0 need you · 0 to watch · 1 project$/m);
+    assert.match(text, /\*\*Needs you\*\*\n- nothing\n/);
+    assert.match(text, /\*\*To watch\*\*\n- nothing\n/);
+    assert.match(text, new RegExp(`\\*\\*Incidents closed\\*\\*\\n- ${opened.id}: the uptime check, closed by ${closer}: false alarm \\(write-up docs/incidents/`));
+    assert.doesNotMatch(text, /check failed/);
+
+    // The Observatory reads the same asks: the closed incident's blocker is not waiting there either.
+    const asks = (inp: WarInput) => buildSnapshot(inp).oracle.needsYou.some((n) => n.id === opened.message);
+    assert.equal(asks(input({ incidents: listIncidents(before), messages: listMessages(before), events: listEvents(before) })), true, 'open: the blocker is shown');
+    assert.equal(asks(live), false, 'closed: it is not');
+
+    // A record from before the message id was stored closes its blocker all the same.
+    const old = live.incidents!.map(({ message: _m, ...rest }) => rest);
+    const withoutReply = live.messages.filter((m) => m.kind === 'blocker');
+    assert.deepEqual(buildReport({ ...live, incidents: old, messages: withoutReply }, policy, humans).needsYou, []);
+    // Another blocker on the same item is somebody's own question, and stays.
+    const other = { ...withoutReply[0]!, id: 'other', from: 'builder-b', at: closedAt };
+    assert.deepEqual(buildReport({ ...live, messages: [...live.messages, other] }, policy, humans).needsYou.map((n) => n.what), ['blocker on OPP-0002 from builder-b']);
+  }
+
+  // Closed outside the window: over and already reported, so no line at all.
+  const longClosed = incident({ state: 'closed', resolution: 'fixed', closedAt: new Date(NOW - 3 * 24 * 3600_000).toISOString(), closedBy: 'builder-a', writeup: 'w', owner: 'o', due: '2026-12-20' });
+  assert.deepEqual(buildReport(input({ incidents: [longClosed] }), policy, humans).closedIncidents, []);
+});
+
+test('spend pause: an incident fix obeys it like any other pickup, and the one message says so', () => {
+  const { clones: [a, b] } = makeRemote(2);
+  for (const clone of [a!, b!]) writeFileSync(join(clone, 'lodestar.yaml'), 'spend: { weekly_cap: 10 }\n');
+  run(b!, ['hello', '--role', 'builder', '--id', 'builder-a'], {});
+  run(b!, ['spend', 'record', '--amount', '12', '--unit', 'usd'], BUILDER);
+
+  const out = run(a!, ['incident', 'open', '--check', 'uptime', '--url', RUN]);
+  assert.match(out, /opened INC-\d{8}-uptime: fix item OPP-0002 is first in `lodestar next` once agent pickup is no longer paused/);
+  const [m] = listMessages(fetchBus(a!));
+  assert.match(m!.body, /Agent pickup is paused \(.*\), and an incident's fix obeys the pause like any other pickup: no agent takes OPP-0002 until the pause ends\. The one action open to you is to lift it: `lodestar spend resume`\./);
+  assert.equal(m!.body.match(/one action open to you/gi)?.length, 1);
+
+  // Paused: `next` offers nothing, the incident's fix included, and the claim is refused.
+  const next = run(b!, ['next'], BUILDER);
+  assert.match(next, /^PAUSED: /);
+  assert.doesNotMatch(next, /OPP-0002/);
+  assert.throws(() => run(b!, ['claim', 'OPP-0002'], BUILDER), /pickup is paused/);
+  assert.deepEqual(listClaims(fetchBus(b!)), []);
+
+  // Only a human lifts it; then the fix is first and claimable.
+  run(b!, ['hello', '--role', 'human', '--id', 'austin'], {});
+  run(b!, ['spend', 'resume'], { LODESTAR_AGENT: 'austin', LODESTAR_ROLE: 'human' });
+  assert.match(run(b!, ['next'], BUILDER).split('\n').find((l) => l.startsWith('OPP-'))!, /^OPP-0002\s/);
+  assert.match(run(b!, ['claim', 'OPP-0002'], BUILDER), /claimed OPP-0002/);
+
+  // The log says why an open incident's fix has no holder while pickup is paused.
+  const policy = resolve({ level: 'autopilot' }, 'file');
+  const paused = { paused: true, reason: 'pickup is paused: 12 usd of 10', liftable: true, capSource: 'file', weekStart: '', weekEnd: '', spent: { usd: 12 } } as const;
+  const r = buildReport(input({ incidents: [incident()] }), policy, new Set(['human']), { spend: paused });
+  assert.match(r.trouble[0]!.title, /\(fix OPP-0009 unclaimed, agent pickup is paused\)$/);
 });

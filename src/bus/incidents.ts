@@ -12,6 +12,7 @@
  */
 import { BusConflict, transact, type BusView } from './bus.ts';
 import { identityOf, type Agent } from './agents.ts';
+import type { Message } from './messages.ts';
 import { newEvent } from './events.ts';
 import { formatId } from './ids.ts';
 import { newMessage } from './messages.ts';
@@ -23,8 +24,14 @@ export interface Incident {
   check: string;
   /** The first failing run. */
   url: string;
-  /** Every failing run reported while the incident was open, first one included. */
+  /**
+   * Failing runs reported while the incident was open: the first one, then the most recent ones,
+   * at most `MAX_URLS` in all. `runs` counts every one reported, kept or not.
+   */
   urls: string[];
+  runs?: number;
+  /** The id of the one `blocker` message the human was sent. Closing the incident closes it. */
+  message?: string;
   detail?: string;
   /** The fix item's id, reserved in the same transaction that opened the incident. */
   opp: string;
@@ -49,7 +56,17 @@ export const WRITEUP_DUE_DAYS = 5;
 
 export const incidentPath = (id: string) => `incidents/${id}.json`;
 const json = (i: Incident) => JSON.stringify(i, null, 2) + '\n';
-const URL_OK = /^https?:\/\/[^\s"'<>]+$/i;
+/**
+ * What a caller may put in a record. The check name ends up in the fix item's title, the event and
+ * the message a human reads, so it is held to a slug: nothing a shell or a renderer acts on.
+ */
+export const CHECK_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const MAX_URL = 500;
+export const MAX_DETAIL = 1000;
+/** Run urls kept on a record: the first one and the most recent `MAX_URLS - 1`. */
+export const MAX_URLS = 10;
+const URL_OK = /^https?:\/\/[^\s"'<>\`\\$(){}|;]+$/i;
+const CHECK_RULE = 'letters, digits, ".", "_" and "-" only, starting with a letter or a digit, at most 64 characters (for example `uptime` or `journey-checkout`)';
 const num = (id: string) => Number(id.replace(/^OPP-/, ''));
 
 const slugOf = (check: string) =>
@@ -96,12 +113,33 @@ export function fixItem(oppId: string, incident: { id: string; check: string; ur
   });
 }
 
-/** What the human is told: what failed, and the single action open to them. */
-export function incidentMessage(i: Incident, { humanAssigns }: { humanAssigns: boolean }): string {
-  const action = humanAssigns
-    ? `A human assigns work at this automation level, so the one action open to you is to put an agent on it: \`lodestar post --to builder --kind order --opp ${i.opp} "fix the ${i.check} check"\`.`
-    : `Agents take ${i.opp} ahead of everything else, so nothing is needed from you. The one action open to you is to call it off if it is a false alarm: \`lodestar incident close ${i.id} --resolution "false alarm"\`.`;
-  return [`Incident ${i.id}: the ${i.check} check failed.`, `Run: ${i.url}`, ...(i.detail ? [i.detail] : []), `Fix item: ${i.opp} (first in \`lodestar next\` until the incident is closed).`, '', action].join('\n');
+/** Why agent pickup is paused when an incident opens (the weekly spend cap, docs/autonomy.md). */
+export interface PickupPause {
+  reason: string;
+  /** Would a human's `lodestar spend resume` end it? */
+  liftable: boolean;
+}
+
+/**
+ * What the human is told: what failed, and the single action open to them.
+ *
+ * Every command in it is built from the tool's own ids (the item id and the incident id, which is
+ * a slug). The caller's text (check, url, detail) is never placed inside a command: a human pastes
+ * these, and a pasted command must not carry what a CI job or anyone else on the bus wrote. The
+ * detail is quoted as the reporter's words with its backticks taken out, so it cannot pass for a
+ * command of ours either.
+ */
+export function incidentMessage(i: Incident, { humanAssigns, paused }: { humanAssigns: boolean; paused?: PickupPause }): string {
+  const order = `\`lodestar post --to builder --kind order --opp ${i.opp} "fix incident ${i.id}"\``;
+  const action = paused
+    ? `Agent pickup is paused (${paused.reason.replace(/^pickup is paused: /, '')}), and an incident's fix obeys the pause like any other pickup: no agent takes ${i.opp} until the pause ends. ` +
+      (paused.liftable ? 'The one action open to you is to lift it: `lodestar spend resume`.' : 'The one action open to you is to fix what `lodestar spend` reports.') +
+      (humanAssigns ? ` A human assigns work at this automation level, so an agent then also needs your order: ${order}.` : '')
+    : humanAssigns
+      ? `A human assigns work at this automation level, so the one action open to you is to put an agent on it: ${order}.`
+      : `Agents take ${i.opp} ahead of everything else, so nothing is needed from you. The one action open to you is to call it off if it is a false alarm: \`lodestar incident close ${i.id} --resolution "false alarm"\`.`;
+  const detail = i.detail ? [`Reported detail (the reporter's words, not a command): ${i.detail.replace(/\`/g, "'")}`] : [];
+  return [`Incident ${i.id}: the ${i.check} check failed.`, `Run: ${i.url}`, ...detail, `Fix item: ${i.opp} (first in \`lodestar next\` until the incident is closed).`, '', action].join('\n');
 }
 
 export interface OpenResult {
@@ -120,13 +158,16 @@ export interface OpenResult {
 export function openIncident(
   repo: string,
   agent: Agent,
-  o: { check: string; url: string; detail?: string; knownIds: string[]; humanAssigns?: boolean },
+  o: { check: string; url: string; detail?: string; knownIds: string[]; humanAssigns?: boolean; paused?: PickupPause },
   at = new Date().toISOString(),
 ): OpenResult {
   const check = o.check.trim();
-  if (!check || check.length > 80 || /[\r\n]/.test(check)) throw new Error('incident needs --check: the name of the failed check, one line of at most 80 characters');
-  if (!URL_OK.test(o.url)) throw new Error('incident needs --url: the http(s) address of the failing run');
+  if (!check) throw new Error(`incident needs --check: the name of the failed check, ${CHECK_RULE}`);
+  if (!CHECK_OK.test(check)) throw new Error(`refused --check: a check name is ${CHECK_RULE}`);
+  if (o.url.length > MAX_URL) throw new Error(`refused --url: at most ${MAX_URL} characters (got ${o.url.length})`);
+  if (!URL_OK.test(o.url)) throw new Error('incident needs --url: the http(s) address of the failing run, with no spaces, quotes, backticks, backslashes or any of < > $ ( ) { } | ;');
   const detail = o.detail?.trim() || undefined;
+  if (detail && detail.length > MAX_DETAIL) throw new Error(`refused the detail: at most ${MAX_DETAIL} characters (got ${detail.length}); the run url carries the rest`);
   let result!: OpenResult;
   transact(repo, `incident: ${check} failed, reported by ${agent.id}`, identityOf(agent), (view) => {
     const all = listIncidents(view);
@@ -136,7 +177,9 @@ export function openIncident(
         result = { incident: open, created: false, attached: false };
         return [];
       }
-      const incident = { ...open, urls: [...open.urls, o.url] };
+      // The first run and the most recent ones are kept; `runs` counts them all.
+      const urls = [...open.urls, o.url];
+      const incident: Incident = { ...open, urls: urls.length > MAX_URLS ? [urls[0]!, ...urls.slice(-(MAX_URLS - 1))] : urls, runs: (open.runs ?? open.urls.length) + 1 };
       result = { incident, created: false, attached: true };
       return [{ path: incidentPath(incident.id), content: json(incident) }];
     }
@@ -147,9 +190,10 @@ export function openIncident(
     const reserved = view.list('ids').map((p) => p.replace(/^ids\//, ''));
     const opp = formatId(Math.max(0, ...[...o.knownIds, ...reserved].map(num)) + 1);
     const item = fixItem(opp, { id, check, url: o.url });
-    const incident: Incident = { id, check, url: o.url, urls: [o.url], ...(detail ? { detail } : {}), opp, item, state: 'open', openedAt: at, openedBy: agent.id };
+    const draft: Incident = { id, check, url: o.url, urls: [o.url], runs: 1, ...(detail ? { detail } : {}), opp, item, state: 'open', openedAt: at, openedBy: agent.id };
     const event = newEvent(agent.id, { theater: 'platform', severity: 'incident', title: `incident ${id}: the ${check} check failed`, detail, opp, link: o.url }, at);
-    const message = newMessage(agent.id, { to: ['human'], kind: 'blocker', opp, body: incidentMessage(incident, { humanAssigns: o.humanAssigns ?? false }) }, at);
+    const message = newMessage(agent.id, { to: ['human'], kind: 'blocker', opp, body: incidentMessage(draft, { humanAssigns: o.humanAssigns ?? false, paused: o.paused }) }, at);
+    const incident: Incident = { ...draft, message: message.message.id };
     result = { incident, created: true, attached: false };
     return [
       { path: incidentPath(id), content: json(incident) },
@@ -201,10 +245,48 @@ export function closeIncident(
     }
     const incident: Incident = { ...found, state: 'closed', resolution, closedAt: at, closedBy: agent.id, writeup: writeupPath(found.id), owner, due: o.due ?? addDays(at, WRITEUP_DUE_DAYS) };
     result = { incident, closed: true };
-    return [{ path: incidentPath(incident.id), content: json(incident) }];
+    // The same transaction answers the blocker the human was sent, so the thread says how it
+    // ended. Readers do not depend on this reply (the opener may be the closer, and a reply from
+    // the asker closes nothing): `isIncidentBlocker` closes the blocker from the record itself.
+    const blocker = view.list('messages').map((p) => p.replace(/^messages\//, '').replace(/\.md$/, '')).find((id) => id === found.message);
+    const reply = newMessage(agent.id, { to: ['human'], kind: 'answer', opp: found.opp, ...(blocker ? { replyTo: blocker } : {}), body: `Incident ${found.id} is closed: ${oneLine(resolution)}\nNothing more is needed from you on it. Write-up: ${incident.writeup} (owner ${owner}, due ${incident.due}).` }, at);
+    return [
+      { path: incidentPath(incident.id), content: json(incident) },
+      { path: reply.path, content: reply.content },
+    ];
   });
   return result;
 }
+
+const oneLine = (text: string, max = 200) => {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+
+/**
+ * Is this message the `blocker` an incident sent to the human? By the id stored on the record, or,
+ * for a record written before the id was stored, by what `openIncident` always wrote.
+ */
+export function isIncidentBlocker(i: Incident, m: Pick<Message, 'id' | 'kind' | 'from' | 'opp' | 'at'>): boolean {
+  if (m.kind !== 'blocker') return false;
+  return i.message ? m.id === i.message : m.from === i.openedBy && m.opp === i.opp && m.at === i.openedAt;
+}
+
+/**
+ * Drop the blockers of closed incidents from a list of open asks. Closing an incident ends what it
+ * asked of the human, whoever closed it and whether or not its fix item ever reached `main` (a
+ * false alarm never does), so no reader shows it as waiting on them.
+ */
+export function withoutClosedIncidentAsks<M extends Pick<Message, 'id' | 'kind' | 'from' | 'opp' | 'at'>>(asks: M[], incidents: Incident[]): M[] {
+  const closed = incidents.filter((i) => i.state === 'closed');
+  return closed.length ? asks.filter((m) => !closed.some((i) => isIncidentBlocker(i, m))) : asks;
+}
+
+/** The event `incident open` logged for an incident: its title starts with the incident's id. */
+export const isIncidentEvent = (i: Pick<Incident, 'id'>, e: { severity: string; title: string }) => e.severity === 'incident' && e.title.startsWith(`incident ${i.id}:`);
+
+/** The resolution on one line, for the log. */
+export const resolutionLine = (i: Incident) => oneLine(i.resolution ?? '');
 
 /** The write-up template, used when the repo has no `docs/incidents/TEMPLATE.md` of its own. */
 export const DEFAULT_TEMPLATE = `# Incident {{id}}: the {{check}} check failed
@@ -237,7 +319,7 @@ export function renderWriteup(i: Incident, template = DEFAULT_TEMPLATE): string 
     id: i.id,
     check: i.check,
     url: i.url,
-    runs: i.urls.map((u) => `  - ${u}`).join('\n'),
+    runs: i.urls.map((u) => `  - ${u}`).join('\n') + ((i.runs ?? i.urls.length) > i.urls.length ? `\n  - (${i.runs} failing runs in all: the first and the most recent ${i.urls.length - 1} are listed)` : ''),
     opp: i.opp,
     opened_at: i.openedAt,
     opened_by: i.openedBy,

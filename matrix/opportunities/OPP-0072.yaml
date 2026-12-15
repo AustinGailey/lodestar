@@ -1,0 +1,19 @@
+id: OPP-0072
+title: "Incident loose ends: the log calls a stale claim 'held', and a false
+  alarm's thread never archives"
+type: build
+pillar: security-stability
+status: candidate
+summary: "From the review of PR 1. (1) src/report/report.ts builds claimedBy
+  from every claim, stale ones included, so the log can say an incident's fix is
+  'held by X' while next already treats that claim as free. (2) The reaper
+  archives a message only when its item is closed on main; the fix item of a
+  false-alarm incident never reaches main, so its blocker and closing answer are
+  never archived. (3) At manual, 'autonomy check plan' answers 'no plan yet' for
+  an autonomous fix item, and 'heading set' warns that a bus-only fix item is
+  not in the matrix: say so in docs/incidents.md."
+source:
+  - OPP-0044
+depends_on: []
+agent_mode: agent+review
+acceptance: []

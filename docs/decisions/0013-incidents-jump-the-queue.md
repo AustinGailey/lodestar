@@ -25,11 +25,27 @@ queue and the write-up had no owner.
   closed. This is the one case where something outranks a human's selection (decision 0009): a
   check guarding real users is failing now.
 - The fix item is `autonomous`: no plan step stands between the outage and the fix. The review
-  gate and the merge check apply to its PR as to any other.
+  gate and the merge check apply to its PR as to any other. **This one is the builder's call, not
+  the human's:** the approved plan says nothing about the fix item's `agent_mode`, so the approval
+  above does not cover it (precedent: `lodestar quick` items are `autonomous` too). A human who
+  wants a plan step on incident fixes can veto it here.
 - `lodestar incident close` records the resolution and writes the write-up from a template, with
   an owner and a due date.
 
+- **Closing an incident closes its blocker.** `incident close` answers the message to the human in
+  the same transaction, and readers (the log, the Observatory) treat the blocker of a closed
+  incident as closed from the record itself, so a false alarm whose fix item never reaches `main`
+  does not stay under Needs you.
+- **Caller text is held to a slug and kept out of commands.** `--check` is letters, digits, `.`,
+  `_`, `-` (at most 64); the url and the detail are capped. The commands the message suggests are
+  built from the tool's own ids only, because a human pastes them.
+
 ## What stays as it was
+- **The weekly spend cap** (docs/autonomy.md, OPP-0050). An incident's fix is a pickup like any
+  other: while pickup is paused, `next` offers nothing and `claim` refuses the fix. The queue jump
+  changes the order, not the brake; only a human lifts the pause, and the incident's message
+  names that as the one action open to them.
+- `incident open` registers an unseen identity as a `builder` only, never a human or a reviewer.
 - The `work` check: where a human assigns work, `claim` still waits for an `order`, and the
   message to the human names sending it as the one action open to them.
 - A human can keep the fix item from jumping the queue with the heading's `exclude`, and

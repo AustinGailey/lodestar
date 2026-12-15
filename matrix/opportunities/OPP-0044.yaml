@@ -46,4 +46,7 @@ actuals:
     whole in the incident record and `claim` writes its yaml on the claimant's checkout, because
     main only changes by PR. `next` puts open incidents' fix items first at every level (decision
     0013, docs/autonomy.md); the work check, the heading's exclude and rejected still apply.
-    Guide and workflow snippet: docs/incidents.md."
+    Guide and workflow snippet: docs/incidents.md. After review: --check is a slug and no
+    caller text enters a suggested command; closing an incident answers and closes its blocker;
+    unseen identities register as builder only; url, detail and the run list are capped. The
+    fix item obeys the weekly spend pause (OPP-0050) like any other pickup."

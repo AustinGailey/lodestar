@@ -2,6 +2,7 @@
  * Pure model: WarInput -> Snapshot. No I/O, so the same code serves the live repo, the demo
  * world, the static export and the tests.
  */
+import { withoutClosedIncidentAsks } from '../bus/incidents.ts';
 import { THEATERS, theaterOf, type Theater } from '../matrix/schema.ts';
 import { rank } from '../matrix/score.ts';
 import { DAY_MS, daysUntil, describeDays, dueItems, undatedHumanLed } from '../matrix/due.ts';
@@ -183,7 +184,8 @@ export function buildSnapshot(input: WarInput): Snapshot {
 
   // ── gates ────────────────────────────────────────────────────────────────
   const humans = new Set(['human', ...units.filter((u) => u.role === 'human').map((u) => u.id)]);
-  const asks = openAsks(input.messages, closedOpps, humans);
+  // A closed incident's blocker is closed with it, as in the log (docs/incidents.md).
+  const asks = withoutClosedIncidentAsks(openAsks(input.messages, closedOpps, humans), input.incidents ?? []);
   const planEntries: GateEntry[] = asks
     .filter((m) => m.kind === 'decision-request')
     .map((m) => ({

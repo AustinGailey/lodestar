@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import YAML from 'yaml';
 import { git, repoRoot } from './git.ts';
 import { BUS_BRANCH, BusConflict, fetchBus, type BusView } from './bus/bus.ts';
-import { ensureRegistered, hello, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
+import { agentPath, ensureRegistered, hello, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
 import { branchFor, claim, claimRefusal, heartbeat, isStale, listClaims, release, type Claim } from './bus/claims.ts';
 import { inbox, markRead, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
@@ -998,18 +998,27 @@ async function main(argv: string[]) {
           if (!flags.check || !flags.url) fail('incident open requires --check <name> and --url <run url>');
           const view = fetchBus(repo);
           // A CI job has no session: an identity the bus has not seen is registered, as `quick` does.
+          // It registers builders only: a command meant for CI is no way to put a human or a
+          // reviewer on the bus. Those register themselves with `lodestar hello`.
+          const me = currentAgent(repo);
+          if (me && me.role !== 'builder' && !view.readJson(agentPath(me.id))) {
+            fail(`refused: ${me.id} is not registered, and \`incident open\` registers builders only (LODESTAR_ROLE is ${me.role}). Run it as a builder, or register first with \`lodestar hello --role ${me.role} --id ${me.id}\``);
+          }
           const { agent, registered } = ensureRegistered(repo, view);
           if (registered) console.log(`registered ${agent.id} (${agent.role})`);
           const policy = policyOf(repo, view);
+          // The fix obeys the weekly spend cap like any other pickup: say so in the one message.
+          const spend = spendStatus(repo, view, humansOf(view));
+          const paused = spend.paused ? { reason: spend.reason, liftable: spend.liftable } : undefined;
           const detail = positionals.length > 1 ? readBody(positionals.slice(1)) : undefined;
           let r;
           try {
-            r = openIncident(repo, agent, { check: flags.check, url: flags.url, detail, knownIds: loadMatrix(repo).opportunities.map((o) => o.id), humanAssigns: policy.checks.work !== 'auto' });
+            r = openIncident(repo, agent, { check: flags.check, url: flags.url, detail, knownIds: loadMatrix(repo).opportunities.map((o) => o.id), humanAssigns: policy.checks.work !== 'auto', paused });
           } catch (e) {
             fail((e as Error).message);
           }
           const i = r.incident;
-          if (r.created) return console.log(`opened ${i.id}: fix item ${i.opp} is first in \`lodestar next\`; the human has one message`);
+          if (r.created) return console.log(`opened ${i.id}: fix item ${i.opp} is first in \`lodestar next\`${paused ? ' once agent pickup is no longer paused (the weekly spend cap)' : ''}; the human has one message`);
           return console.log(`${i.id} is already open for the ${i.check} check (fix item ${i.opp}): ${r.attached ? 'added this run to it' : 'this run is already on it'}; no new item or message`);
         }
         case 'close': {
