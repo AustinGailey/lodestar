@@ -2,7 +2,7 @@ id: OPP-0087
 title: "Docs: say Observatory, not dashboard, where the Observatory is meant"
 type: build
 pillar: risks-opportunities
-status: candidate
+status: scored
 summary: autonomy.md, course-panel.md and dispatch.md call the Observatory 'the
   dashboard'. Since OPP-0014 there is a separate static Matrix dashboard, so
   those lines are ambiguous. Reword them to name the Observatory.
@@ -11,3 +11,25 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 2
+  time_criticality: 1
+  risk_reduction: 1
+  feasibility: 10
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Removes an ambiguity a reader can mostly resolve from context; no
+    behaviour changes. Confidence high. Evidence: docs/autonomy.md,
+    docs/course-panel.md, docs/dispatch.md, OPP-0014."
+  time_criticality: "Nothing waits on the wording; the ambiguity only grows as
+    dashboard docs are added. Confidence high. Evidence: docs/dashboard.md."
+  risk_reduction: "A human might look for the Course panel on the static page;
+    nothing is lost or exposed. Confidence high. Evidence:
+    docs/course-panel.md."
+  feasibility: "About ten lines across three docs, found with one grep; no code.
+    Confidence high. Evidence: docs/autonomy.md, docs/course-panel.md,
+    docs/dispatch.md."
+  effort: "Word changes in three docs, no tests beyond npm run check; velocity
+    confirms 1 for build items. Confidence high. Evidence: docs/autonomy.md,
+    docs/course-panel.md, docs/dispatch.md."

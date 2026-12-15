@@ -2,7 +2,7 @@ id: OPP-0089
 title: "Matrix dashboard: a browser check of the layout at phone and desktop widths"
 type: build
 pillar: risks-opportunities
-status: candidate
+status: scored
 summary: No test in the suite opens the Matrix dashboard in a browser, so a
   layout fault (the page scrolling sideways on a phone, text cut off, an arrow
   behind a box) can only be caught by hand. Review of OPP-0014 found two that
@@ -14,3 +14,29 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 1
+  risk_reduction: 2
+  feasibility: 3
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "Would catch layout faults that today only a human with a browser catches
+    (two found in OPP-0014 review); the stylesheet text assertions already cover
+    the known ones. Confidence medium. Evidence: test/dashboard.test.ts,
+    OPP-0014."
+  time_criticality: "The page is a snapshot nobody hosts or refreshes yet; nothing
+    waits on it. Confidence high. Evidence:
+    docs/decisions/0024-matrix-dashboard-static-report.md."
+  risk_reduction: "Guards a read-only page against looking wrong on a phone; no
+    data or gate depends on it. Confidence high. Evidence: docs/dashboard.md."
+  feasibility: "Blocked today by decision 0024 point 9 (no browser package) and a
+    test that fails if one is added; only a human allowing a headless browser in
+    CI lifts this. Confidence high. Evidence:
+    docs/decisions/0024-matrix-dashboard-static-report.md,
+    test/dashboard.test.ts, .github/workflows/ci.yml."
+  effort: "Once allowed: a browser dev dependency, a CI step that installs it, one
+    test at three widths, and amending decision 0024 and its test. Confidence
+    medium. Evidence: test/dashboard.test.ts, .github/workflows/ci.yml,
+    docs/decisions/0024-matrix-dashboard-static-report.md."
