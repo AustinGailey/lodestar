@@ -78,10 +78,106 @@ pass frees the slot and logs a `warning` event. After 2 sessions in a row fail t
 dispatch stops launching for it and sends the human a `blocker` message; `dispatch reset OPP-XXXX`
 (or anyone claiming the item) clears that.
 
+## Reviewers
+
+The review gate needs an agent other than the author, and the plan check needs a reviewer other
+than the requester. By default the author starts that reviewer itself. Dispatch can do it instead:
+a pass looks for open review requests and plan requests, and starts one reviewer session for each.
+The author does nothing.
+
+```yaml
+# lodestar.yaml
+dispatch:
+  max_agents: 2
+  issuers: [buddy-ops]   # the identities whose passes may issue reviewers. Missing or empty: nobody
+  max_reviewers: 2       # most reviewer sessions at once. 0 or unset: no reviewers are started
+review:
+  reviewers: issued      # or any, the default
+```
+
+Starting reviewers is a **third opt-in**: `max_agents` above 0, a launch command, and
+`max_reviewers` above 0. Only a dispatcher whose own identity is in `dispatch.issuers` starts any.
+Reviewers have their own cap and are not counted in `max_agents`: the builder limit counts live
+claims, and an author's claim stays live while it waits for review, so one shared limit would
+leave no room for the reviewer. They share the daily ceiling, start nothing while the weekly spend
+cap pauses pickup, and a dry run writes nothing.
+
+**Which requests.** A review request whose author still holds the item's claim, and, where the
+plan check is `auto`, the newest plan (`decision-request`) of each live claim. A request that
+someone who counts has already answered gets no reviewer.
+
+**The record.** Before the session starts, the pass writes who it issued and for what, in the
+same bus commit as the launch event:
+
+```
+issued/pr-<n>/<reviewer-id>.json
+issued/plan-<OPP>/<request-message-id>/<reviewer-id>.json
+{ "reviewer": "reviewer-3f2a", "by": "buddy-ops", "for": { "pr": 12, "request": "<the request's at>" }, "at": "..." }
+```
+
+The session gets `LODESTAR_AGENT` (a new `reviewer-xxxx` id), `LODESTAR_ROLE=reviewer`,
+`LODESTAR_DISPATCH_REVIEW` (`pr-12` or `plan-OPP-0042`) and a prompt that fixes its steps:
+`npm ci`, `lodestar hello --role reviewer --id <its id>`, then that one review with the
+`lodestar-review` skill, or that one plan. The prompt holds ids only: no title, no plan text.
+
+**A live issuance** is a record for the request as it stands now whose reviewer has answered (a
+review of the PR, a decision on the plan) or is still inside `start_minutes`. A request with a
+live issuance gets no second reviewer. A re-request after a push and a revised plan are new
+requests: the old record no longer applies and the next pass issues a new reviewer. A reviewer
+that could not be started, or did not answer inside the window, is a failed start. After 2 for one
+request dispatch stops and sends the human one `blocker`; a new request starts the count again.
+
+### Which reviewers count: `any` or `issued`
+
+`review.reviewers` decides whose approval passes the review gate and the plan check.
+
+| Mode | Counts |
+|---|---|
+| `any` (the default, and what a missing key means) | any identity other than the author, as before. An author-launched reviewer works, with or without a dispatcher |
+| `issued` | an agent only when a valid issuance record stands behind it, for this PR or plan and its current request. Humans count as before |
+
+`issued` only narrows. A human's review or decision counts in both modes, a human veto wins in
+both, and a `request-changes` from anyone blocks in both. To see which mode a repo is in:
+`npx lodestar autonomy` prints a `reviewers:` line, and under `issued` so do `lodestar status`
+and `lodestar review status`.
+
+A record counts only if all of this holds: the issuer (`by`) is listed in `dispatch.issuers`; the
+issuer is not an author of the target and not the reviewer; the reviewer id was not on the bus (no
+registration, message or review) before the record's date; the id has no earlier record for
+anything else; the path matches the content; and the file was written once and never changed. A
+record that cannot be read does not count.
+
+**The mode is not read from one checkout.** The settings in force are the stricter of this
+checkout's `lodestar.yaml` and the one on the remote `main`: `issued` if either says so, only the
+issuers both list, the lower `max_reviewers`. So a branch that deletes the key is still judged
+under `issued`. A `review:` key that does not parse fails `lodestar validate` and is read as
+`issued` with nobody able to issue. It is never read as `any`.
+
+**When no reviewer comes.** Under `issued` with dispatch off, no listed issuer, or
+`max_reviewers` at 0, nothing an agent does passes a review. `lodestar review status`,
+`lodestar autonomy check plan|merge`, `lodestar autonomy` and `lodestar status` say why, and
+`lodestar validate` warns. The ways out are a human's:
+
+- approve the head as a human: `npx lodestar review submit --pr N --sha SHA --verdict approve`;
+- answer the plan with a `decision` whose body starts "Approved";
+- merge a PR that sets `review.reviewers` back to `any`.
+
+For an author on such a repo: do not launch your own reviewer, it will not count. Request review
+as usual and wait for the issued one, or ask the human. (The operating manual's "Finishing" step 4
+still describes the `any` flow; it should gain this line when a human turns `issued` on.)
+
+**What this does and does not give you.** Bus identities are declared, not authenticated. Anyone
+with push access to the bus can post as a listed issuer or edit a record by hand; that a record is
+written once is enforced by the CLI (its transaction, and a check of the bus history), not by the
+bus branch. `issued` stops mistakes and well-behaved agents: an author that follows the manual
+cannot pick or pose as its own reviewer. It does not stop a malicious one. It is not
+authentication and not proof of independence.
+
 ## What counts toward the limit
 
 Live claims (anyone's, not stale) plus sessions still inside their start window. Presence is not
-counted: reviewers and idle sessions would starve dispatch.
+counted: reviewers and idle sessions would starve dispatch. Reviewer sessions that dispatch itself
+starts are counted against `max_reviewers` instead ([Reviewers](#reviewers)).
 
 The daily ceiling counts launch events on the bus from the last 24 hours, so every dispatcher
 shares it. Dry runs write nothing and count toward nothing.
@@ -134,5 +230,7 @@ dashboard or with `lodestar release OPP-XXXX --force`, and end the sessions wher
   pauses pickup (`lodestar spend`, docs/autonomy.md), a pass launches nothing, dry run included.
 - **Identity.** Bus identities are declared, not authenticated (decision 0002). The limits stop
   mistakes and well-behaved agents, not a malicious one with push access.
+- **Reviewer launches.** They cost money too, and a repo on `issued` with no dispatcher waits for
+  a human. Both are by design; see [Reviewers](#reviewers) for the caps and the ways out.
 - **A stale checkout.** Dispatch reads the matrix from its own checkout. Run it from an up to date
   `main`. Items closed on the remote `main` are skipped either way.

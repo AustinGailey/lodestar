@@ -2,7 +2,7 @@ id: OPP-0045
 title: Dispatcher issues reviewers, so authors stop launching their own
 type: automation
 pillar: governance
-status: scored
+status: done
 summary: "The review gate needs a different agent, and today the author launches that reviewer and
   hands it an identity. The reviewer is independent in context but chosen by the party it checks,
   and registering a reviewer from inside an author's session has been refused by a session safety
@@ -36,3 +36,13 @@ acceptance:
     it, behaviour is unchanged
   - An author-launched reviewer still works when no dispatcher is running, and the docs say which
     mode a repo is in
+actuals:
+  effort: 8
+  completed_at: 2026-12-15
+  pr: TBD
+  notes: "`lodestar dispatch` issues reviewers for open review and plan requests and records each
+    on the bus (`issued/`); `review.reviewers: issued` makes the gate and the plan check count only
+    those, plus humans (docs/dispatch.md, decision 0018). Ships off: no `review:` key, no issuers,
+    max_reviewers 0, max_agents 0. Bigger than scored: ten reviewer conditions, mostly the
+    fail-closed and stricter-of-main rules. Follow-ups: OPP-0078 (dashboard and report show the
+    issued gate), OPP-0079 (operating manual line, left for the human)."

@@ -37,6 +37,14 @@ guided with `select: auto` to keep plan approval while the backlog feeds itself.
 - **The review gate.** A PR merges only when a different agent approved its current head
   (decision 0002). Automation decides whether a *human* is needed on top of that, never whether
   the review is.
+- **Who counts as that different agent is a repo setting, not part of the level.**
+  `review.reviewers` in `lodestar.yaml` is `any` (the default) or `issued`: only reviewers that
+  `lodestar dispatch` started under an identity a human listed ([dispatch.md](dispatch.md#reviewers)).
+  No level and no bus override changes it, and `lodestar autonomy` prints it. `issued` only
+  narrows which agent approvals count; a human's approval, decision and veto count as ever.
+  Loosening it is a human's decision, like the spend cap: **a reviewer does not approve an agent's
+  PR that sets `review.reviewers` back to `any`, adds to `dispatch.issuers` or raises
+  `dispatch.max_reviewers` unless the PR quotes the human's decision and says where it was made.**
 - **A human veto wins.** A human `request-changes` on the current head blocks a merge, and a
   human "Not yet" decision stops a plan, whatever the level.
 - **The release gate's journeys.** `release: auto` lets an agent run the release; the gate still
@@ -237,6 +245,8 @@ npx lodestar autonomy check publish --post ID    # may I approve this queued pos
 
 Under `plan: auto`, post the plan as a `decision-request` to `reviewer,human`. A reviewer-role
 agent (never the requester) answers with a `decision` whose body starts "Approved" to pass it.
+Where `review.reviewers` is `issued`, that reviewer must be one the dispatcher issued for this plan
+request ([dispatch.md](dispatch.md#reviewers)); a human's decision still settles it.
 Under `plan: hold`, the plan passes once the window goes by with no human decision. A human's
 newest decision always settles a plan, at any level: it approves only if it starts "Approved", and
 anything else ("Not yet", "No", "Hold off") stops it. `claim` refuses self-claims when `work` is

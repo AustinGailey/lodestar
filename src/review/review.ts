@@ -70,8 +70,12 @@ export function authorsOf(view: BusView, request: ReviewRequest | null): string[
   return [request.author, ...(holder && holder !== request.author ? [holder] : [])];
 }
 
-/** Pure gate logic: only reviews of `sha` by someone other than the author(s) count. */
-export function evaluate(request: ReviewRequest | null, reviews: Review[], sha: string, authors: string[] = []): Gate {
+/**
+ * Pure gate logic: only reviews of `sha` by someone other than the author(s) count. `counts`
+ * (src/review/issue.ts) narrows whose approval passes the gate; it never widens it, and a
+ * `request-changes` blocks whoever it is from. Without it nothing changes.
+ */
+export function evaluate(request: ReviewRequest | null, reviews: Review[], sha: string, authors: string[] = [], counts?: (r: Review) => boolean): Gate {
   const short = sha.slice(0, 7);
   if (!request) return { state: 'pending', description: 'No review requested (lodestar review request)' };
   const excluded = new Set([request.author, ...authors]);
@@ -84,7 +88,7 @@ export function evaluate(request: ReviewRequest | null, reviews: Review[], sha: 
   if (blockers.length) {
     return { state: 'failure', description: `Changes requested by ${blockers.map((r) => r.reviewer).join(', ')} on ${short}` };
   }
-  const approvals = verdicts.filter((r) => r.verdict === 'approve');
+  const approvals = verdicts.filter((r) => r.verdict === 'approve' && (!counts || counts(r)));
   if (approvals.length) {
     return { state: 'success', description: `Approved by ${approvals.map((r) => r.reviewer).join(', ')} on ${short}` };
   }

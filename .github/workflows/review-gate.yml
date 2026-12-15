@@ -4,6 +4,9 @@ name: review-gate
 # agent other than the author has approved the PR's current head on the lodestar-bus.
 # Make `lodestar/review` a required status check on main so GitHub enforces it.
 #
+# It runs the same evaluation as `lodestar review status`, and reads `review.reviewers` (any or
+# issued, docs/dispatch.md) from the `main` it checks out, never from a PR's branch.
+#
 # Every trigger runs the workflow file from the default branch, and the job checks out
 # `main`, so PR code is never checked out or executed here.
 #

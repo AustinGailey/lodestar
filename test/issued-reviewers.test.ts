@@ -1,0 +1,581 @@
+/**
+ * Dispatcher-issued reviewers (OPP-0045, decision 0018). Every launcher here is a stub that only
+ * records what it was asked for: no agent session is ever started. The only child process is the
+ * Lodestar CLI itself, run against a temp clone to read its output.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { git } from '../src/git.ts';
+import { fetchBus, transact, type BusView } from '../src/bus/bus.ts';
+import { hello, identityOf, type Agent } from '../src/bus/agents.ts';
+import { claim } from '../src/bus/claims.ts';
+import { listEvents } from '../src/bus/events.ts';
+import { listMessages, post, thread } from '../src/bus/messages.ts';
+import { Settings, currentPolicy, planVerdict, resolve, setLevel } from '../src/autonomy/policy.ts';
+import { DEFAULT_DISPATCH, loadDispatchConfig, parseDispatch, type DispatchConfig } from '../src/dispatch/config.ts';
+import { dispatchPass } from '../src/dispatch/dispatch.ts';
+import { DryRunLauncher, type LaunchRequest, type Launcher } from '../src/dispatch/launcher.ts';
+import { LAUNCH_EVENT, MAX_FAILED_STARTS } from '../src/dispatch/plan.ts';
+import { reviewerPrompt } from '../src/dispatch/reviewers.ts';
+import { DEFAULT_REVIEW, HUMAN_EXITS, cannotIssue, describeReviewers, loadReviewConfig, parseReviewSettings, reviewSettings, stricter, type ReviewSettings } from '../src/review/config.ts';
+import { ISSUED_DIR, gateFor, issuancePath, issuedFor, newIssuance, planApprovers, planTarget, planWaitNote, prTarget, type Issuance, type Target } from '../src/review/issue.ts';
+import { authorsOf, evaluate, listReviews, readRequest, requestReview, submitReview } from '../src/review/review.ts';
+import { humansOf } from '../src/warroom/settings.ts';
+import { makeRemote } from './helpers.ts';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+const tsx = import.meta.resolve('tsx');
+const read = (rel: string) => readFileSync(join(root, rel), 'utf8');
+
+const author: Agent = { id: 'builder-a', role: 'builder' };
+const issuer: Agent = { id: 'buddy-d', role: 'buddy' };
+const human: Agent = { id: 'human', role: 'human' };
+const selfMade: Agent = { id: 'reviewer-self', role: 'reviewer' };
+const SHA = 'a'.repeat(40);
+const OPP = 'OPP-0001';
+const BRANCH = 'opp/OPP-0001-x';
+const SECRET = 'PLAN-BODY-THAT-MUST-NOT-TRAVEL';
+
+const on = (maxAgents: number, over: Partial<DispatchConfig> = {}): DispatchConfig => ({ ...DEFAULT_DISPATCH, maxAgents, ...over });
+const issued = (issuers: string[] = [issuer.id], maxReviewers = 2): ReviewSettings => ({ mode: 'issued', issuers, maxReviewers, problems: [] });
+const any = (issuers: string[] = [issuer.id], maxReviewers = 2): ReviewSettings => ({ mode: 'any', issuers, maxReviewers, problems: [] });
+
+/** Starts nothing: it only records what dispatch asked for. */
+class StubLauncher implements Launcher {
+  readonly dryRun = false;
+  readonly requests: LaunchRequest[] = [];
+  constructor(readonly onLaunch: (req: LaunchRequest) => void = () => {}) {}
+  async launch(req: LaunchRequest) {
+    this.requests.push(req);
+    this.onLaunch(req);
+    return { sessionRef: `stub:${this.requests.length}` };
+  }
+}
+
+/** An author holding OPP-0001 at a level where an agent may approve plans; clones for the author, the dispatcher and reviewers. */
+function scene() {
+  const { clones } = makeRemote(4);
+  const [a, d, r, x] = clones as [string, string, string, string];
+  claim(a, author, OPP, BRANCH);
+  setLevel(d, human, { level: 'autopilot' });
+  return { a, d, r, x };
+}
+const askPlan = (a: string, body = `## Plan\n${SECRET}`) => post(a, author, { to: ['reviewer', 'human'], kind: 'decision-request', opp: OPP, body });
+const askReview = (a: string, pr = 7) => requestReview(a, author, { pr, branch: BRANCH, opp: OPP });
+const pass = (d: string, launcher: Launcher, review: ReviewSettings, config = on(1), by = issuer) => dispatchPass(d, by, launcher, { config, opps: [], review });
+const reviewOf = (reqs: LaunchRequest[], key: string) => reqs.find((q) => q.env.LODESTAR_DISPATCH_REVIEW === key);
+
+/** The plan check exactly as `lodestar autonomy check plan` runs it. */
+function planCheck(repo: string, settings: ReviewSettings) {
+  const view = fetchBus(repo);
+  const humans = humansOf(view);
+  const messages = thread(view, OPP);
+  const reviewers = new Set(view.list('agents').map((p) => view.readJson<{ id: string; role: string }>(p)!).filter((x) => x.role === 'reviewer').map((x) => x.id));
+  return planVerdict(currentPolicy(repo, view, humans), messages, OPP, author.id, humans, Date.now(), planApprovers(view, messages, OPP, author.id, settings, reviewers));
+}
+const gate = (repo: string, settings: ReviewSettings, pr = 7) => {
+  const view = fetchBus(repo);
+  return gateFor(view, pr, SHA, settings, humansOf(view), 1);
+};
+/** What a hand-edit of the bus looks like: a record written outside `lodestar dispatch`. */
+function writeRecord(repo: string, as: Agent, path: string, content: string) {
+  transact(repo, `by hand: ${path}`, identityOf(as), () => [{ path, content }]);
+}
+const prT = (view: BusView, pr = 7): Target => prTarget(view, readRequest(view, pr)!);
+const approve = (repo: string, who: Agent, pr = 7) => submitReview(repo, who, { pr, sha: SHA, verdict: 'approve', blocking: 0, body: 'Checked the acceptance criteria.' });
+const decide = (repo: string, who: Agent, replyTo: string, body = 'Approved.') => post(repo, who, { to: [author.id], kind: 'decision', opp: OPP, replyTo, body });
+
+// ── settings ──────────────────────────────────────────────────────────────────────────────────
+
+test('settings: `any` by default, strict keys, and nothing is turned on in this repo', () => {
+  assert.deepEqual(parseReviewSettings(null), DEFAULT_REVIEW);
+  assert.deepEqual(parseReviewSettings('autonomy:\n  level: guided\n'), DEFAULT_REVIEW);
+  assert.equal(DEFAULT_REVIEW.mode, 'any');
+  assert.equal(DEFAULT_REVIEW.maxReviewers, 0, 'reviewer launches are their own opt-in, off by default');
+  assert.deepEqual(parseReviewSettings('review:\n  reviewers: issued\ndispatch:\n  max_agents: 2\n  issuers: [buddy-d, buddy-d]\n  max_reviewers: 1\n'), { mode: 'issued', issuers: ['buddy-d'], maxReviewers: 1, problems: [] });
+  assert.throws(() => parseReviewSettings('review:\n  reviewers: sometimes\n'), /review is invalid/);
+  assert.throws(() => parseReviewSettings('review:\n  reviewers: issued\n  issuers: [x]\n'), /review is invalid/, 'unknown keys are refused');
+  assert.throws(() => parseReviewSettings('dispatch:\n  issuers: "buddy-d"\n'), /dispatch is invalid/);
+  assert.throws(() => parseReviewSettings('dispatch:\n  max_reviewers: -1\n'), /dispatch is invalid/);
+  // The dispatch section accepts the two new keys and reads exactly as before.
+  assert.deepEqual(parseDispatch({ max_agents: 2, issuers: ['buddy-d'], max_reviewers: 1 }), { maxAgents: 2, maxPerDay: 20, startMinutes: 30 });
+  assert.throws(() => parseDispatch({ issuers: ['Not An Id'] }), /dispatch is invalid/);
+
+  // Condition 9: this PR turns nothing on.
+  const here = loadReviewConfig(root);
+  assert.deepEqual([here.mode, here.issuers, here.maxReviewers], ['any', [], 0]);
+  assert.equal(loadDispatchConfig(root).maxAgents, 0);
+  assert.doesNotMatch(read('lodestar.yaml'), /^review:/m);
+});
+
+test('settings: the stricter of the working tree and main, key by key, and unreadable means issued with nobody', () => {
+  const s = (mode: 'any' | 'issued', issuers: string[], maxReviewers: number): ReviewSettings => ({ mode, issuers, maxReviewers, problems: [] });
+  assert.deepEqual(stricter(s('any', ['a', 'b'], 3), s('issued', ['b', 'c'], 1)), s('issued', ['b'], 1));
+  assert.deepEqual(stricter(s('issued', ['a'], 1), s('any', [], 0)), s('issued', [], 0), 'an issuer main does not list is no issuer');
+  assert.deepEqual(stricter(s('any', ['a'], 2), s('any', ['a'], 2)), s('any', ['a'], 2));
+
+  const { clones: [a, b] } = makeRemote(2);
+  const commit = (dir: string, yaml: string, push: boolean) => {
+    writeFileSync(join(dir, 'lodestar.yaml'), yaml);
+    if (!push) return;
+    git(dir, ['add', '.']);
+    git(dir, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'settings']);
+    git(dir, ['push', '-q', 'origin', 'HEAD:main']);
+  };
+  assert.deepEqual(reviewSettings(a!), DEFAULT_REVIEW, 'no file anywhere: any, as before');
+  commit(b!, 'review:\n  reviewers: issued\ndispatch:\n  max_agents: 1\n  issuers: [buddy-d]\n  max_reviewers: 2\n', true);
+  // Condition 3: a branch under judgement cannot read itself as `any`, add an issuer or raise the cap.
+  commit(a!, 'review:\n  reviewers: any\ndispatch:\n  max_agents: 1\n  issuers: [buddy-d, builder-a]\n  max_reviewers: 9\n', false);
+  assert.deepEqual(reviewSettings(a!), { mode: 'issued', issuers: ['buddy-d'], maxReviewers: 2, problems: [] });
+  commit(a!, 'autonomy:\n  level: guided\n', false);
+  assert.equal(reviewSettings(a!).mode, 'issued', 'deleting the key on a branch changes nothing');
+  assert.deepEqual(reviewSettings(a!).issuers, [], 'and it cannot issue either');
+
+  // Condition 4: a key that does not parse is never read as `any`.
+  commit(a!, 'review:\n  reviewers: whoever\n', false);
+  const broken = reviewSettings(a!);
+  assert.deepEqual([broken.mode, broken.issuers, broken.maxReviewers], ['issued', [], 0]);
+  assert.match(broken.problems.join(' '), /this checkout: .*review is invalid/);
+  commit(a!, 'review: [not: {closed\n', false);
+  assert.equal(reviewSettings(a!).mode, 'issued', 'nor is a file that is not YAML');
+});
+
+test('settings: the mode is not an autonomy setting, so no bus override can switch it', () => {
+  assert.equal(Settings.safeParse({ level: 'full', review: { reviewers: 'any' } }).success, false);
+  assert.equal(Settings.safeParse({ level: 'full', reviewers: 'any' }).success, false);
+  const { a, d, x } = scene();
+  askReview(a);
+  hello(x, 'reviewer', selfMade.id);
+  approve(x, selfMade);
+  // A human turns the dial all the way up, and someone writes an "override" by hand: still issued.
+  setLevel(d, human, { level: 'full' });
+  writeRecord(a, author, 'autonomy/29991231T000000000Z-human-ffff.json', JSON.stringify({ level: 'full', review: { reviewers: 'any' }, by: 'human', at: '2999-12-31T00:00:00.000Z' }));
+  writeRecord(a, author, 'review/settings.json', JSON.stringify({ reviewers: 'any' }));
+  assert.equal(gate(a, issued()).state, 'pending');
+});
+
+test('validate and autonomy: an invalid key is an error, the mode is printed, and `issued` with nothing able to issue warns', () => {
+  const { clones: [a] } = makeRemote(1);
+  const env = { ...process.env, LODESTAR_AGENT: 'builder-a', LODESTAR_ROLE: 'builder' };
+  const run = (...args: string[]) => spawnSync(process.execPath, ['--import', tsx, cli, ...args], { cwd: a!, env, encoding: 'utf8' });
+
+  const plain = run('validate');
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.equal(plain.stderr, '', 'with no `review:` key validate says nothing new');
+  assert.match(run('autonomy').stdout, /^reviewers: any \(/m, 'the mode is printed (AC4)');
+
+  writeFileSync(join(a!, 'lodestar.yaml'), 'review:\n  reviewers: whoever\n');
+  const bad = run('validate');
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /review is invalid/);
+
+  writeFileSync(join(a!, 'lodestar.yaml'), 'review:\n  reviewers: issued\n');
+  const stuck = run('validate');
+  assert.equal(stuck.status, 0, 'a warning, not an error');
+  assert.match(stuck.stderr, /warning: review\.reviewers is issued and no reviewer can be issued: .*max_agents.*dispatch\.issuers.*max_reviewers/);
+  const shown = run('autonomy').stdout;
+  assert.match(shown, /^reviewers: issued \(/m);
+  assert.match(shown, /NEEDS YOU: no reviewer can be issued/);
+  assert.match(shown, /a human approves the head/);
+  const status = run('status').stdout;
+  assert.match(status, /REVIEWERS\nreviewers: issued/);
+  assert.match(status, /NEEDS YOU/, 'condition 6: `status` says why and names the human exits');
+
+  // Condition 6, the checks an author runs: each says why it waits and what a human can do.
+  writeFileSync(join(a!, 'lodestar.yaml'), 'autonomy:\n  level: autopilot\nreview:\n  reviewers: issued\n');
+  claim(a!, author, OPP, BRANCH);
+  askReview(a!);
+  askPlan(a!);
+  git(a!, ['push', '-q', 'origin', 'HEAD:refs/pull/7/head']);
+  const gateOut = run('review', 'status', '--pr', '7');
+  assert.equal(gateOut.status, 1);
+  assert.match(gateOut.stdout, /^reviewers: issued/m);
+  assert.match(gateOut.stdout, /PENDING: Awaiting a dispatcher-issued reviewer .*no reviewer can be issued: .*a human approves the head/);
+  const merge = run('autonomy', 'check', 'merge', '--pr', '7');
+  assert.equal(merge.status, 1);
+  assert.match(merge.stdout, /^WAIT .*no reviewer can be issued: .*a human approves the head/);
+  const planOut = run('autonomy', 'check', 'plan', '--opp', OPP);
+  assert.equal(planOut.status, 1);
+  assert.match(planOut.stdout, /^WAIT .*dispatcher-issued reviewers here .*no reviewer can be issued: .*decision starting "Approved"/);
+  // The human exit, through the CLI: a human approves the head and the plan.
+  const asHuman = (...args: string[]) => spawnSync(process.execPath, ['--import', tsx, cli, ...args], { cwd: a!, env: { ...env, LODESTAR_AGENT: 'human', LODESTAR_ROLE: 'human' }, encoding: 'utf8' });
+  const head = git(a!, ['rev-parse', 'HEAD']);
+  assert.equal(asHuman('review', 'submit', '--pr', '7', '--sha', head, '--verdict', 'approve', 'Read it myself.').status, 0);
+  assert.equal(asHuman('post', '--to', author.id, '--kind', 'decision', '--opp', OPP, 'Approved.').status, 0);
+  assert.match(run('review', 'status', '--pr', '7').stdout, /SUCCESS: Approved by human/);
+  assert.match(run('autonomy', 'check', 'merge', '--pr', '7').stdout, /^GO /);
+  assert.match(run('autonomy', 'check', 'plan', '--opp', OPP).stdout, /^GO .*approved by human/);
+});
+
+// ── AC1 and AC2: the dispatcher starts the reviewer and records who issued it ─────────────────
+
+test('AC1+AC2: a review request and a plan request each get a reviewer in one pass, recorded on the bus, with the author doing nothing', async () => {
+  const { a, d } = scene();
+  const plan = askPlan(a);
+  askReview(a);
+  const before = fetchBus(d).commit!;
+
+  // Dry run first: it shows both launches and leaves the bus exactly as it was.
+  const dry = new DryRunLauncher();
+  const rehearsal = await pass(d, dry, any());
+  assert.equal(rehearsal.reviewers!.launched.length, 2);
+  assert.equal(fetchBus(d).commit, before, 'a dry run writes nothing');
+  assert.deepEqual(fetchBus(d).list(ISSUED_DIR), []);
+
+  // Condition 2: the only builder slot is held by the author's claim, and the reviewers still launch.
+  const stub = new StubLauncher();
+  const r = await pass(d, stub, any(), on(1));
+  assert.equal(r.plan.room, 0, 'no room for a builder: the author holds the one slot');
+  assert.equal(stub.requests.length, 2);
+  assert.ok(stub.requests.every((q) => q.role === 'reviewer' && /^reviewer-[0-9a-f]{4}$/.test(q.agentId) && q.env.LODESTAR_ROLE === 'reviewer'));
+  const forPr = reviewOf(stub.requests, 'pr-7')!;
+  const forPlan = reviewOf(stub.requests, `plan-${OPP}`)!;
+  assert.ok(forPr && forPlan, 'one for the PR, one for the plan');
+  assert.notEqual(forPr.agentId, forPlan.agentId, 'one identity, one target');
+
+  const view = fetchBus(d);
+  const prRecord = view.readJson<Issuance>(`${ISSUED_DIR}/pr-7/${forPr.agentId}.json`)!;
+  assert.deepEqual([prRecord.reviewer, prRecord.by, prRecord.for], [forPr.agentId, issuer.id, { pr: 7, request: readRequest(view, 7)!.at }]);
+  const planRecord = view.readJson<Issuance>(`${ISSUED_DIR}/plan-${OPP}/${plan.id}/${forPlan.agentId}.json`)!;
+  assert.deepEqual([planRecord.reviewer, planRecord.by, planRecord.for], [forPlan.agentId, issuer.id, { opp: OPP, request: plan.id }]);
+  assert.equal(listEvents(view).filter((e) => e.kind === LAUNCH_EVENT).length, 2, 'both count toward the shared daily ceiling');
+
+  // The author did nothing: every bus commit since the requests is the dispatcher's.
+  const writers = new Set(git(d, ['log', '--format=%an', `${before}..${view.commit}`]).split('\n'));
+  assert.deepEqual([...writers], [`lodestar:${issuer.id}`]);
+
+  // A live issuance: the next pass starts no second reviewer for the same request.
+  const again = new StubLauncher();
+  const second = await pass(d, again, any());
+  assert.equal(again.requests.length, 0);
+  assert.match(second.reviewers!.plan.waiting.map((w) => w.reason).join(' '), /already starting on it/);
+});
+
+test('reviewer launches keep every dispatch opt-in: off, not listed, capped, and the daily ceiling', async () => {
+  const { a, d } = scene();
+  askPlan(a);
+  askReview(a);
+  const before = fetchBus(d).commit;
+  const stub = new StubLauncher();
+
+  const off = await pass(d, stub, any(), on(0));
+  assert.equal(off.reviewers, undefined, 'max_agents 0: dispatch is off, reviewers included');
+  const noCap = await pass(d, stub, any([issuer.id], 0));
+  assert.equal(noCap.reviewers, undefined, 'max_reviewers 0, the default: no reviewer step at all');
+  const stranger = await pass(d, stub, any(['buddy-other']));
+  assert.match(stranger.reviewers!.plan.blocked!, /not listed in dispatch\.issuers/);
+  const nobody = await pass(d, stub, issued([]));
+  assert.match(nobody.reviewers!.plan.blocked!, /not listed in dispatch\.issuers/, 'an empty list never falls back to "any dispatcher"');
+  const byAuthor = await dispatchPass(a, author, stub, { config: on(1), opps: [], review: any([author.id]) });
+  assert.match(byAuthor.reviewers!.plan.waiting.map((w) => w.reason).join(' '), /is an author .* cannot issue its reviewer/);
+  const ceiling = await pass(d, stub, any(), on(1, { maxPerDay: 0 }));
+  assert.match(ceiling.reviewers!.plan.waiting.map((w) => w.reason).join(' '), /daily ceiling/);
+  assert.equal(stub.requests.length, 0);
+  assert.equal(fetchBus(d).commit, before, 'and none of those passes wrote anything');
+
+  const one = await pass(d, stub, any([issuer.id], 1));
+  assert.equal(stub.requests.length, 1, 'max_reviewers 1: one at a time');
+  assert.match(one.reviewers!.plan.waiting.map((w) => w.reason).join(' '), /reviewer limit is reached/);
+});
+
+test('reviewer prompts carry ids only: no title, no plan text', async () => {
+  const { a, d } = scene();
+  const plan = askPlan(a);
+  askReview(a);
+  const stub = new StubLauncher();
+  await pass(d, stub, any());
+  for (const q of stub.requests) {
+    assert.doesNotMatch(JSON.stringify(q), new RegExp(SECRET));
+    assert.doesNotMatch(q.prompt, /Example opportunity/, 'not even the item title');
+    assert.match(q.prompt, new RegExp(`hello --role reviewer --id ${q.agentId}`));
+    assert.equal(q.env.LODESTAR_DISPATCH_PROMPT, q.prompt);
+  }
+  assert.match(reviewOf(stub.requests, 'pr-7')!.prompt, /Review PR #7 \(OPP-0001\) with the `lodestar-review` skill/);
+  assert.match(reviewOf(stub.requests, `plan-${OPP}`)!.prompt, new RegExp(`--kind decision --opp ${OPP} --reply-to ${plan.id}`));
+  assert.match(reviewerPrompt({ kind: 'pr', pr: 3, request: 'x', authors: [] }, 'reviewer-0000'), /Review PR #3 with/);
+});
+
+// ── AC3 and AC4: what the gate and the plan check count ───────────────────────────────────────
+
+test('AC3: under `issued` a self-declared reviewer leaves the gate pending and the plan waiting; the issued one passes both', async () => {
+  const { a, d, r, x } = scene();
+  const plan = askPlan(a);
+  askReview(a);
+  hello(x, 'reviewer', selfMade.id);
+  approve(x, selfMade);
+  decide(x, selfMade, plan.id);
+
+  const pending = gate(a, issued());
+  assert.equal(pending.state, 'pending');
+  assert.match(pending.description, /dispatcher-issued reviewer/);
+  assert.match(pending.description, /a human approves the head/, 'the human exits are named');
+  const waiting = planCheck(a, issued());
+  assert.equal(waiting.ok, false);
+  assert.match(waiting.reason, /waiting for another agent/);
+
+  // AC4, and "without it, behaviour is unchanged": the same bus under `any` passes, exactly as `evaluate` and `planVerdict` say.
+  const view = fetchBus(a);
+  const request = readRequest(view, 7);
+  assert.deepEqual(gate(a, any()), evaluate(request, listReviews(view, 7), SHA, authorsOf(view, request)));
+  assert.deepEqual(gate(a, any()), { state: 'success', description: `Approved by ${selfMade.id} on ${SHA.slice(0, 7)}` });
+  assert.deepEqual(planCheck(a, any()), { ok: true, reason: `approved by ${selfMade.id} (plan check is auto)` });
+  assert.deepEqual(gate(a, DEFAULT_REVIEW), gate(a, any()), 'and with no dispatcher configured at all');
+
+  // The dispatcher issues reviewers; each registers under the identity it was given and answers.
+  const stub = new StubLauncher();
+  await pass(d, stub, issued());
+  const prReviewer: Agent = { id: reviewOf(stub.requests, 'pr-7')!.agentId, role: 'reviewer' };
+  const planReviewer: Agent = { id: reviewOf(stub.requests, `plan-${OPP}`)!.agentId, role: 'reviewer' };
+  hello(r, 'reviewer', prReviewer.id);
+  approve(r, prReviewer);
+  hello(r, 'reviewer', planReviewer.id);
+  decide(r, planReviewer, plan.id);
+
+  assert.equal(gate(a, issued()).state, 'success');
+  assert.match(gate(a, issued()).description, new RegExp(`Approved by ${prReviewer.id} on`), 'only the issued reviewer is named as the approver');
+  assert.deepEqual(planCheck(a, issued()), { ok: true, reason: `approved by ${planReviewer.id} (plan check is auto)` });
+
+  // Abuse: an identity issued for one target counts for nothing else.
+  approve(r, planReviewer);
+  assert.doesNotMatch(gate(a, issued()).description, new RegExp(planReviewer.id), 'the plan reviewer is not a PR reviewer');
+  askReview(a, 8);
+  approve(r, prReviewer, 8);
+  assert.equal(gate(a, issued(), 8).state, 'pending', 'issued for PR 7, approving PR 8: not counted');
+  assert.equal(gate(a, any(), 8).state, 'success', 'which `any` would have passed');
+
+  // With the request answered, the next pass has nothing to do for PR 7 or the plan.
+  const later = new StubLauncher();
+  await pass(d, later, issued());
+  assert.deepEqual(later.requests.map((q) => q.env.LODESTAR_DISPATCH_REVIEW), ['pr-8']);
+});
+
+test('a human always wins under `issued`: a veto blocks an issued approval, and a human approval is the way out when nothing can issue', async () => {
+  const { a, d, r } = scene();
+  const plan = askPlan(a);
+  askReview(a);
+  const stub = new StubLauncher();
+  await pass(d, stub, issued());
+  const prReviewer: Agent = { id: reviewOf(stub.requests, 'pr-7')!.agentId, role: 'reviewer' };
+  const planReviewer: Agent = { id: reviewOf(stub.requests, `plan-${OPP}`)!.agentId, role: 'reviewer' };
+  hello(r, 'reviewer', prReviewer.id);
+  approve(r, prReviewer);
+  hello(r, 'reviewer', planReviewer.id);
+  decide(r, planReviewer, plan.id);
+  assert.equal(gate(a, issued()).state, 'success');
+  assert.equal(planCheck(a, issued()).ok, true);
+
+  // A human "Not yet" and a human request-changes both stop it, issued approval or not.
+  decide(d, human, plan.id, 'Not yet: split it in two.');
+  assert.deepEqual(planCheck(a, issued()), { ok: false, reason: 'human did not approve: revise the plan and ask again' });
+  submitReview(d, human, { pr: 7, sha: SHA, verdict: 'request-changes', blocking: 1, body: 'One thing to fix.' });
+  assert.equal(gate(a, issued()).state, 'failure');
+  // So does a request-changes from a self-declared reviewer: only approvals are narrowed.
+  const { a: a2, x: x2 } = scene();
+  askReview(a2);
+  hello(x2, 'reviewer', selfMade.id);
+  submitReview(x2, selfMade, { pr: 7, sha: SHA, verdict: 'request-changes', blocking: 1, body: 'Broken.' });
+  assert.deepEqual(gate(a2, issued()), gate(a2, any()));
+  assert.equal(gate(a2, issued()).state, 'failure');
+
+  // Condition 6: no dispatcher, no issuers, max_reviewers 0. The human exits work for a PR and for a plan.
+  const { a: a3, d: d3 } = scene();
+  const plan3 = askPlan(a3);
+  askReview(a3);
+  const closed = issued([], 0);
+  assert.match(cannotIssue(closed, 0)!, /dispatch is off.*dispatch\.issuers.*max_reviewers/);
+  assert.match(gate(a3, closed).description, /no reviewer can be issued/);
+  assert.match(planWaitNote(closed, 0), /no reviewer can be issued: .*a human answers the plan with a decision starting "Approved".*back to `any`/);
+  assert.match(describeReviewers(closed, 0).join('\n'), /NEEDS YOU/);
+  assert.ok(HUMAN_EXITS.includes('review submit') && HUMAN_EXITS.includes('"Approved"') && HUMAN_EXITS.includes('`any`'));
+  assert.equal(planCheck(a3, closed).ok, false);
+  approve(d3, human);
+  decide(d3, human, plan3.id, 'Approved, go ahead.');
+  assert.deepEqual(gate(a3, closed), { state: 'success', description: `Approved by human on ${SHA.slice(0, 7)}` });
+  assert.deepEqual(planCheck(a3, closed), { ok: true, reason: 'approved by human' });
+});
+
+// ── abuse: records an author writes for itself never count ────────────────────────────────────
+
+test('abuse: hand-written issuance records fail every way an author could try', () => {
+  const { a, d, x } = scene();
+  askReview(a);
+  askReview(a, 8);
+  const view0 = fetchBus(a);
+  const t7 = prT(view0, 7);
+  const t8 = prT(view0, 8);
+  const at = new Date().toISOString();
+  const refusal = (reviewer: string, settings: ReviewSettings, t = t7) => {
+    const view = fetchBus(a);
+    const got = issuedFor(view, t, settings);
+    assert.ok(!got.valid.some((i) => i.reviewer === reviewer), `${reviewer} must not count`);
+    return got.refused.find((f) => f.path === issuancePath(t, reviewer))?.reason ?? '';
+  };
+  const counts = (reviewer: string, settings: ReviewSettings, t = t7) => issuedFor(fetchBus(a), t, settings).valid.some((i) => i.reviewer === reviewer);
+  const forge = (t: Target, reviewer: string, by: string, when = at) => {
+    const rec = newIssuance(t, reviewer, by, when);
+    writeRecord(a, author, rec.path, rec.content);
+    return rec;
+  };
+
+  // The author issues its own reviewer, even when someone listed the author as an issuer.
+  forge(t7, 'reviewer-a001', author.id);
+  assert.match(refusal('reviewer-a001', issued([issuer.id, author.id])), /is an author/);
+  assert.match(refusal('reviewer-a001', issued()), /not listed in dispatch\.issuers/);
+  // An issuer nobody listed, and an empty list.
+  forge(t7, 'reviewer-a002', 'buddy-zz');
+  assert.match(refusal('reviewer-a002', issued()), /not listed in dispatch\.issuers/);
+  forge(t7, 'reviewer-a003', issuer.id);
+  assert.match(refusal('reviewer-a003', issued([])), /not listed in dispatch\.issuers/, 'empty list: nothing counts');
+  assert.ok(counts('reviewer-a003', issued()), 'the same record under a listed issuer is what a valid one looks like');
+  // Issued to itself, and to the author.
+  forge(t7, issuer.id, issuer.id);
+  assert.match(refusal(issuer.id, issued()), /cannot issue itself/);
+  forge(t7, author.id, issuer.id);
+  assert.match(refusal(author.id, issued()), /reviewer is an author/);
+  // An identity that was already on the bus: registered, or merely heard from.
+  hello(x, 'reviewer', selfMade.id);
+  forge(t7, selfMade.id, issuer.id, new Date().toISOString());
+  assert.match(refusal(selfMade.id, issued()), /was on the bus before it was issued/);
+  post(x, { id: 'reviewer-chatty', role: 'reviewer' }, { to: ['all'], kind: 'fyi', body: 'hello' });
+  forge(t7, 'reviewer-chatty', issuer.id, new Date().toISOString());
+  assert.match(refusal('reviewer-chatty', issued()), /was on the bus before it was issued/);
+  // Path and content disagree: PR 7's record copied under PR 8, and a file named for another id.
+  const good = newIssuance(t7, 'reviewer-a004', issuer.id, at);
+  writeRecord(a, author, good.path.replace('pr-7', 'pr-8'), good.content);
+  assert.match(refusal('reviewer-a004', issued(), t8), /not at the path its content names|issued for another request/);
+  writeRecord(a, author, issuancePath(t7, 'reviewer-a005'), newIssuance(t7, 'reviewer-a006', issuer.id, at).content);
+  assert.match(refusal('reviewer-a005', issued()), /not at the path its content names/);
+  // One id, one target: the valid reviewer of PR 7 gets a second record for PR 8.
+  forge(t8, 'reviewer-a003', issuer.id, new Date(Date.now() + 1000).toISOString());
+  assert.match(refusal('reviewer-a003', issued(), t8), /earlier record: one identity, one target/);
+  assert.ok(counts('reviewer-a003', issued()), 'the first still stands');
+  // Overwriting a record: the first version was for another issuer; the rewrite names a listed one.
+  forge(t7, 'reviewer-a007', 'buddy-zz');
+  forge(t7, 'reviewer-a007', issuer.id);
+  assert.match(refusal('reviewer-a007', issued()), /changed after it was written/);
+  // Unreadable, and unreadable-but-JSON.
+  writeRecord(a, author, issuancePath(t7, 'reviewer-a008'), '{ not json');
+  assert.match(refusal('reviewer-a008', issued()), /cannot be read/);
+  writeRecord(a, author, issuancePath(t7, 'reviewer-a009'), JSON.stringify({ reviewer: 'reviewer-a009', by: issuer.id, for: { pr: 7, opp: OPP, request: t7.request }, at }));
+  assert.match(refusal('reviewer-a009', issued()), /cannot be read/);
+
+  // None of it moves the gate: every forged identity approves, and only the one well-formed record counts.
+  for (const id of ['reviewer-a001', 'reviewer-a002', 'reviewer-a004', 'reviewer-a005', 'reviewer-a007', 'reviewer-a008', 'reviewer-a009', selfMade.id, 'reviewer-chatty']) {
+    approve(d, { id, role: 'reviewer' });
+    approve(d, { id, role: 'reviewer' }, 8);
+  }
+  assert.equal(gate(a, issued()).state, 'pending');
+  assert.equal(gate(a, issued(), 8).state, 'pending');
+  assert.equal(gate(a, any()).state, 'success', 'all of which `any` counts, as it always has');
+  // A review dated before the issuance puts the id on the bus before it was issued (condition 5).
+  const late = newIssuance(t7, 'reviewer-a010', issuer.id, new Date(Date.now() + 60_000).toISOString());
+  approve(d, { id: 'reviewer-a010', role: 'reviewer' });
+  writeRecord(a, author, late.path, late.content);
+  assert.match(refusal('reviewer-a010', issued()), /was on the bus before it was issued/);
+  assert.equal(gate(a, issued()).state, 'pending');
+});
+
+// ── condition 7: live issuance, re-requests, revised plans, failed starts ─────────────────────
+
+test('a re-request after a push and a revised plan are new requests: the old reviewer no longer counts and a new one is issued', async () => {
+  const { a, d, r } = scene();
+  const plan1 = askPlan(a);
+  askReview(a);
+  const stub = new StubLauncher();
+  await pass(d, stub, issued());
+  const pr1: Agent = { id: reviewOf(stub.requests, 'pr-7')!.agentId, role: 'reviewer' };
+  const planR1: Agent = { id: reviewOf(stub.requests, `plan-${OPP}`)!.agentId, role: 'reviewer' };
+  hello(r, 'reviewer', pr1.id);
+  hello(r, 'reviewer', planR1.id);
+  approve(r, pr1);
+  decide(r, planR1, plan1.id);
+  assert.equal(gate(a, issued()).state, 'success');
+  assert.equal(planCheck(a, issued()).ok, true);
+
+  // The author pushes, asks again, and posts a revised plan.
+  askReview(a);
+  const plan2 = askPlan(a, '## Plan, revised');
+  approve(r, pr1);
+  decide(r, planR1, plan2.id);
+  assert.equal(gate(a, issued()).state, 'pending', 'the first reviewer was issued for the first request');
+  assert.equal(planCheck(a, issued()).ok, false, 'and the first plan reviewer for the first plan');
+  const view = fetchBus(a);
+  assert.equal(planTarget(view, listMessages(view), OPP, author.id)!.request, plan2.id);
+
+  const next = new StubLauncher();
+  await pass(d, next, issued());
+  assert.deepEqual(next.requests.map((q) => q.env.LODESTAR_DISPATCH_REVIEW).sort(), ['plan-OPP-0001', 'pr-7']);
+  const pr2: Agent = { id: reviewOf(next.requests, 'pr-7')!.agentId, role: 'reviewer' };
+  const planR2: Agent = { id: reviewOf(next.requests, `plan-${OPP}`)!.agentId, role: 'reviewer' };
+  assert.ok(pr2.id !== pr1.id && planR2.id !== planR1.id, 'fresh identities');
+  hello(r, 'reviewer', pr2.id);
+  hello(r, 'reviewer', planR2.id);
+  approve(r, pr2);
+  decide(r, planR2, plan2.id);
+  assert.equal(gate(a, issued()).state, 'success');
+  assert.equal(planCheck(a, issued()).ok, true);
+});
+
+test('at most 2 failed reviewer starts per request, then one blocker to the human', async () => {
+  const { a, d } = scene();
+  askReview(a);
+  const broken: Launcher = { dryRun: false, launch: async () => Promise.reject(new Error('launch command exited 1')) };
+  const blockers = () => listMessages(fetchBus(d)).filter((m) => m.kind === 'blocker');
+
+  const first = await pass(d, broken, issued());
+  assert.deepEqual(first.reviewers!.failed.map((f) => f.target), ['pr-7']);
+  assert.equal(blockers().length, 0);
+  const second = await pass(d, broken, issued());
+  assert.equal(second.reviewers!.failed.length, 1, 'tried once more');
+  assert.equal(fetchBus(d).list(`${ISSUED_DIR}/pr-7`).length, MAX_FAILED_STARTS);
+
+  const stub = new StubLauncher();
+  const third = await pass(d, stub, issued());
+  assert.equal(stub.requests.length, 0, 'no third launch');
+  assert.match(third.reviewers!.plan.waiting[0]!.reason, /2 reviewers did not answer/);
+  await pass(d, stub, issued());
+  const sent = blockers();
+  assert.equal(sent.length, 1, 'the human is asked once, not on every pass');
+  assert.deepEqual(sent[0]!.to, ['human']);
+  assert.match(sent[0]!.body, /stopped issuing reviewers for PR #7.*a human review or decision always counts/);
+
+  // A reviewer that never answers inside the start window is a failed start too.
+  const { a: a2, d: d2 } = scene();
+  askReview(a2);
+  const quiet = new StubLauncher();
+  const t0 = Date.now();
+  const at = (minutes: number) => dispatchPass(d2, issuer, quiet, { config: on(1), opps: [], review: issued(), now: t0 + minutes * 60_000 });
+  await at(0);
+  await at(10);
+  assert.equal(quiet.requests.length, 1, 'inside the 30 minute window the issuance is live');
+  await at(31);
+  assert.equal(quiet.requests.length, 2, 'the window ran out: one more');
+  await at(62);
+  await at(93);
+  assert.equal(quiet.requests.length, 2, 'and then it stops');
+});
+
+// ── docs: honest, and they say which mode a repo is in ────────────────────────────────────────
+
+test('docs: the mode, the three settings, the human exits and the limits of bus identity are written down', () => {
+  const dispatch = read('docs/dispatch.md');
+  for (const needle of ['review.reviewers', '`issued`', '`any`', 'dispatch.issuers', 'max_reviewers', 'issued/pr-<n>/<reviewer-id>.json', 'live issuance', 'npx lodestar autonomy']) {
+    assert.ok(dispatch.includes(needle), `docs/dispatch.md mentions ${needle}`);
+  }
+  const decision = read('docs/decisions/0018-issued-reviewers.md');
+  for (const doc of [dispatch, decision]) {
+    assert.match(doc, /declared, not authenticated/);
+    assert.match(doc, /push access/);
+    assert.match(doc, /not (a |an )?(authentication|proof of independence)/i);
+    assert.match(doc, /enforced by the CLI/i);
+  }
+  assert.match(read('docs/autonomy.md'), /review\.reviewers/);
+  assert.match(read('docs/autonomy.md'), /quotes the human's decision/);
+  assert.match(read('docs/collaboration.md'), /issued\/pr-<n>/);
+  assert.match(read('.github/workflows/review-gate.yml'), /review\.reviewers/);
+});

@@ -24,8 +24,10 @@ import { DEFAULT_WEEKS, buildVelocity, calibrate, calibrationLine, renderVelocit
 import { nextReady, pickVerdict } from './matrix/next.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, statusOnMain } from './matrix/durable.ts';
-import { authorsOf, evaluate, listReviews, prHead, readRequest, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
+import { listReviews, prHead, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
 import { openPulls, setStatus } from './review/github.ts';
+import { cannotIssue, describeReviewers, loadReviewConfig, reviewSettings, type ReviewSettings } from './review/config.ts';
+import { gateFor, planApprovers, planWaitNote } from './review/issue.ts';
 import { githubIssues } from './sync/github-issues.ts';
 import { applySync, duplicates, planSync } from './sync/tracker.ts';
 import { AGENT_MODES, PILLARS, THEATERS, TYPES, type Theater } from './matrix/schema.ts';
@@ -94,6 +96,7 @@ Dispatch (docs/dispatch.md): start a builder session per ready item, up to dispa
   dispatch [--limit N] [--dry-run] [--json]   One pass: launch sessions for what \`next\` offers while there is room.
                                    Off until max_agents is above 0, and a dry run until ${'`LODESTAR_DISPATCH_CMD`'} names
                                    a launch command. --limit lowers the limit for this pass, never raises it
+                                   With dispatch.max_reviewers above 0 it also issues a reviewer per open review or plan request.
   dispatch reset OPP               Human only. Let dispatch try an item again after its sessions failed to claim it
 
 Observatory (the live 3D star chart of agents, gates and comms; \`warroom\` is an alias)
@@ -251,11 +254,13 @@ async function review(repo: string, sub: string | undefined, positionals: string
       if (flags.sha && flags.sha !== sha) fail(`PR #${pr} head is ${sha.slice(0, 7)}, not ${String(flags.sha).slice(0, 7)}: the gate only judges the current head`);
       const view = fetchBus(repo);
       const reviews = listReviews(view, pr);
-      const request = readRequest(view, pr);
-      const gate = evaluate(request, reviews, sha, authorsOf(view, request));
+      const settings = reviewSettings(repo);
+      const gate = gateFor(view, pr, sha, settings, humansOf(view), maxAgentsOf(repo));
       for (const r of reviews) {
         console.log(`  ${r.at}  ${r.reviewer.padEnd(16)} ${r.verdict.padEnd(16)} @ ${r.sha.slice(0, 7)}${r.sha === sha ? '' : ' (outdated)'}`);
       }
+      // Under `any` the output is what it always was; `issued` says so, and why nothing may be coming.
+      if (settings.mode === 'issued') console.log(describeReviewers(settings, maxAgentsOf(repo)).join('\n'));
       console.log(`${gate.state.toUpperCase()}: ${gate.description}`);
       if (gate.state !== 'success') process.exit(1);
       return;
@@ -264,9 +269,11 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const token = process.env.GITHUB_TOKEN ?? fail('GITHUB_TOKEN is required');
       const slug = process.env.GITHUB_REPOSITORY ?? fail('GITHUB_REPOSITORY is required');
       const view = fetchBus(repo);
+      // The workflow checks out `main`, so the mode is read from `main` (and never from a PR's branch).
+      const settings = reviewSettings(repo);
+      const humans = humansOf(view);
       for (const p of await openPulls(token, slug)) {
-        const request = readRequest(view, p.number);
-        const gate = evaluate(request, listReviews(view, p.number), p.sha, authorsOf(view, request));
+        const gate = gateFor(view, p.number, p.sha, settings, humans, maxAgentsOf(repo));
         await setStatus(token, slug, p.sha, gate, `https://github.com/${slug}/tree/${BUS_BRANCH}/reviews/pr-${p.number}`);
         console.log(`#${p.number} @ ${p.sha.slice(0, 7)}: ${gate.state} (${gate.description})`);
       }
@@ -307,6 +314,15 @@ function reviewersOf(view: BusView): Set<string> {
   return new Set(listAgents(view).filter((a) => a.role === 'reviewer').map((a) => a.id));
 }
 
+/** `dispatch.max_agents` on this checkout; an invalid `dispatch:` key reads as off. */
+function maxAgentsOf(repo: string): number {
+  try {
+    return loadDispatchConfig(repo).maxAgents;
+  } catch {
+    return 0;
+  }
+}
+
 function policyOf(repo: string, view: BusView | null): Policy {
   return currentPolicy(repo, view, humansOf(view));
 }
@@ -314,7 +330,9 @@ function policyOf(repo: string, view: BusView | null): Policy {
 async function autonomy(repo: string, sub: string | undefined, positionals: string[], flags: Record<string, string | boolean | undefined>) {
   switch (sub ?? 'show') {
     case 'show':
-      return console.log(describe(policyOf(repo, tryBus(repo))));
+      console.log(describe(policyOf(repo, tryBus(repo))));
+      // Which reviewer mode the repo is in (docs/dispatch.md): a repo setting, not part of the level.
+      return console.log(describeReviewers(reviewSettings(repo), maxAgentsOf(repo)).join('\n'));
     case 'set': {
       const level = positionals[0];
       if (!level || !(LEVELS as readonly string[]).includes(level)) fail(`autonomy set needs a level: ${LEVELS.join(', ')}`);
@@ -364,16 +382,22 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
         }
         case 'plan': {
           const opp = (flags.opp as string) ?? fail('autonomy check plan needs --opp');
-          v = planVerdict(policy, thread(view, opp), opp, agent.id, humans, Date.now(), reviewersOf(view));
+          const settings = reviewSettings(repo);
+          const messages = thread(view, opp);
+          v = planVerdict(policy, messages, opp, agent.id, humans, Date.now(), planApprovers(view, messages, opp, agent.id, settings, reviewersOf(view)));
+          // Under `issued` a waiting plan says why, and what a human can do about it.
+          if (!v.ok && settings.mode === 'issued' && policy.checks.plan === 'auto' && /^waiting for another agent/.test(v.reason)) {
+            v = { ok: false, reason: `${v.reason}. ${planWaitNote(settings, maxAgentsOf(repo))}` };
+          }
           break;
         }
         case 'merge': {
           const pr = Number(flags.pr);
           if (!Number.isInteger(pr)) fail('autonomy check merge needs --pr');
           const sha = prHead(repo, pr);
-          const request = readRequest(view, pr);
           const reviews = listReviews(view, pr).filter((r) => r.sha === sha && r.verdict !== 'comment');
-          const gate = evaluate(request, listReviews(view, pr), sha, authorsOf(view, request));
+          const settings = reviewSettings(repo);
+          const gate = gateFor(view, pr, sha, settings, humans, maxAgentsOf(repo));
           // Each human's newest verdict on this head counts; a later approval lifts their own objection.
           const humanLatest = new Map(reviews.filter((r) => humans.has(r.reviewer)).map((r) => [r.reviewer, r.verdict]));
           v = mergeVerdict(policy, {
@@ -382,6 +406,8 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
             humanApproved: [...humanLatest.values()].includes('approve'),
             humanObjected: [...humanLatest.values()].includes('request-changes'),
           });
+          // Under `issued` a waiting gate says why, and what a human can do about it.
+          if (!v.ok && settings.mode === 'issued' && gate.state === 'pending') v = { ok: false, reason: `${v.reason}. ${gate.description}` };
           break;
         }
         case 'release':
@@ -662,7 +688,17 @@ async function main(argv: string[]) {
           errors.push((e as Error).message);
         }
       }
+      // An invalid `review:` key is an error here and reads as `issued` everywhere else: never as `any`.
+      let reviewers: ReviewSettings | null = null;
+      try {
+        reviewers = loadReviewConfig(repo);
+      } catch (e) {
+        const message = (e as Error).message;
+        if (!errors.includes(message)) errors.push(message);
+      }
       if (errors.length) fail(`${errors.length} problem(s):\n  ${errors.join('\n  ')}`);
+      const stuck = reviewers?.mode === 'issued' ? cannotIssue(reviewers, maxAgentsOf(repo)) : null;
+      if (stuck) console.error(`warning: review.reviewers is issued and no reviewer can be issued: ${stuck}. Until then only a human's review or decision passes the gate and the plan check.`);
       return console.log(`ok: ${opportunities.length} opportunities valid`);
     }
 
@@ -859,6 +895,9 @@ async function main(argv: string[]) {
       const claims = listClaims(view);
       console.log(`CLAIMS\n${claims.length ? table([['OPP', 'AGENT', 'HEARTBEAT', 'BRANCH', 'NOTE'], ...claims.map((c: Claim) => [c.opp, c.agent, ago(c.heartbeatAt) + (isStale(c) ? ' STALE' : ''), c.branch, (c.humanDecision ? `[for human: ${c.humanDecision}] ` : '') + (c.note ?? '')])]) : '(none)'}\n`);
       if (me) console.log(`UNREAD for ${me.id}: ${inbox(view, me).length}`);
+      // Only under `issued`: the mode, and a Needs-you line when no reviewer can be issued.
+      const reviewers = reviewSettings(repo);
+      if (reviewers.mode === 'issued') console.log(`\nREVIEWERS\n${describeReviewers(reviewers, maxAgentsOf(repo)).join('\n')}`);
       return;
     }
 
@@ -933,6 +972,15 @@ async function main(argv: string[]) {
       for (const f of r.freed) console.log(`freed ${f.opp}: ${f.agent} did not claim it in time (failed start ${f.failures})`);
       for (const l of r.launched) console.log(`${r.dryRun ? 'would launch' : 'launched'} ${l.agentId} for ${l.opp} (${l.via})${r.dryRun ? '' : ` ${l.sessionRef}`}`);
       for (const f of r.failed) console.error(`failed to start a session for ${f.opp}: ${f.error}`);
+      if (r.reviewers) {
+        const rv = r.reviewers;
+        if (rv.plan.blocked) console.log(`reviewers: ${rv.plan.blocked}`);
+        else console.log(`reviewers: ${rv.plan.starting} starting, room for ${rv.plan.room}`);
+        for (const l of rv.launched) console.log(`${r.dryRun ? 'would issue' : 'issued'} ${l.agentId} to review ${l.target}${r.dryRun ? '' : ` ${l.sessionRef}`}`);
+        for (const f of rv.failed) console.error(`failed to start a reviewer for ${f.target}: ${f.error}`);
+        const started = new Set([...rv.launched, ...rv.failed].map((x) => x.target));
+        for (const w of rv.plan.waiting) if (!started.has(w.target)) console.log(`WAIT ${w.target}: ${w.reason}`);
+      }
       const tried = new Set([...r.launched, ...r.failed].map((x) => x.opp));
       for (const w of plan.waiting) if (!tried.has(w.opp)) console.log(`WAIT ${w.opp}: ${w.reason}`);
       if (!r.launched.length && !r.failed.length && !plan.waiting.length) console.log('Nothing ready and unclaimed to launch for.');
