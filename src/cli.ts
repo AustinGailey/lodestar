@@ -77,7 +77,8 @@ Matrix (reads matrix/opportunities on your current checkout)
                                    the heading where the select check is auto (--any: every ready item)
   due [--soon N] [--json] [--check]   The countdown: dated milestones (lodestar.yaml), open items by due day with
                                    owner and days left, human-led items with no date. --check exits 1 when
-                                   anything is overdue or due after its milestone
+                                   anything is overdue or due after its milestone, or a passed milestone
+                                   still has open undated items
   velocity [--weeks N] [--json] [--estimate E [--type T] [--pillar P]]
                                    Points finished per week and estimate error (actual vs estimated effort) by type
                                    and pillar. --estimate corrects a raw effort guess by that history: scoring reads it
