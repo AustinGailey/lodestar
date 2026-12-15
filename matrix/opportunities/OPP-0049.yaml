@@ -43,7 +43,7 @@ acceptance:
 actuals:
   effort: 8
   completed_at: 2026-12-15
-  pr: 48
+  pr: https://github.com/AustinGailey/lodestar/pull/48
   notes: "First slice. Verified mode (humans: in lodestar.yaml) with GitHub evidence for the plan
     and merge checks, shared-credential detection, fail-closed fetches, the guarded config keys on
     merge, strict config, decision 0049 and docs/autonomy.md. Reviewer conditions 1, 2, 3, 4, 7, 8,
