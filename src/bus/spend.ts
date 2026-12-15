@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { BusConflict, transact, type BusView } from './bus.ts';
-import { identityOf, type Agent } from './agents.ts';
+import { identityOf, RoleUnknown, type Agent } from './agents.ts';
 import { stampOf } from './events.ts';
 
 export const UNITS = ['usd', 'tokens'] as const;
@@ -178,7 +178,9 @@ export function listControls(view: BusView, humans: Set<string>): Controls {
       const parsed = SpendControlShape.safeParse(view.readJson<unknown>(path));
       if (!parsed.success) bad.push(path);
       else if (humans.has(parsed.data.by)) records.push(parsed.data as SpendControl);
-    } catch {
+    } catch (e) {
+      // An author whose role cannot be read may be a human setting a cap: refuse (decision 0048).
+      if (e instanceof RoleUnknown) throw e;
       bad.push(path);
     }
   }
@@ -277,6 +279,8 @@ export function spendStatus(repo: string, view: BusView | null, humans: Set<stri
     ledger = listSpend(view);
     controls = listControls(view, humans);
   } catch (e) {
+    // Not a pause with a reason: the command refuses, as it did before decision 0048 narrowed it.
+    if (e instanceof RoleUnknown) throw e;
     return closed(`the spend records could not be read (${(e as Error).message.split('\n')[0]})`);
   }
 

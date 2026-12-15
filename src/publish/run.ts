@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BusConflict, fetchBus } from '../bus/bus.ts';
-import type { Agent } from '../bus/agents.ts';
+import { RoleUnknown, type Agent } from '../bus/agents.ts';
 import { listPosts, markPublished, newSendRun, publishedCommand, recordAttempt, SendLocked, takeSendLock, type QueuedPost } from '../bus/posts.ts';
 import { oneLine } from '../matrix/pi.ts';
 import { adapterFor, type PublishConfig } from './config.ts';
@@ -76,7 +76,14 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
       out.push({ ...base, outcome: 'blocked', detail: 'the post id is not safe to use as a file name' });
       continue;
     }
-    const early = sendVerdict(opts.config, listed, now, opts.humans);
+    let early: { ok: boolean; reason: string };
+    try {
+      early = sendVerdict(opts.config, listed, now, opts.humans);
+    } catch (e) {
+      // A role nobody can read (decision 0048): this post is blocked; the others are judged as usual.
+      if (!(e instanceof RoleUnknown)) throw e;
+      early = { ok: false, reason: firstLine(e) };
+    }
     if (!early.ok) {
       out.push({ ...base, outcome: 'blocked', detail: early.reason });
       continue;
@@ -120,6 +127,11 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
         continue;
       }
     } catch (e) {
+      // A role nobody can read (decision 0048): this post is not sent, and nothing is recorded.
+      if (e instanceof RoleUnknown) {
+        out.push({ ...base, outcome: 'blocked', adapter: adapter?.name, detail: firstLine(e) });
+        continue;
+      }
       // Nothing was sent and this run holds no lock: the attempt is recorded without a run id, so
       // it can never remove a lock another run holds.
       const detail = firstLine(e);
