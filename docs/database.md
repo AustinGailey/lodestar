@@ -27,6 +27,7 @@ first and is gone when the command ends. With it, the database lives in that loc
 | `opportunity_deps` | `depends_on` as rows, in the order written |
 | `sot_docs` | Source of Truth documents with a nullable `embedding vector(1536)` and an HNSW index. Nothing fills it yet |
 | `systems`, `connections`, `skills`, `automations`, `runs` | Stubs for the rest of the chain: id, name, `attrs`, timestamps, foreign keys |
+| `vault_secrets`, `vault_grants`, `audit_log` | The credential vault and the audit log ([vault](vault.md)). Not derived from files: keep them in a database folder of their own, which cannot be thrown away and rebuilt |
 | `schema_migrations` | Which migration files were applied, with their checksums |
 
 ## Import, export, check

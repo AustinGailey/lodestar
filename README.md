@@ -55,6 +55,7 @@ and CI runs it on every PR. Guide: [docs/privacy.md](docs/privacy.md).
 **A Postgres copy of the matrix.** The files stay the source of truth. `npx lodestar db check --embedded` builds a
 Postgres copy inside the CLI process (no server, no network), with pgvector for document search later, and proves that
 every opportunity file comes back byte for byte. Guide: [docs/database.md](docs/database.md).
+Credentials can be kept encrypted in a vault, where every use is recorded: [docs/vault.md](docs/vault.md).
 
 ### The Observatory
 

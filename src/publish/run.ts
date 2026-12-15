@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { fetchBus } from '../bus/bus.ts';
 import type { Agent } from '../bus/agents.ts';
 import { listPosts, markPublished, recordAttempt, type QueuedPost } from '../bus/posts.ts';
+import type { CredentialSource } from '../vault/credential.ts';
 import { adapterFor, type PublishConfig } from './config.ts';
 import { dryRunAdapter, isUncertain, loadAdapter, SAFE_ID, UNCERTAIN_PREFIX, type PostingAdapter } from './adapters.ts';
 import { duePosts, legalCleared, scheduleProblem, sendVerdict, stuckPosts } from './rules.ts';
@@ -33,6 +34,8 @@ export interface RunOptions {
   limit?: number;
   now?: number;
   env?: NodeJS.ProcessEnv;
+  /** The audited credential path (docs/vault.md). Absent: adapters read the environment, unaudited. */
+  credentials?: CredentialSource;
   humans?: Set<string>;
   /** Tests: stand in for the configured adapters. */
   adapterOf?: (post: QueuedPost) => Promise<PostingAdapter> | PostingAdapter;
@@ -75,7 +78,7 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
       }
       const marker = sentMarker(repo, post.id);
       if (adapter.dryRun) {
-        await adapter.publish(post, { env, repo });
+        await adapter.publish(post, { env, repo, credentials: opts.credentials });
         out.push({ ...base, outcome: 'dry-run', adapter: adapter.name });
         continue;
       }
@@ -89,7 +92,7 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
       let url: string | undefined;
       // A marker means an earlier run sent it but could not record it: record it now, don't send again.
       if (!existsSync(marker)) {
-        url = (await adapter.publish(post, { env, repo })).url;
+        url = (await adapter.publish(post, { env, repo, credentials: opts.credentials })).url;
         mkdirSync(join(repo, '.lodestar', 'sent'), { recursive: true });
         writeFileSync(marker, JSON.stringify({ id: post.id, at: new Date().toISOString(), ...(url ? { url } : {}) }) + '\n');
       }

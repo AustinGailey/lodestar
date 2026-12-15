@@ -10,12 +10,15 @@ import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { kindOf, type QueuedPost } from '../bus/posts.ts';
 import { DRY_RUN, isModuleAdapter, type AdapterConfig } from './config.ts';
+import { credential, type CredentialSource } from '../vault/credential.ts';
 import { linkedinPostingAdapter } from './linkedin.ts';
 
 export interface AdapterContext {
   env: NodeJS.ProcessEnv;
   /** The repo root. */
   repo: string;
+  /** The audited credential path, set when a database is open and the vault is unlocked (docs/vault.md). */
+  credentials?: CredentialSource;
 }
 
 export interface PostingAdapter {
@@ -81,7 +84,7 @@ export function webhookAdapter(config: AdapterConfig): PostingAdapter {
   return {
     name: 'webhook',
     async publish(post, ctx) {
-      const raw = ctx.env[urlEnv];
+      const raw = await credential(ctx, { connector: 'webhook', scope: 'publish', name: urlEnv });
       if (!raw) throw new Error(`environment variable ${urlEnv} is not set; a human connects the account by setting it where \`lodestar posts run\` runs`);
       let url: URL;
       try {
@@ -94,7 +97,7 @@ export function webhookAdapter(config: AdapterConfig): PostingAdapter {
       const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'lodestar-publish' };
       const body = JSON.stringify(webhookPayload(post));
       if (config.secret_env) {
-        const secret = ctx.env[config.secret_env];
+        const secret = await credential(ctx, { connector: 'webhook', scope: 'publish', name: config.secret_env });
         if (!secret) throw new Error(`environment variable ${config.secret_env} is not set; it holds the webhook's signing secret`);
         headers['x-lodestar-signature'] = signatureOf(secret, body);
       }

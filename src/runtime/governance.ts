@@ -54,7 +54,8 @@ export interface AuditEntry {
 
 /**
  * Keeps every call and how it ended in memory, around an optional policy. With no policy it denies
- * every call and still records it. A persistent audit log is a separate item (OPP-0016).
+ * every call and still records it. Nothing is kept when the process ends: the persistent log is
+ * `PersistentAudit` in src/vault/audit.ts (docs/vault.md).
  */
 export class AuditRecorder implements Governance {
   readonly entries: AuditEntry[] = [];

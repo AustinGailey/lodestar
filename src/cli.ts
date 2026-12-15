@@ -46,6 +46,7 @@ import { SIGNALS_HELP, signalCommand } from './signals/cli.ts';
 import { loadSignalsConfig } from './signals/config.ts';
 import { SignalRefused } from './signals/signals.ts';
 import { DB_HELP, dbCommand } from './db/cli.ts';
+import { VAULT_HELP, vaultCommand, withCredentials } from './vault/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS } from './bus/reaper.ts';
 import { effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
 import { dispatchPass, resetSlot } from './dispatch/dispatch.ts';
@@ -158,6 +159,8 @@ Spend (docs/autonomy.md): what the runs cost, and the weekly cap that pauses pic
 ${PRIVACY_HELP}
 
 ${DB_HELP}
+
+${VAULT_HELP}
 
 Issues sync (one-way: the matrix is canonical; needs GITHUB_TOKEN, GITHUB_REPOSITORY)
   issues sync [--dry-run]          Mirror scored/selected items to GitHub Issues; close done/rejected ones
@@ -614,6 +617,8 @@ async function main(argv: string[]) {
       'count-only': { type: 'boolean' },
       embedded: { type: 'boolean' },
       'data-dir': { type: 'string' },
+      scope: { type: 'string' },
+      expect: { type: 'string' },
       weeks: { type: 'string' },
       estimate: { type: 'string' },
       period: { type: 'string' },
@@ -1266,7 +1271,8 @@ async function main(argv: string[]) {
         case 'run': {
           const limit = flags.limit === undefined ? undefined : Number(flags.limit);
           if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) fail('--limit must be a positive whole number');
-          const results = await runDue(repo, agent, { config, dryRun: flags['dry-run'], limit, humans: humansOf(fetchBus(repo)) });
+          // With LODESTAR_VAULT_DIR set, credentials go through the vault and each use is recorded (docs/vault.md).
+          const results = await withCredentials(process.env, agent.id, (credentials) => runDue(repo, agent, { config, dryRun: flags['dry-run'], limit, humans: humansOf(fetchBus(repo)), credentials }));
           if (!results.length) return console.log('Nothing is due.');
           for (const r of results) console.log(describeResult(r));
           if (results.some((r) => r.outcome === 'failed')) process.exit(1);
@@ -1316,6 +1322,11 @@ async function main(argv: string[]) {
 
     case 'db':
       process.exitCode = await dbCommand(repo, positionals[0], flags);
+      return;
+
+    case 'vault':
+    case 'audit':
+      process.exitCode = await vaultCommand(command, positionals[0], positionals.slice(1), flags, () => requireAgent(repo).id);
       return;
 
     case 'issues': {

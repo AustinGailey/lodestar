@@ -3,7 +3,7 @@ title: Credential vault and audit log
 type: build
 pillar: governance
 milestone: P0
-status: scored
+status: done
 summary: Discovery starts by asking for user creds and network access. Least-privilege scopes,
   secret storage and an append-only audit of every agent action must exist first.
 source:
@@ -21,3 +21,14 @@ agent_mode: agent+review
 acceptance:
   - no plaintext secrets at rest
   - every connector call is audit-logged with agent id and scope
+actuals:
+  effort: 8
+  completed_at: 2026-12-15
+  pr: PENDING
+  notes: "Vault in src/vault: AES-256-GCM rows (random 96-bit nonce per write, 16-byte tag, associated
+    data binding connector, name, scope, key id and format), key from LODESTAR_VAULT_KEY only, grants
+    per connector scope, deny by default, no release without its audit row. Audit log: insert-only
+    table, unkeyed SHA-256 chain, so a rewrite or a cut tail is caught only against a recorded head
+    (audit verify --expect). Channel and posting adapters take credentials through one helper; without
+    a vault folder that path reads the environment and is not audited. Migration 0006, decision 0020.
+    No real credential was created or used. Follow-ups: OPP-0080, OPP-0081."
