@@ -24,7 +24,7 @@ acceptance:
 actuals:
   effort: 8
   completed_at: 2026-12-15
-  pr: PENDING
+  pr: https://github.com/AustinGailey/lodestar/pull/12
   notes: "Vault in src/vault: AES-256-GCM rows (random 96-bit nonce per write, 16-byte tag, associated
     data binding connector, name, scope, key id and format), key from LODESTAR_VAULT_KEY only, grants
     per connector scope, deny by default, no release without its audit row. Audit log: insert-only
