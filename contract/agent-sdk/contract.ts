@@ -9,7 +9,10 @@
  * Each comparison goes in the direction the value flows: what the driver hands to the SDK must be
  * assignable to what the SDK accepts, what the SDK hands to the driver must be assignable to what the
  * driver reads. Assignability alone does not notice a renamed optional key (the old name is then just
- * an extra property), so every key the driver names must also be a declared key on the SDK side.
+ * an extra property), so every key the driver names must also be a declared key on the SDK side. Where
+ * the SDK's type has an index signature (the tool result), the index signature is taken off first:
+ * with it, every name would count as declared. Comparing arguments one position at a time does not
+ * notice a parameter the SDK newly requires either, so each call is also checked for its length.
  *
  * No `@ts-expect-error` or `@ts-ignore` belongs in this file. The comparisons are generic in the
  * local type so that `drift.ts` can feed them deliberately wrong copies and prove they fail.
@@ -49,18 +52,34 @@ export type Assignable<From, To> = [From] extends [To] ? true : false;
 export type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 /** Every key the local type names is a declared key of the SDK's type. */
 export type KeysDeclared<Local, Remote> = [Exclude<keyof Local, keyof Remote>] extends [never] ? true : false;
+/** `T` without its index signatures: only the keys it names. */
+export type Named<T> = { [K in keyof T as string extends K ? never : number extends K ? never : symbol extends K ? never : K]: T[K] };
+/**
+ * A call with the driver's arguments is a complete call. The driver's argument list, typed position
+ * by position as the SDK types it, must be a valid argument list for the SDK: false when the SDK
+ * requires a parameter past the ones the driver passes, and when it no longer takes one of them.
+ */
+export type CallComplete<LArgs extends readonly unknown[], RArgs extends readonly unknown[]> = Assignable<
+  { [K in keyof LArgs]: K extends keyof RArgs ? RArgs[K] : never },
+  RArgs
+>;
 /** An interface as a plain object type (an interface is not assignable to a type with an index signature). */
 export type Plain<T> = { [K in keyof T]: T[K] };
 
 // ---- The SDK's side resolved: nothing the comparisons use is `any` ----
 
 type SdkTool = Sdk['tool'];
-type SdkToolHandler = Parameters<SdkTool>[3];
+type SdkToolArgs = Parameters<SdkTool>;
+type SdkToolHandler = SdkToolArgs[3];
 /** What a tool handler must resolve to (`CallToolResult`, from the SDK's own import of the MCP typings). */
 export type SdkHandlerResult = Awaited<ReturnType<SdkToolHandler>>;
+/** The text item of a tool result's content, the only kind the driver writes. */
+type SdkTextContent = Extract<SdkHandlerResult['content'][number], { type: 'text' }>;
 type SdkServer = ReturnType<Sdk['createSdkMcpServer']>;
-type SdkServerOptions = Parameters<Sdk['createSdkMcpServer']>[0];
-type SdkQueryParams = Parameters<Sdk['query']>[0];
+type SdkServerArgs = Parameters<Sdk['createSdkMcpServer']>;
+type SdkServerOptions = SdkServerArgs[0];
+type SdkQueryArgs = Parameters<Sdk['query']>;
+type SdkQueryParams = SdkQueryArgs[0];
 type SdkYield = ReturnType<Sdk['query']> extends AsyncIterable<infer M> ? M : never;
 
 export type SdkTypesResolved = All<
@@ -83,6 +102,7 @@ export type SdkTypesResolved = All<
     NotAny<Parameters<SdkTool>[2]>,
     NotAny<SdkHandlerResult>,
     NotAny<SdkHandlerResult['content']>,
+    NotAny<SdkTextContent>,
     NotAny<SdkServer>,
     NotAny<SdkServer['instance']>,
     NotAny<SdkServerOptions>,
@@ -118,9 +138,16 @@ export type OptionsMatch<LOptions> = All<
   ]
 >;
 
-/** `query` takes `{ prompt: string, options }` and nothing the driver does not know about is required. */
-export type QueryParamsMatch<LParams> = All<
-  [KeysDeclared<LParams, SdkQueryParams>, Assignable<{ prompt: string; options: Options }, SdkQueryParams>]
+/**
+ * `query` takes `{ prompt: string, options }` as its one argument and nothing the driver does not know
+ * about is required. `RArgs` is the SDK's parameter list; only `drift.ts` passes another one.
+ */
+export type QueryParamsMatch<LParams, RArgs extends readonly unknown[] = SdkQueryArgs> = All<
+  [
+    KeysDeclared<LParams, SdkQueryParams>,
+    Assignable<{ prompt: string; options: Options }, SdkQueryParams>,
+    CallComplete<[LParams], RArgs>,
+  ]
 >;
 
 // ---- PreToolUse hook: SDK -> driver (input), driver -> SDK (output) ----
@@ -146,15 +173,29 @@ export type HookOutputMatches<LOutput> = All<
 type LocalTool = AgentSdkModule['tool'];
 type LocalHandler = Parameters<LocalTool>[3];
 
-/** The handler's result is a valid `CallToolResult`, key by key. */
+/**
+ * The handler's result is a valid `CallToolResult`, key by key. `CallToolResult` and its content items
+ * have an index signature, so a renamed key (`isError`, `text`) would still be assignable: the keys the
+ * driver names are checked against the SDK's named keys only.
+ */
 export type ToolResultMatches<LResult> = All<
-  [Assignable<Plain<LResult>, SdkHandlerResult>, Assignable<ContentOf<LResult>, SdkHandlerResult['content'][number]>]
+  [
+    Assignable<Plain<LResult>, SdkHandlerResult>,
+    KeysDeclared<LResult, Named<SdkHandlerResult>>,
+    Assignable<ContentOf<LResult>, SdkHandlerResult['content'][number]>,
+    KeysDeclared<ContentOf<LResult>, Named<SdkTextContent>>,
+  ]
 >;
 type ContentOf<L> = L extends { content: Array<infer C> } ? C : never;
 
-/** `tool(name, description, shape, handler)`: each argument the driver passes is one the SDK takes. */
-export type ToolCallMatches<LTool extends (...args: never[]) => unknown> = All<
+/**
+ * `tool(name, description, shape, handler)`: each argument the driver passes is one the SDK takes, and
+ * the four of them are a complete call. `RArgs` is the SDK's parameter list; only `drift.ts` passes
+ * another one.
+ */
+export type ToolCallMatches<LTool extends (...args: never[]) => unknown, RArgs extends readonly unknown[] = SdkToolArgs> = All<
   [
+    CallComplete<Parameters<LTool>, RArgs>,
     Assignable<Parameters<LTool>[0], Parameters<SdkTool>[0]>,
     Assignable<Parameters<LTool>[1], Parameters<SdkTool>[1]>,
     Assignable<Parameters<LTool>[2], Parameters<SdkTool>[2]>,
@@ -166,8 +207,10 @@ export type ToolCallMatches<LTool extends (...args: never[]) => unknown> = All<
 /** The file header of the driver relies on this: the handler is not told the host's id for the call. */
 export type HandlerExtraIsUnknown = Same<Parameters<SdkToolHandler>[1], unknown>;
 
-export type ServerMatches<LServerOptions> = All<
+/** `RArgs` is the SDK's parameter list for `createSdkMcpServer`; only `drift.ts` passes another one. */
+export type ServerMatches<LServerOptions, RArgs extends readonly unknown[] = SdkServerArgs> = All<
   [
+    CallComplete<[LServerOptions], RArgs>,
     KeysDeclared<LServerOptions, SdkServerOptions>,
     Assignable<Omit<LServerOptions, 'tools'>, Omit<SdkServerOptions, 'tools'>>,
     // What `tool` returns is an element of `tools`, and what the server call returns is an `mcpServers` value.

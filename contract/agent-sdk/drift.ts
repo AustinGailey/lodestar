@@ -28,6 +28,7 @@ import type {
   OptionsMatch,
   QueryParamsMatch,
   ResultSubtypeKnown,
+  Sdk,
   ServerMatches,
   ToolCallMatches,
   ToolResultMatches,
@@ -44,6 +45,11 @@ type QueryParams = Parameters<AgentSdkModule['query']>[0];
 type ServerOptions = Parameters<AgentSdkModule['createSdkMcpServer']>[0];
 type LocalTool = AgentSdkModule['tool'];
 type ToolArgs = Parameters<LocalTool>;
+type ContentItem = SdkToolResult['content'][number];
+/** The SDK's own parameter lists, to rebuild with a parameter added or taken away. */
+type SdkToolArgs = Parameters<Sdk['tool']>;
+type SdkServerArgs = Parameters<Sdk['createSdkMcpServer']>;
+type SdkQueryArgs = Parameters<Sdk['query']>;
 
 // ---- Controls: rebuilt with nothing changed, each still passes (no directive) ----
 
@@ -59,6 +65,13 @@ export type Controls = [
   Expect<QueryParamsMatch<Change<QueryParams, { prompt: string }>>>,
   Expect<MessagesMatch<Change<SdkMessage, { subtype?: string }>>>,
   Expect<ResultSubtypeKnown<'error_max_turns'>>,
+  Expect<ToolResultMatches<Change<SdkToolResult, { content: Array<Change<ContentItem, { text: string }>> }>>>,
+  // The SDK's parameter lists passed explicitly, unchanged, and with one more optional parameter.
+  Expect<ToolCallMatches<LocalTool, SdkToolArgs>>,
+  Expect<ServerMatches<ServerOptions, SdkServerArgs>>,
+  Expect<QueryParamsMatch<QueryParams, SdkQueryArgs>>,
+  Expect<ServerMatches<ServerOptions, [...SdkServerArgs, transport?: string]>>,
+  Expect<QueryParamsMatch<QueryParams, [...SdkQueryArgs, session?: string]>>,
 ];
 
 // ---- Session options ----
@@ -119,6 +132,12 @@ export type D15 = Expect<ToolResultMatches<Change<SdkToolResult, { content: Arra
 // @ts-expect-error a wrong field type in the tool result: `isError` as a string
 export type D16 = Expect<ToolResultMatches<Change<SdkToolResult, { isError?: string }>>>;
 
+// @ts-expect-error a renamed optional key in the tool result: `isError` -> `is_error`
+export type D24 = Expect<ToolResultMatches<Change<SdkToolResult, { is_error?: boolean }, 'isError'>>>;
+
+// @ts-expect-error a key the SDK's content item does not name: `annotation`
+export type D25 = Expect<ToolResultMatches<Change<SdkToolResult, { content: Array<ContentItem & { annotation?: string }> }>>>;
+
 // @ts-expect-error a handler that cannot take the parsed arguments the SDK passes
 export type D17 = Expect<ToolCallMatches<(name: string, description: string, shape: ToolArgs[2], handler: (args: string) => Promise<SdkToolResult>) => unknown>>;
 
@@ -130,6 +149,20 @@ export type D19 = Expect<ModuleMatches<Change<AgentSdkModule, { createMcpServer:
 
 // @ts-expect-error a renamed server option: `version` -> `serverVersion`
 export type D20 = Expect<ServerMatches<Change<ServerOptions, { serverVersion?: string }, 'version'>>>;
+
+// ---- A parameter the SDK newly requires, or no longer takes ----
+
+// @ts-expect-error `tool` with its optional fifth parameter made required
+export type D26 = Expect<ToolCallMatches<LocalTool, Required<SdkToolArgs>>>;
+
+// @ts-expect-error `tool` without the handler parameter: the driver passes one argument too many
+export type D27 = Expect<ToolCallMatches<LocalTool, [SdkToolArgs[0], SdkToolArgs[1], SdkToolArgs[2]]>>;
+
+// @ts-expect-error `createSdkMcpServer` with a required second parameter
+export type D28 = Expect<ServerMatches<ServerOptions, [...SdkServerArgs, transport: string]>>;
+
+// @ts-expect-error `query` with a required second parameter
+export type D29 = Expect<QueryParamsMatch<QueryParams, [...SdkQueryArgs, session: string]>>;
 
 // ---- The query and its messages ----
 

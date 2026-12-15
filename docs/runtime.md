@@ -138,12 +138,16 @@ npm run check:agent-sdk    # installs contract/agent-sdk, then `tsc -p contract/
   output must be accepted by the SDK; the SDK's PreToolUse input and its messages must be readable as
   the driver's types; `tool`, `createSdkMcpServer` and `query` must take what the driver passes. Every
   key the driver names must also be a declared key on the SDK side, because a renamed optional key is
-  otherwise just an extra property. It first asserts that none of the SDK types it uses resolved to
+  otherwise just an extra property. The tool result has an index signature on the SDK side, which would
+  make every name count as declared, so its keys are compared with the index signature taken off. Each
+  of the three calls is also checked for its length: the arguments the driver passes must be a complete
+  call, so a parameter the SDK newly requires, or one it no longer takes, fails. It first asserts that none of the SDK types it uses resolved to
   `any`, and it compiles with `skipLibCheck: false`, so an import the SDK's typings cannot resolve is
   an error and not a silent pass. It carries no `@ts-expect-error`.
 - **`drift.ts`** is the self-test. It feeds the same comparisons deliberately wrong copies of the local
-  types (a renamed option, a renamed matcher key, a renamed or retyped hook field, a value the SDK does
-  not take), one `@ts-expect-error` per mismatch. A comparison that stops noticing its mismatch leaves
+  types (a renamed option, a renamed matcher key, a renamed or retyped hook field, a renamed tool result
+  key, a value the SDK does not take) or a changed copy of the SDK's parameter list (one more required
+  parameter, one fewer), one `@ts-expect-error` per mismatch. A comparison that stops noticing its mismatch leaves
   an unused directive, which is a compile error, so one `tsc` run proves the check can fail.
 - **The CI job** uses the workflow's read-only token and sets no secret and no key. After the check it
   fails if any `claude-agent-sdk-*` platform package is under the nested `node_modules`, or if the
@@ -155,14 +159,16 @@ npm run check:agent-sdk    # installs contract/agent-sdk, then `tsc -p contract/
 was renamed, removed or retyped. It cannot catch behaviour that changed behind an unchanged type, and
 it never runs the SDK. The manual smoke run above stays part of every bump.
 
-Three things the check accepts on purpose, because the driver's types are written that way: the
+Four things the check accepts on purpose, because the driver's types are written that way: the
 driver types `mcpServers` values and the returns of `tool` and `createSdkMcpServer` as `unknown` (it
 only passes them through, so the check compares the SDK's own return with the SDK's own option); the
 tool result is compared as a plain object type (an interface is not assignable to a type with an index
-signature, which `CallToolResult` has); and the nested root has its own copies of `zod` and
-`@modelcontextprotocol/sdk`, compared structurally with the root's. If those copies drift far enough
-apart the check can fail for a reason that is not SDK drift: it fails loudly, and the fix is to
-refresh the nested lockfile.
+signature, which `CallToolResult` has); a tool handler whose `args` are typed more narrowly than the
+driver's `Record<string, unknown>` still passes, because the SDK types the parsed arguments loosely, so
+the check cannot tell (that would be a mistake in the driver's own type, not SDK drift); and the
+nested root has its own copies of `zod` and `@modelcontextprotocol/sdk`, compared structurally with the
+root's. If those copies drift far enough apart the check can fail for a reason that is not SDK drift:
+it fails loudly, and the fix is to refresh the nested lockfile.
 
 `skipLibCheck: false` stays. If a bump brings an error inside third-party typings, turning it on is a
 weaker check and goes through its own reviewed PR that says why (decision 0016, amendment).

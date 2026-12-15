@@ -91,7 +91,8 @@ log are a separate item (OPP-0016), so this item also had to define the seam the
 - **What is added.** `npm run check:agent-sdk` (CI job `agent-sdk-contract`) typechecks the driver's
   local types against the published typings of the pinned version. `contract/agent-sdk/contract.ts`
   compares them piece by piece, in the direction each value flows, and requires every key the driver
-  names to be declared on the SDK side. `contract/agent-sdk/drift.ts` feeds the same comparisons
+  names to be declared on the SDK side (for the tool result, with the SDK's index signature taken off)
+  and the arguments of each of the three calls to be a complete call. `contract/agent-sdk/drift.ts` feeds the same comparisons
   deliberately wrong copies, one `@ts-expect-error` per mismatch, so the same compile proves the check
   can fail. A renamed, removed or retyped option, field or export now fails a check before a bump merges.
 - **Why its own install root.** The platform binary is an optional dependency of the SDK, so
