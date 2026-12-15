@@ -48,5 +48,5 @@ rationale:
 actuals:
   effort: 3
   completed_at: '2026-12-15'
-  pr: PENDING
+  pr: https://github.com/AustinGailey/lodestar/pull/23
   notes: "listClaims, listAgents, listMessages, listReviews and readRequest skip a file that does not parse or has the wrong shape (src/bus/malformed.ts) and take an optional collector. The CLI names each skipped record once on stderr when it exits; `lodestar validate --bus` reads the whole bus and fails with the list, plain validate stays offline. The gate goes through gateOf: an unreadable verdict that could be on the current head keeps it PENDING, since it might be a request-changes. Single-record reads by path still throw (OPP-0088). No decision record: the behaviour is written up in docs/collaboration.md. Effort as scored."
