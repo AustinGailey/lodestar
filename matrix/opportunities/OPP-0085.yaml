@@ -1,16 +1,22 @@
 id: OPP-0085
-title: Route the version-control reads and the Discovery connector through the
-  audited credential helper
+title: Route every version-control call through the audited credential helper
 type: build
 pillar: governance
 status: candidate
-summary: The war-room pull request listing and `issues sync` read GITHUB_TOKEN
-  straight from the environment, with no grant and no audit row, and a
-  version-control Discovery connector is not on main yet. Route each of them
-  through `credential()` in src/vault/credential.ts (as the channel adapters,
-  the posting adapters and the docs connector already are), extend the coverage
-  test in test/vault.test.ts to all of src, and update the table in
-  docs/vault.md so that every connector call is recorded when a vault is open.
+summary: >-
+  Six calls take a version-control token straight from the environment, with
+  no grant and no audit row. Four write, `review gate-all` in src/cli.ts (commit
+  statuses), `branches prune` in src/cli.ts (branch deletion), `issues sync` in
+  src/cli.ts (issues) and the dashboard's merge action in
+  src/warroom/commands.ts (merge and branch deletion). Two read, the
+  dashboard's pull request list in src/warroom/sources.ts and `discover vcs` in
+  src/discovery/cli.ts (GITHUB_TOKEN or the variable --token-env names). Route
+  all six through `credential()` in src/vault/credential.ts, as the channel
+  adapters, the posting adapters and the docs connector already are, each with
+  a scope that tells a read from a write. Empty the table of unaudited calls in
+  docs/vault.md as each one is routed (the test in test/vault.test.ts that
+  holds that table equal to the code must end with no rows), so that every
+  connector call is recorded when a vault is open.
 source:
   - OPP-0016
 depends_on: []

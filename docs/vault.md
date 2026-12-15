@@ -119,16 +119,44 @@ rest of `src`. `name` is the environment variable name from the adapter's config
 
 **What is and is not covered today**
 
-| Reads a credential | Through the helper | Audited when `LODESTAR_VAULT_DIR` is set |
-|---|---|---|
-| Channel adapters (`channels check`) | Yes | Yes |
-| Posting adapters (`posts run`) | Yes | Yes |
-| Docs connector (`docs import`) | Yes | Yes, one row per request sent |
-| War-room pull request listing (`src/warroom/sources.ts`) and `issues sync` (`src/cli.ts`): `GITHUB_TOKEN`, a fixed name | **No. Read from the environment directly** | **No** |
-| A version-control Discovery connector | Not on main yet; it must use the helper when it lands | n/a |
+Every place in `src` that takes a credential from the environment, and the command that uses it.
 
-OPP-0085 routes the version-control reads through the helper. Until then "every connector call is
-recorded" is true of the first three rows only.
+Through the helper, so granted and recorded when `LODESTAR_VAULT_DIR` is set:
+
+| Credential | Command | What it does with it |
+|---|---|---|
+| The channel adapters' `token_env` (LinkedIn, Instagram, Facebook) | `channels check` | Reads |
+| The LinkedIn posting adapter's `token_env` | `posts run` | Writes: it publishes |
+| The webhook posting adapter's `url_env` and `secret_env` | `posts run` | Writes: it publishes |
+| `NOTION_TOKEN`, or the variable `--token-env` names | `docs import` | Reads; one row per request sent |
+
+**Not through the helper yet: no grant is checked and no row is written, with or without a vault.**
+These six read the environment directly. Four of them write.
+
+<!-- unaudited-credential-reads:start (test/vault.test.ts holds this table equal to what src does) -->
+| Credential | Command | Where | What it does with it |
+|---|---|---|---|
+| `GITHUB_TOKEN` | `review gate-all` | `src/cli.ts` | **Writes**: sets a commit status on the head of every open pull request, after listing them |
+| `GITHUB_TOKEN` | `branches prune` | `src/cli.ts` | **Writes**: deletes merged branches (`--dry-run` only reads) |
+| `GITHUB_TOKEN` | `issues sync` | `src/cli.ts` | **Writes**: creates, updates and closes issues (`--dry-run` only reads) |
+| `GITHUB_TOKEN` | The dashboard's merge action | `src/warroom/commands.ts` | **Writes**: merges a pull request and deletes its branch |
+| `GITHUB_TOKEN` | The dashboard's pull request list | `src/warroom/sources.ts` | Reads: lists the open pull requests |
+| `GITHUB_TOKEN`, or the variable `--token-env` names | `discover vcs` | `src/discovery/cli.ts` | Reads: an organisation's repositories and their files |
+<!-- unaudited-credential-reads:end -->
+
+OPP-0085 routes all six through the helper. Until then "every connector call is recorded" is true
+of the first table only. A test scans `src` for credential reads from the environment outside the
+helper and fails when one is missing from the second table, or when a row there no longer matches
+the code, so a new unaudited read cannot appear without being listed.
+
+Two more things hold a credential without being a connector call:
+
+- `LODESTAR_VAULT_KEY` (and `LODESTAR_VAULT_KEY_ID`) is read by the vault's own key provider
+  (`src/vault/crypto.ts`, `src/vault/cli.ts`), to open the vault. It is not a connector credential
+  and the helper refuses to hand it out.
+- Programs Lodestar starts inherit its whole environment, and so every credential set in it: `git`,
+  the dispatch launcher's command, the dashboard's commands and the legal check that `posts run`
+  calls. Nothing is recorded for what they do with it.
 
 | | `LODESTAR_VAULT_DIR` is set | `LODESTAR_VAULT_DIR` is not set |
 |---|---|---|
@@ -153,10 +181,12 @@ that holds the imported documents.
 - The vault key is never handed out by the helper: one guard (`refuseVaultKeyName` in
   `src/vault/credential.ts`) refuses the name `LODESTAR_VAULT_KEY` with a fixed message, before the
   vault or the environment is read. It ignores letter case and surrounding whitespace, because
-  environment names are not case-sensitive on Windows. Every place that turns a configured or typed
-  variable name into a credential goes through it: the helper, and so the channel adapters, the
-  posting adapters and the docs connector (`--token-env` is checked by the same guard as well).
-  The version-control reads above use the fixed name `GITHUB_TOKEN` and take no name from anyone.
+  environment names are not case-sensitive on Windows, and it refuses any name that holds a control
+  character, because the operating system cuts a name at a NUL. Every place that turns a configured
+  or typed variable name into a credential goes through it: the helper, and so the channel adapters,
+  the posting adapters and the docs connector (`--token-env` is checked by the same guard as well),
+  and `discover vcs --token-env`, which calls the guard itself because it is not on the helper yet.
+  The other five unaudited calls above use the fixed name `GITHUB_TOKEN` and take no name from anyone.
 - No secret is released without its audit row.
 
 **Detects, with limits**
@@ -186,5 +216,5 @@ that holds the imported documents.
 ## Not built here
 
 Hosted secret managers, key rotation and an OS keychain provider (OPP-0081), OAuth refresh flows,
-real connectors, posting the head to the bus (OPP-0080), and routing the version-control reads
-through the helper (OPP-0085).
+real connectors, posting the head to the bus (OPP-0080), and routing the six unaudited calls
+above through the helper (OPP-0085).

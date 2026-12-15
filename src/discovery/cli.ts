@@ -4,6 +4,7 @@ import { inventoryOrg } from './inventory.ts';
 import { recordInventory } from './record.ts';
 import { VCS_TOOLS, type VcsTool } from './tools.ts';
 import { FACETS, VcsError } from './vcs.ts';
+import { refuseVaultKeyName } from '../vault/credential.ts';
 
 /** Exit codes: 0 everything was read and written; 1 nothing was written; 2 written, but some parts were not read. */
 export const EXIT_PARTIAL = 2;
@@ -58,6 +59,13 @@ export async function discoverCommand(sub: string | undefined, flags: DiscoverFl
 
   const envName = flags['token-env'] ?? tool.tokenEnv;
   if (!ENV_NAME.test(envName)) return fail('--token-env takes the name of an environment variable, not a value');
+  // The shared guard (docs/vault.md): the vault key is never sent anywhere as a token. This read is
+  // not yet through the audited helper (OPP-0085), so the guard is called here directly.
+  try {
+    refuseVaultKeyName(envName);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
   const env = deps.env ?? process.env;
   const token = ((Object.hasOwn(env, envName) ? env[envName] : undefined) ?? '').trim();
   if (!token) return fail(`environment variable ${envName} is not set. A human sets it to a read-only token where this command runs; it is not stored`);

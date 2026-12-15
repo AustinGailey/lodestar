@@ -12,7 +12,8 @@ import { openEmbedded, type Db } from '../src/db/engine.ts';
 import { migrate } from '../src/db/migrate.ts';
 import { linkedinPostingAdapter } from '../src/publish/linkedin.ts';
 import { AuditLog, type AuditEntry } from '../src/vault/audit.ts';
-import { VAULT_KEY_REFUSAL, credential, isVaultKeyName, refuseVaultKeyName } from '../src/vault/credential.ts';
+import { CONTROL_CHAR_REFUSAL, VAULT_KEY_REFUSAL, credential, isVaultKeyName, refuseVaultKeyName } from '../src/vault/credential.ts';
+import { discoverCommand } from '../src/discovery/cli.ts';
 import { NOTION_API_ORIGIN, TOKEN_NOT_RELEASED, notionRequest } from '../src/docs/notion.ts';
 import { DocsSourceError } from '../src/docs/types.ts';
 import { VAULT_KEY_ENV, VaultKeyError, VaultOpenError, associatedData, checkedKey, decodeKey, envKeyProvider, seal, unseal, type KeyProvider, type SecretRef } from '../src/vault/crypto.ts';
@@ -428,6 +429,164 @@ test('adapters: a channel read and a post take their token through the vault, an
   assert.deepEqual(rows.map((r) => `${r.scope} ${r.status}`), ['read denied', 'publish denied', 'read ok', 'publish denied', 'publish ok'], 'one row per credential use');
   for (const r of rows) assert.ok(r.agent_id === AGENT && r.connector === 'linkedin' && r.scope);
   assert.ok(!(await auditText()).includes(FAKE));
+});
+
+test('credential helper: a name with a NUL or any other control character is refused, and a NUL cannot smuggle the vault key', async () => {
+  const key = newKey().toString('base64');
+  // On Linux the name is cut at the NUL, so each of the first four resolves to the vault key itself.
+  const asKey = ['LODESTAR_VAULT_KEY\u0000', 'LODESTAR_VAULT_KEY\u0000X', 'lodestar_vault_key\u0000=1', 'LODESTAR\u0000_VAULT_KEY', 'LODESTAR_VAULT\u001f_KEY', '\u007fLODESTAR_VAULT_KEY\u0085'];
+  for (const name of asKey) {
+    assert.equal(isVaultKeyName(name), true, JSON.stringify(name));
+    const err = await credential({ env: { LODESTAR_VAULT_KEY: key, [name]: key } }, { connector: 'linkedin', scope: 'read', name }).then(() => undefined, (e: unknown) => e);
+    assert.ok(err instanceof Error && err.message === VAULT_KEY_REFUSAL && !err.message.includes(key), JSON.stringify(name));
+  }
+  // Any other name with a control character: refused too, with a fixed message that repeats nothing.
+  for (const name of ['MY_TOKEN\u0000', 'MY\u0000TOKEN', 'MY_TOKEN\n', '\tMY_TOKEN', 'MY\rTOKEN', 'MY_TOKEN\u001b[0m', 'MY_TOKEN\u007f', 'MY_TOKEN\u009f', 'X\u0000LODESTAR_VAULT_KEY']) {
+    assert.throws(() => refuseVaultKeyName(name), (e: Error) => e.message === CONTROL_CHAR_REFUSAL || e.message === VAULT_KEY_REFUSAL, JSON.stringify(name));
+    const env = { [name]: 'FAKE-ENV-TOKEN-not-real', MY_TOKEN: 'FAKE-ENV-TOKEN-not-real' };
+    const err = await credential({ env }, { connector: 'linkedin', scope: 'read', name }).then((v) => v, (e: unknown) => e);
+    assert.ok(err instanceof Error && !err.message.includes('MY') && !err.message.includes('FAKE'), JSON.stringify(name));
+  }
+  assert.ok(!/MY_TOKEN|\u0000/.test(CONTROL_CHAR_REFUSAL));
+  // Plain names still pass, with or without a value behind them.
+  for (const name of ['MY_TOKEN', 'my_token', 'LODESTAR_VAULT_KEY_ID', 'A1']) assert.doesNotThrow(() => refuseVaultKeyName(name), name);
+  assert.equal(await credential({ env: { MY_TOKEN: 'FAKE-ENV-TOKEN-not-real' } }, { connector: 'linkedin', scope: 'read', name: 'MY_TOKEN' }), 'FAKE-ENV-TOKEN-not-real');
+
+  // With a vault open the refusal comes before the vault is asked: no row claims a release.
+  const { vault } = await fresh();
+  await vault.grant(HUMAN, { agentId: AGENT, connector: 'linkedin', scope: 'read' });
+  const before = await auditText();
+  await assert.rejects(credential({ env: {}, credentials: vault.source(AGENT) }, { connector: 'linkedin', scope: 'read', name: 'MY_TOKEN\u0000' }), (e: Error) => e.message === CONTROL_CHAR_REFUSAL);
+  assert.equal(await auditText(), before);
+});
+
+test('discover vcs: --token-env cannot name the vault key, in any letter case; nothing is sent and the key is not echoed', async () => {
+  const key = newKey().toString('base64');
+  let requests = 0;
+  const fetchStub = (async () => {
+    requests++;
+    return new Response('{}', { status: 500 });
+  }) as typeof fetch;
+  const logs: string[] = [];
+  const { error, log } = console;
+  console.error = console.log = (...a: unknown[]) => void logs.push(a.join(' '));
+  try {
+    for (const name of ['LODESTAR_VAULT_KEY', 'lodestar_vault_key', 'Lodestar_Vault_Key']) {
+      const code = await discoverCommand('vcs', { org: 'acme-labs', embedded: true, 'data-dir': tmp('discover-key'), 'token-env': name }, { env: { LODESTAR_VAULT_KEY: key, [name]: key }, fetch: fetchStub });
+      assert.equal(code, 1, name);
+    }
+  } finally {
+    console.error = error;
+    console.log = log;
+  }
+  assert.equal(requests, 0, 'no request carried the key');
+  assert.equal(logs.length, 3);
+  for (const line of logs) assert.ok(line.includes(VAULT_KEY_REFUSAL) && !line.includes(key), 'the fixed refusal, never the value');
+});
+
+/**
+ * Every line in src, outside the helper, that takes a credential out of an environment object.
+ * `name` is the variable when the code spells it, and `*` when the name is computed (a flag, a
+ * config entry, a constant): a computed read is a credential read unless `notCredentials` says what
+ * else it is, so a new one cannot pass by being unrecognised.
+ */
+function credentialReads(source: string): { name: string; line: string }[] {
+  const credentialName = /TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIAL/i;
+  const spelled = /\benv\s*(?:\??\.|\?\.\[|\[)\s*['"`]?([A-Za-z_][A-Za-z0-9_]*)['"`]?\s*\]?/g;
+  const computed = /\benv\s*(?:\?\.)?\[\s*(?!['"`])/;
+  const destructured = /\{([^}]*)\}\s*=\s*(?:process\.|[A-Za-z_.]*\.)?env\b/;
+  const out: { name: string; line: string }[] = [];
+  let inBlockComment = false;
+  for (const raw of source.split('\n')) {
+    const line = raw.trim();
+    if (inBlockComment || line.startsWith('/*')) {
+      inBlockComment = !line.includes('*/');
+      continue;
+    }
+    if (line.startsWith('//') || line.startsWith('*')) continue;
+    const names = new Set<string>();
+    if (computed.test(line)) names.add('*');
+    for (const m of line.matchAll(spelled)) if (/\benv\s*\??\.|\[\s*['"`]/.test(m[0]) && credentialName.test(m[1]!)) names.add(m[1]!);
+    for (const part of destructured.exec(line)?.[1]?.split(',') ?? []) if (credentialName.test(part)) names.add(part.split(':')[0]!.trim());
+    for (const name of names) out.push({ name, line });
+  }
+  return out;
+}
+
+test('coverage: every credential read from the environment outside the helper is in the documented list of unaudited calls, and in OPP-0085', () => {
+  const srcDir = join(REPO, 'src');
+  const files = readdirSync(srcDir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && /\.(ts|tsx|mts|mjs|js)$/.test(e.name)).map((e) => join(e.parentPath, e.name));
+  assert.ok(files.length > 100, 'all of src is scanned');
+  const relOf = (file: string) => file.slice(REPO.length).replace(/\\/g, '/').replace(/^\//, '');
+
+  // Computed reads that are not a connector credential, each with what it is instead.
+  const notCredentials = new Map<string, RegExp[]>([
+    // The vault's own key and key id, read by the key provider to open the vault (docs/vault.md says so).
+    ['src/vault/crypto.ts', [/Object\.hasOwn\(env, name\) \? env\[name\]/]],
+    ['src/vault/cli.ts', [/Object\.hasOwn\(env, name\) && env\[name\] \? env\[name\]/]],
+    // Where the vault's database is.
+    ['src/docs/cli.ts', [/env\[VAULT_DIR_ENV\]/]],
+    // The command that starts an agent: a program to run, not a secret.
+    ['src/warroom/commands.ts', [/process\.env\[DISPATCH_CMD_ENV\]/]],
+    ['src/dispatch/launcher.ts', [/env\[DISPATCH_CMD_ENV\]/]],
+    // Where the portfolio index is.
+    ['src/matrix/index.ts', [/env\[INDEX_ENV\]/]],
+    // Builds the environment of a git child process: it writes a variable, it reads none.
+    ['src/matrix/external.ts', [/^env\[key\] = value;$/]],
+    // The list of private names and the file that holds it.
+    ['src/privacy/privacy.ts', [/env\[NAMES_ENV\]/, /env\[NAMES_FILE_ENV\]/]],
+  ]);
+
+  const found: { file: string; name: string; line: string }[] = [];
+  for (const file of files) {
+    const rel = relOf(file);
+    if (rel === 'src/vault/credential.ts') continue; // the helper itself
+    for (const read of credentialReads(readFileSync(file, 'utf8'))) {
+      if (read.name === '*' && (notCredentials.get(rel) ?? []).some((ok) => ok.test(read.line))) continue;
+      found.push({ file: rel, ...read });
+    }
+  }
+
+  // The documented list: the rows between the two markers in docs/vault.md.
+  const doc = readFileSync(join(REPO, 'docs/vault.md'), 'utf8');
+  const table = /<!-- unaudited-credential-reads:start[^>]*-->\n([\s\S]*?)<!-- unaudited-credential-reads:end -->/.exec(doc)?.[1];
+  assert.ok(table, 'docs/vault.md holds the table of unaudited credential reads between its two markers');
+  const rows = table
+    .split('\n')
+    .filter((l) => l.startsWith('|') && !/^\|\s*-+/.test(l))
+    .slice(1)
+    .map((l) => l.split('|').slice(1, -1).map((c) => c.trim()))
+    .map(([credentialCell, command, where, does]) => ({ credential: credentialCell!, command: command!, file: /`(src\/[^`]+)`/.exec(where!)?.[1] ?? where!, does: does! }));
+  for (const row of rows) assert.match(row.does, /^(\*\*Writes\*\*|Reads): \S/, `${row.command}: the row says whether the call reads or writes`);
+
+  // Same files, the same number of times: a read with no row fails, and so does a row with no read.
+  const say = (list: string[]) => [...list].sort().join('\n');
+  assert.equal(say(found.map((f) => f.file)), say(rows.map((r) => r.file)), `docs/vault.md must list exactly the credential reads outside the helper. In src:\n${found.map((f) => `  ${f.file} (${f.name}): ${f.line}`).join('\n')}`);
+  // Each row names the variable the code reads; a computed name is documented as the flag that gives it.
+  for (const f of found) {
+    const mine = rows.filter((r) => r.file === f.file);
+    assert.ok(mine.some((r) => (f.name === '*' ? /--token-env|_env`/.test(r.credential) : r.credential.includes(`\`${f.name}\``))), `${f.file}: no row names ${f.name}`);
+  }
+  assert.equal(rows.length, 6, 'six today; OPP-0085 brings this to none');
+
+  // The follow-up item and the decision cover every one of them, by file and by command.
+  const followUp = readFileSync(join(REPO, 'matrix/opportunities/OPP-0085.yaml'), 'utf8').replace(/\s+/g, ' ');
+  const decision = readFileSync(join(REPO, 'docs/decisions/0020-credential-vault-and-audit-log.md'), 'utf8').replace(/\s+/g, ' ');
+  for (const row of rows) {
+    for (const [what, text] of [['OPP-0085', followUp], ['decision 0020', decision]] as const) {
+      assert.ok(text.includes(row.file), `${what} does not name ${row.file}`);
+      const named = /`([^`]+)`/.exec(row.command)?.[1] ?? row.command.replace(/^The /, '');
+      assert.ok(text.includes(named), `${what} does not name ${named}`);
+    }
+  }
+
+  // The scan can fail: each of these is a read it catches, and each of these is one it leaves alone.
+  const caught = ['const token = process.env.GITHUB_TOKEN;', "const t = process.env['API_KEY'];", 'const s = env.WEBHOOK_SECRET ?? "";', 'const { GITHUB_TOKEN } = process.env;', 'const token = env[envName];', 'const v = ctx.env[config.token_env];', 'const p = deps.env?.DB_PASSWORD;', 'token: () => process.env.GITHUB_TOKEN ?? \'\','];
+  for (const line of caught) assert.equal(credentialReads(line).length > 0, true, line);
+  const left = ['const slug = process.env.GITHUB_REPOSITORY;', '// const token = process.env.GITHUB_TOKEN;', ' * reads process.env.GITHUB_TOKEN', 'const remote = process.env.LODESTAR_REMOTE ?? "origin";', "spawn(command, args, { cwd, env: process.env });"];
+  for (const line of left) assert.deepEqual(credentialReads(line), [], line);
+  // And an unlisted read in a file fails the comparison above: one more read than rows.
+  assert.notEqual(say([...found.map((f) => f.file), 'src/cli.ts']), say(rows.map((r) => r.file)));
 });
 
 test('coverage: no adapter or docs connector reads a credential from the environment except through the helper', () => {

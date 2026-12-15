@@ -37,21 +37,40 @@ const VAULT_KEY_NAME = 'LODESTAR_VAULT_KEY';
 /** Fixed text: it names the variable and never a value. */
 export const VAULT_KEY_REFUSAL = 'LODESTAR_VAULT_KEY is the vault key, not a connector credential: refusing to read it as one';
 
+/** Fixed text: it repeats nothing of what was passed. */
+export const CONTROL_CHAR_REFUSAL = 'the name of the environment variable holds a control character (a NUL, a tab, a line break or the like): refusing to read it as a credential';
+
+// C0 and C1 control characters and DEL. A NUL matters most: the operating system reads a name only
+// up to it, so `LODESTAR_VAULT_KEY\0anything` resolves to the vault key on Linux.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/g;
+
 /**
  * The one guard for a variable name that is about to be read as a credential. True for the vault
- * key's name in any letter case and with surrounding whitespace: on Windows environment names are
- * not case-sensitive, so `lodestar_vault_key` reads the same variable there.
+ * key's name in any letter case, with surrounding whitespace, and with control characters anywhere
+ * in it or anything after a NUL: on Windows environment names are not case-sensitive, so
+ * `lodestar_vault_key` reads the same variable there, and a name is cut at its first NUL.
  */
-export const isVaultKeyName = (name: unknown): boolean => typeof name === 'string' && name.trim().toUpperCase() === VAULT_KEY_NAME;
+export const isVaultKeyName = (name: unknown): boolean => {
+  if (typeof name !== 'string') return false;
+  const plain = (text: string) => text.replace(CONTROLS, '').trim().toUpperCase();
+  return plain(name) === VAULT_KEY_NAME || plain(name.split('\u0000')[0]!) === VAULT_KEY_NAME;
+};
 
-/** Throws the fixed refusal when `name` names the vault key. Everything that turns a configured or typed variable name into a credential calls this first. */
+/**
+ * Throws a fixed refusal when `name` names the vault key, or holds a control character at all (no
+ * real variable name has one, and what the platform would resolve such a name to is not ours to
+ * guess). Everything that turns a configured or typed variable name into a credential calls this first.
+ */
 export function refuseVaultKeyName(name: unknown): void {
   if (isVaultKeyName(name)) throw new Error(VAULT_KEY_REFUSAL);
+  if (typeof name === 'string' && CONTROL.test(name)) throw new Error(CONTROL_CHAR_REFUSAL);
 }
 
 /**
  * The value, or undefined when it is not set anywhere. The caller decides what a missing or malformed value means.
- * The vault key is never a credential: asking for it by name throws before the vault or the environment is consulted.
+ * The vault key is never a credential: asking for it by name throws before the vault or the environment is consulted,
+ * and so does a name with a control character in it.
  */
 export async function credential(ctx: CredentialContext, use: CredentialUse): Promise<string | undefined> {
   refuseVaultKeyName(use.name);

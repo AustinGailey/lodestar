@@ -50,14 +50,19 @@ and tells it after. The channel and posting adapters read tokens straight from t
   manifest or the adapter's code (`docs/vault.md` has the table).
 - **Adapters take credentials through one helper.** `credential(ctx, ...)` in
   `src/vault/credential.ts` serves the channel adapters, the posting adapters and the docs
-  connector (`notion:read`). The version-control reads (`GITHUB_TOKEN` in the war room and in
-  `issues sync`) still read the environment directly, unaudited; OPP-0085 routes them, and a
-  version-control Discovery connector, through the helper. The helper holds the one guard that
-  refuses the vault key's variable name, in any letter case. With a vault
+  connector (`notion:read`). Six calls that use a version-control token still read the
+  environment directly, with no grant and no row: `review gate-all`, `branches prune` and
+  `issues sync` (`src/cli.ts`), the dashboard's merge action (`src/warroom/commands.ts`), the
+  dashboard's pull request list (`src/warroom/sources.ts`) and `discover vcs`
+  (`src/discovery/cli.ts`). The first four write. OPP-0085 routes all six through the helper;
+  `docs/vault.md` lists them and a test fails when a credential read outside the helper is not in
+  that list. The helper holds the one guard that
+  refuses the vault key's variable name, in any letter case, and any name with a control
+  character; `discover vcs` calls that guard directly until it is routed. With a vault
   open it checks the grant and writes the row, for a vault value and for an environment value
   alike. With no database it reads the environment as before, and that path is not audited and is
   not called audited anywhere.
-- **Migration 0007.** 0004 and 0005 are on main and 0006 was taken by an open pull request.
+- **Migration 0007.** 0004 and 0005 were on main and 0006 was taken by the version-control Discovery connector, now on main too.
 
 ## Consequences
 - The vault's database folder is the first one that cannot be rebuilt from files. It is kept apart
