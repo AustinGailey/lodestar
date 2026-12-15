@@ -23,7 +23,7 @@ acceptance:
 actuals:
   effort: 5
   completed_at: 2026-12-15
-  pr: 4
+  pr: https://github.com/AustinGailey/lodestar/pull/4
   notes: "Runtime in src/runtime: manifests, a deny-by-default governance dispatcher shared by a scripted
     driver and a Claude Agent SDK driver, skills as MCP tools over an in-memory pair, the echo Buddy.
     The SDK is an optional peer (exact pin, dynamic import), so the SDK path is covered offline by a
