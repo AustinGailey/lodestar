@@ -61,4 +61,9 @@ actuals:
     notion source or schema. Follow-ups: OPP-0097 (verify live), OPP-0098 (Data
     Center/Server), OPP-0099 (vault). As estimated: the converter and the query
     allowlist were most of the work. Review round 1: page text outside code is
-    now escaped so it can never become a link or HTML."
+    now escaped so it can never become a link or HTML. Round 2: page text is
+    written with character references (tilde, at sign, brackets, the colon of
+    ://), so it cannot open a fence, a reference definition or an autolink, and
+    line-start markers are escaped; code spans stay closed beside each other and
+    links; safeHref encodes backslashes. Checked with marked, markdown-it and
+    commonmark.js on the review's inputs and about 50k generated pages."

@@ -422,7 +422,7 @@ test('storage: every supported element converts, and the page counts as whole', 
       '### Small',
       '',
       'Hello **bold**, **b**, _it_, _i_, ~~gone~~, ~~d~~, under, span, `a_b` and [a link](https://e.example/a%28b%29)',
-      'next line \\<tag\\> © ☺  x',
+      'next line &lt;tag&gt; © ☺  x',
       '',
       '- one\n  - nested\n- two',
       '',
@@ -438,7 +438,7 @@ test('storage: every supported element converts, and the page counts as whole', 
       '',
       '- [x] done it\n- [ ] todo',
       '',
-      'Other page, shown and [image]',
+      'Other page, shown and &#91;image&#93;',
       '',
       '> quoted',
       '',
@@ -489,41 +489,70 @@ test('storage: links are kept only for http, https and mailto; any other href ke
   assert.equal(storageToMarkdown('<p><a href="&#106;avascript:alert(1)">click</a></p>').markdown, 'click', 'an encoded scheme is decoded before the check');
 });
 
-/** Markdown with its fenced blocks and code spans taken out, and its backslash escapes turned into a placeholder. */
+/** Markdown with its fenced blocks and code spans taken out, and its character references and backslash escapes turned into a placeholder. */
 const activeMarkdown = (md: string) =>
   md
     .replace(/^(`{3,})[^\n]*\n[\s\S]*?\n\1$/gm, '')
-    .replace(/\\[\\`*_{}[\]()#+\-.!<>&|~]/g, '·')
+    .replace(/&(?:#[0-9]+|[a-z]+);/g, '·')
+    .replace(/\\[\\`*_{}[\]()#+\-.!<>&|~:=]/g, '·')
     .replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, '');
+
+/**
+ * What in converted paragraph text could still act as markdown, outside the converter's own fences and
+ * code spans: the openers of a link, an image, a reference definition, raw HTML, a fence, a bare-URL or
+ * email autolink, and the line-start markers of a heading, a setext underline, a list, a quote, a table,
+ * a thematic break or indented code. An empty list means the text reads as plain text. It looks at the
+ * markdown only, so the test needs no renderer.
+ */
+function liveMarkup(md: string): string[] {
+  const problems: string[] = [];
+  const active = activeMarkdown(md);
+  for (const [name, re] of [
+    ['bracket', /[[\]]/],
+    ['angle bracket', /</],
+    ['tilde run', /~~~/],
+    ['backtick', /`/],
+    ['bare URL', /:\/\/|www\./i],
+    ['email', /@/],
+  ] as const) {
+    if (re.test(active)) problems.push(`${name} in ${JSON.stringify(md)}`);
+  }
+  for (const line of active.split('\n')) {
+    if (/^ {4}/.test(line) || /^\t/.test(line)) problems.push(`indented code: ${line}`);
+    const l = line.replace(/^ {0,3}/, '');
+    if (/^(#|=|>|\||:|[-+*]([ \t]|$)|\d{1,9}[.)]([ \t]|$)|([-*_])[ \t]*\4[ \t]*\4)/.test(l)) problems.push(`line start: ${line}`);
+  }
+  return problems;
+}
 
 test('storage: page text never becomes a link or HTML, whatever it decodes to', () => {
   const inputs: [string, string][] = [
-    // The review's three inputs.
-    ['<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>', '\\<script\\>alert(1)\\</script\\>'],
-    ['<p>[x](javascript:alert(1))</p>', '\\[x\\](javascript:alert(1))'],
-    ['<p>&lt;img src=x onerror=alert(1)&gt;</p>', '\\<img src=x onerror=alert(1)\\>'],
+    // The first review's three inputs.
+    ['<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>', '&lt;script&gt;alert(1)&lt;/script&gt;'],
+    ['<p>[x](javascript:alert(1))</p>', '&#91;x&#93;(javascript:alert(1))'],
+    ['<p>&lt;img src=x onerror=alert(1)&gt;</p>', '&lt;img src=x onerror=alert(1)&gt;'],
     // Numeric and nested entities.
-    ['<p>&#60;script&#x3E;x&#60;/script&#62;</p>', '\\<script\\>x\\</script\\>'],
-    ['<p>&amp;lt;script&amp;gt;</p>', '\\&lt;script\\&gt;'],
-    ['<p>&amp;#60;b&amp;#62;</p>', '\\&#60;b\\&#62;'],
+    ['<p>&#60;script&#x3E;x&#60;/script&#62;</p>', '&lt;script&gt;x&lt;/script&gt;'],
+    ['<p>&amp;lt;script&amp;gt;</p>', '&amp;lt;script&amp;gt;'],
+    ['<p>&amp;#60;b&amp;#62;</p>', '&amp;#60;b&amp;#62;'],
     // CDATA outside a code macro, alone and mixed with text.
-    ['<p><![CDATA[<script>alert(1)</script>]]></p>', '\\<script\\>alert(1)\\</script\\>'],
-    ['<p>a <![CDATA[[x](javascript:alert(1))]]> &lt;b&gt;</p>', 'a \\[x\\](javascript:alert(1)) \\<b\\>'],
+    ['<p><![CDATA[<script>alert(1)</script>]]></p>', '&lt;script&gt;alert(1)&lt;/script&gt;'],
+    ['<p>a <![CDATA[[x](javascript:alert(1))]]> &lt;b&gt;</p>', 'a &#91;x&#93;(javascript:alert(1)) &lt;b&gt;'],
     // Autolinks and reference-style links.
-    ['<p>&lt;javascript:alert(1)&gt;</p>', '\\<javascript:alert(1)\\>'],
-    ['<p>[x][1]</p><p>[1]: javascript:alert(1)</p>', '\\[x\\]\\[1\\]\n\n\\[1\\]: javascript:alert(1)'],
-    ['<p>![i](javascript:alert(1))</p>', '!\\[i\\](javascript:alert(1))'],
+    ['<p>&lt;javascript:alert(1)&gt;</p>', '&lt;javascript:alert(1)&gt;'],
+    ['<p>[x][1]</p><p>[1]: javascript:alert(1)</p>', '&#91;x&#93;&#91;1&#93;\n\n&#91;1&#93;: javascript:alert(1)'],
+    ['<p>![i](javascript:alert(1))</p>', '!&#91;i&#93;(javascript:alert(1))'],
     // Text split across elements, a backslash that would escape the escape, a stray backtick.
-    ['<p>[<strong>x</strong>](javascript:alert(1))</p>', '\\[**x**\\](javascript:alert(1))'],
-    ['<p>\\[x](javascript:alert(1))</p>', '\\\\\\[x\\](javascript:alert(1))'],
-    ['<p>` &lt;b&gt; <code>c</code></p>', '\\` \\<b\\> `c`'],
+    ['<p>[<strong>x</strong>](javascript:alert(1))</p>', '&#91;**x**&#93;(javascript:alert(1))'],
+    ['<p>\\[x](javascript:alert(1))</p>', '&#92;&#91;x&#93;(javascript:alert(1))'],
+    ['<p>` &lt;b&gt; <code>c</code></p>', '&#96; &lt;b&gt; `c`'],
     // A code span whose own text holds a double backtick cannot be closed early.
     ['<p><code>a``&lt;script&gt;</code></p>', '``` a``<script> ```'],
     // Text in link bodies, page titles, link bodies in CDATA and panel titles.
-    ['<p><a href="https://e.example">[y](javascript:alert(1))</a></p>', '[\\[y\\](javascript:alert(1))](https://e.example)'],
-    ['<p><ac:link><ri:page ri:content-title="&lt;b&gt;[t](javascript:x)" /></ac:link></p>', '\\<b\\>\\[t\\](javascript:x)'],
-    ['<p><ac:link><ri:page ri:content-title="P" /><ac:plain-text-link-body><![CDATA[<i>p</i>]]></ac:plain-text-link-body></ac:link></p>', '\\<i\\>p\\</i\\>'],
-    ['<ac:structured-macro ac:name="info"><ac:parameter ac:name="title">&lt;b&gt;</ac:parameter></ac:structured-macro>', '> **Info: \\<b\\>**'],
+    ['<p><a href="https://e.example">[y](javascript:alert(1))</a></p>', '[&#91;y&#93;(javascript:alert(1))](https://e.example)'],
+    ['<p><ac:link><ri:page ri:content-title="&lt;b&gt;[t](javascript:x)" /></ac:link></p>', '&lt;b&gt;&#91;t&#93;(javascript:x)'],
+    ['<p><ac:link><ri:page ri:content-title="P" /><ac:plain-text-link-body><![CDATA[<i>p</i>]]></ac:plain-text-link-body></ac:link></p>', '&lt;i&gt;p&lt;/i&gt;'],
+    ['<ac:structured-macro ac:name="info"><ac:parameter ac:name="title">&lt;b&gt;</ac:parameter></ac:structured-macro>', '> **Info: &lt;b&gt;**'],
   ];
   for (const [x, want] of inputs) {
     const r = storageToMarkdown(x);
@@ -537,14 +566,98 @@ test('storage: page text never becomes a link or HTML, whatever it decodes to', 
   assert.equal(storageToMarkdown('<pre>&lt;b&gt;</pre>').markdown, '```\n<b>\n```');
   // Ordinary prose keeps its look.
   assert.equal(escapeText('Tom & Jerry (2 * 3) snake_case'), 'Tom & Jerry (2 * 3) snake_case');
+  assert.equal(storageToMarkdown('<p><b>bold</b> and *stars* 2. x</p>').markdown, '**bold** and *stars* 2. x');
   // The only links in the output are the ones safeHref kept.
   const mixed = storageToMarkdown('<p><a href="https://e.example">ok</a> [x](javascript:1) <a href="javascript:2">no</a> &lt;https://e.example&gt;</p>').markdown;
-  assert.equal(mixed, '[ok](https://e.example) \\[x\\](javascript:1) no \\<https://e.example\\>');
+  assert.equal(mixed, '[ok](https://e.example) &#91;x&#93;(javascript:1) no &lt;https&#58;//e.example&gt;');
 });
 
-test('storage: safeHref percent-encodes quotes and backticks; an href shown as text is escaped', () => {
+test('storage: page text cannot open a fence, so a code block cannot be turned inside out (second review)', () => {
+  // `~~~` in page text would open a tilde fence that swallows the converter's backtick fence; a `~~~` line in
+  // the code would then close it and leave the rest of the code as raw HTML.
+  const code = '<ac:structured-macro ac:name="code"><ac:plain-text-body><![CDATA[~~~\n<script>alert(1)</script>\n```` <img src=x onerror=alert(2)> ````]]></ac:plain-text-body></ac:structured-macro>';
+  const r = storageToMarkdown(`<p>~~~</p>${code}`);
+  assert.equal(r.markdown, '&#126;&#126;&#126;\n\n`````\n~~~\n<script>alert(1)</script>\n```` <img src=x onerror=alert(2)> ````\n`````');
+  assert.equal(r.partial, false);
+  // The same from text after a line break, and from nested strike marks building a run of tildes.
+  assert.equal(storageToMarkdown(`<p>a<br/>~~~</p>${code}`).markdown.split('\n\n')[0], 'a\n&#126;&#126;&#126;');
+  assert.equal(storageToMarkdown('<p><s><s>~</s></s></p>').markdown, '~~&#126;~~');
+  assert.equal(storageToMarkdown('<p><s><s><s>x</s></s></s></p>').markdown, '~~x~~');
+  assert.equal(storageToMarkdown('<p><del><s>a</s></del> <s>b</s></p>').markdown, '~~a~~ ~~b~~');
+  // Outside the converter's own fences no line can open one.
+  for (const x of [`<p>~~~</p>${code}`, `<p>a<br/>~~~</p>${code}`, `<p><s><s>~</s></s></p>${code}`, '<p>```</p><p>&lt;script&gt;</p>', '<p>~~~~~~~~~~</p><pre>~~~~~~~~~~~~\n&lt;script&gt;</pre>']) {
+    assert.deepEqual(liveMarkup(storageToMarkdown(x).markdown), [], x);
+  }
+});
+
+test('storage: an image placeholder cannot become a link reference definition (second review)', () => {
+  const r = storageToMarkdown('<p><ac:image/>: javascript:alert(1)</p><p>click <ac:image/></p>');
+  assert.equal(r.markdown, '&#91;image&#93;: javascript:alert(1)\n\nclick &#91;image&#93;');
+  assert.equal(r.partial, false);
+  assert.deepEqual(liveMarkup(storageToMarkdown('<p><ac:image/>: https://evil.example/</p><p>click <ac:image/></p>').markdown), []);
+});
+
+test('storage: page text is literal at the start of a line too', () => {
+  const exact: [string, string][] = [
+    ['<p># x</p>', '\\# x'],
+    ['<p>a<br/>===</p>', 'a\n\\==='],
+    ['<p>a<br/>- b</p>', 'a\n\\- b'],
+    ['<p>+ b</p>', '\\+ b'],
+    ['<p>* b</p>', '\\* b'],
+    ['<p>1. b</p>', '1\\. b'],
+    ['<p>a<br/>12) b</p>', 'a\n12\\) b'],
+    ['<p>* * *</p>', '\\* * *'],
+    ['<p>_ _ _</p>', '\\_ _ _'],
+    ['<p>a | b<br/>--|--</p>', 'a | b\n\\--|--'],
+    ['<p>a | b<br/>:--|--</p>', 'a | b\n\\:--|--'],
+    ['<p>a<br/>&#160;&#160;&#160;&#160;code</p>', 'a\ncode'],
+    ['<ul><li>- x<br/># y</li></ul>', '- \\- x\n  \\# y'],
+  ];
+  for (const [x, want] of exact) {
+    assert.equal(storageToMarkdown(x).markdown, want, x);
+  }
+  const literal = [
+    ...exact.map(([x]) => x).filter((x) => x.startsWith('<p>')),
+    '<p>&gt; b</p>', '<p>a<br/>---</p>', '<p><b>*</b></p>', '<p><i>_</i></p>', '<p>&#9;&#9;code</p>', '<p>| a |<br/>| :-- |</p>',
+    '<p>a<br/>&lt;div&gt;<br/>&lt;script&gt;alert(1)&lt;/script&gt;</p>', '<p>[x]: javascript:alert(1)</p><p>[x]</p>', '<p>[^1]: x</p>',
+    '<p>123456789. x<br/>1234567890. y</p>',
+  ];
+  for (const x of literal) assert.deepEqual(liveMarkup(storageToMarkdown(x).markdown), [], x);
+  // The marks this converter writes keep their meaning at the start of a line.
+  assert.equal(storageToMarkdown('<p><b>bold</b><br/><i>it</i><br/><s>gone</s></p>').markdown, '**bold**\n_it_\n~~gone~~');
+});
+
+test('storage: page text never becomes a bare-URL or email autolink, even split across elements', () => {
+  const cases: [string, string][] = [
+    ['<p>see https://evil.example/ now</p>', 'see https&#58;//evil.example/ now'],
+    ['<p>www.evil.example</p>', 'www&#46;evil.example'],
+    ['<p>a@evil.example</p>', 'a&#64;evil.example'],
+    ['<p><span>https:</span>//evil.example/</p>', 'https&#58;//evil.example/'],
+    ['<p><span>ww</span>w.evil.example</p>', 'www&#46;evil.example'],
+    // A GFM autolink runs to the next space or `<`: it would swallow a code span's opening backtick.
+    ['<p>https://evil.example/<code>&lt;script&gt;</code></p>', 'https&#58;//evil.example/`<script>`'],
+  ];
+  for (const [x, want] of cases) {
+    assert.equal(storageToMarkdown(x).markdown, want, x);
+    assert.deepEqual(liveMarkup(storageToMarkdown(x).markdown), [], x);
+  }
+});
+
+test('storage: code spans stay closed next to each other and next to links', () => {
+  // Side by side, two code spans would share one backtick run.
+  assert.equal(storageToMarkdown('<p><code>``</code><code>&lt;script&gt;</code></p>').markdown, '``` `` ``` `<script>`');
+  // Code inside link text is plain text: a code span there can stop a renderer from reading the link.
+  assert.equal(storageToMarkdown('<p><a href="https://ok.example/">a<code>``</code></a><code>&lt;script&gt;</code></p>').markdown, '[a&#96;&#96;](https://ok.example/)`<script>`');
+  // A link inside a link keeps only its text.
+  assert.equal(storageToMarkdown('<p><a href="https://a.example/">x <a href="https://b.example/">t</a></a></p>').markdown, '[x t](https://a.example/)');
+});
+
+test('storage: safeHref percent-encodes quotes, backticks and backslashes; an href shown as text is escaped', () => {
   assert.equal(safeHref(`http://a/"x'y\`z`), 'http://a/%22x%27y%60z');
-  assert.equal(storageToMarkdown('<p><a href="https://e.example/[x]"></a></p>').markdown, '[https://e.example/\\[x\\]](https://e.example/[x])');
+  assert.equal(safeHref('http://a\\'), 'http://a%5C');
+  // A backslash can no longer escape the closing parenthesis and pull page text into the destination.
+  assert.equal(storageToMarkdown('<p><a href="http://a\\">t</a>more) text</p>').markdown, '[t](http://a%5C)more) text');
+  assert.equal(storageToMarkdown('<p><a href="https://e.example/[x]"></a></p>').markdown, '[https&#58;//e.example/&#91;x&#93;](https://e.example/[x])');
 });
 
 test('storage: a navigation macro that carries text of its own marks the page partial', () => {

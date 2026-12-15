@@ -17,10 +17,11 @@
  * tree it is given.
  *
  * Links are kept only for `http`, `https` and `mailto` hrefs; any other href (`javascript:`,
- * `data:`, a relative path, anything odd) keeps only its text. Page text is escaped (`escapeText`)
- * everywhere outside code, so text that reads as markup after entity decoding (`&lt;script&gt;`,
- * `[x](javascript:...)`, `<javascript:...>`, `[x][1]`) stays literal text: the only links and the
- * only HTML-looking markup in the output are the ones this converter writes itself.
+ * `data:`, a relative path, anything odd) keeps only its text. Page text is escaped (`escapeText`,
+ * `escapeLineStart`) everywhere outside code, so text that reads as markup after entity decoding
+ * (`&lt;script&gt;`, `[x](javascript:...)`, `<javascript:...>`, `[x][1]`, `~~~`, `# x`, a bare URL)
+ * stays literal text: the only links, fences and HTML-looking markup in the output are the ones this
+ * converter writes itself.
  */
 import { DocsSourceError } from './types.ts';
 
@@ -215,22 +216,70 @@ const codeBlock = (text: string, language = '') => {
   return `${f}${language}\n${text.replace(/^\n/, '').replace(/\n$/, '')}\n${f}`;
 };
 
+/** How `escapeText` writes each character that could become markup: as an entity, never a backslash escape. */
+const TEXT_ENTITIES: Readonly<Record<string, string>> = {
+  '\\': '&#92;', '<': '&lt;', '>': '&gt;', '[': '&#91;', ']': '&#93;', '`': '&#96;', '~': '&#126;', '@': '&#64;',
+};
+
 /**
- * Page text made literal for markdown. Backslash-escapes the characters that could start a link,
- * an image, an autolink, raw HTML, an entity or a code span (`\`, `<`, `>`, `[`, `]`, a backtick,
- * and `&` before a letter or `#`), so no text from a page can become markup. Ordinary prose keeps
- * its look: `*`, `_`, `(`, `)` and a lone `&` are left alone, since none of them can make a link or HTML
- * once brackets and angle brackets are escaped.
+ * Page text made literal for markdown. Writes the characters that could start a link, an image, an
+ * autolink, raw HTML, an entity, a code span, a strikethrough or a code fence (`\\`, `<`, `>`, `[`,
+ * `]`, a backtick, `~`, and `&` before a letter or `#`) as character references. CommonMark never
+ * reads a character reference as structure, and, unlike a backslash escape, a reference cannot be
+ * undone by a renderer that pulls the backslash into a bare-URL autolink (marked does). So no text
+ * from a page can become markup. Ordinary prose keeps its look: `*`, `_`, `(`, `)` and a lone `&` are
+ * left alone, since none of them can make a link or HTML once brackets and angle brackets are
+ * written as references. A bare URL is not left to become a link either: the `:` of `://` and the
+ * `.` of `www.` are references, and so is every `@` (an email address), so a renderer's GFM
+ * autolinking (marked's default) never starts.
+ * That matters beyond links: such an autolink runs to the next space or `<`, so it would swallow the
+ * opening backtick of a code span this converter writes and leave that span's text as markup.
+ * What a character means at the start of a line (a heading, a list, a quote) is `escapeLineStart`'s job.
  */
 export function escapeText(text: string): string {
   let out = '';
   for (let k = 0; k < text.length; k++) {
     const ch = text[k]!;
-    if (ch === '\\' || ch === '<' || ch === '>' || ch === '[' || ch === ']' || ch === '`') out += `\\${ch}`;
-    else if (ch === '&' && k + 1 < text.length && (text[k + 1] === '#' || isNameStart(text.charCodeAt(k + 1)))) out += '\\&';
+    const ref = Object.hasOwn(TEXT_ENTITIES, ch) ? TEXT_ENTITIES[ch] : undefined;
+    if (ref !== undefined) out += ref;
+    else if (ch === ':' && text[k + 1] === '/') out += '&#58;';
+    else if (ch === '.' && k >= 3 && text.slice(k - 3, k).toLowerCase() === 'www') out += '&#46;';
+    else if (ch === '&' && k + 1 < text.length && (text[k + 1] === '#' || isNameStart(text.charCodeAt(k + 1)))) out += '&amp;';
     else out += ch;
   }
   return out;
+}
+
+/**
+ * One line of markdown, made literal at its start: a line of page text must not become a heading,
+ * a setext underline, a list item, a thematic break, a table row or a fence. Escapes the first
+ * character when it is `#`, `=`, `+`, `-`, `|` or `:`; a `*` or `_` that would start a list item or
+ * a thematic break; the `.` or `)` after up to nine digits that would start an ordered list; and a
+ * leading run of three tildes or backticks. Lines are trimmed before this, so no indent makes code.
+ * A line that starts with a mark this converter writes (`**`, `_x`, `~~`) keeps its look.
+ */
+export function escapeLineStart(line: string): string {
+  const c = line[0];
+  if (c === undefined) return line;
+  if (c === '#' || c === '=' || c === '+' || c === '-' || c === '|' || c === ':') return `\\${line}`;
+  // Page text writes every tilde as a reference, so a run of three can only come from marks; escape it anyway.
+  // A leading run of backticks is a code span this converter wrote (page backticks are references): its
+  // closing run follows on the same line, so it cannot open a fence, and escaping it would break it.
+  if (c === '~' && line[1] === '~' && line[2] === '~') return `\\${line}`;
+  if (c === '*' || c === '_') {
+    const next = line[1];
+    let onlyMarks = true;
+    for (const ch of line) if (ch !== c && ch !== ' ' && ch !== '\t') onlyMarks = false;
+    if ((c === '*' && (next === undefined || next === ' ' || next === '\t')) || onlyMarks) return `\\${line}`;
+    return line;
+  }
+  let k = 0;
+  while (k < line.length && k < 10 && line.charCodeAt(k) >= 48 && line.charCodeAt(k) <= 57) k++;
+  if (k > 0 && k <= 9 && (line[k] === '.' || line[k] === ')')) {
+    const after = line[k + 1];
+    if (after === undefined || after === ' ' || after === '\t') return `${line.slice(0, k)}\\${line.slice(k)}`;
+  }
+  return line;
 }
 
 /** Throws when one piece of output is already over the output bound, so intermediate strings stay bounded too. */
@@ -263,6 +312,7 @@ export function safeHref(href: string | undefined): string | undefined {
   const colon = href.indexOf(':');
   if (colon < 0 || !LINK_SCHEMES.includes(href.slice(0, colon).toLowerCase())) return undefined;
   return href
+    .replaceAll('\\', '%5C')
     .replaceAll('(', '%28')
     .replaceAll(')', '%29')
     .replaceAll('<', '%3C')
@@ -274,6 +324,8 @@ export function safeHref(href: string | undefined): string | undefined {
 
 class Renderer {
   partial = false;
+  /** More than zero while rendering a link's text: no code span and no link goes inside a link. */
+  inLink = 0;
 
   /** The parameter of a macro by name, as plain text. */
   param(macro: El, name: string): string | undefined {
@@ -282,7 +334,35 @@ class Renderer {
   }
 
   inline(nodes: Node[]): string {
-    return bounded(nodes.map((node) => this.inlineNode(node)).join(''));
+    // Pieces in an array, looked at only at their ends, so joining stays linear in the output.
+    const pieces: string[] = [];
+    let size = 0;
+    /** The last `n` characters written so far (n is at most 3; every kept piece holds at least one). */
+    const tail = (n: number) => {
+      let t = '';
+      for (let k = pieces.length - 1; k >= 0 && t.length < n; k--) t = pieces[k]! + t;
+      return t.slice(-n);
+    };
+    for (const node of nodes) {
+      let piece = this.inlineNode(node);
+      if (!piece) continue;
+      const last = pieces.length ? pieces[pieces.length - 1]! : '';
+      // Two code spans side by side would merge their backtick runs, so the first never closes and
+      // the second's text is read as markup: keep a space between pieces that meet on backticks.
+      if (last.endsWith('`') && piece.startsWith('`')) piece = ` ${piece}`;
+      // A bare URL split across two text pieces (`https:` then `//x`, `ww` then `w.x`) is broken the
+      // way escapeText breaks one inside a single piece. Only page text starts with `/` or `w`/`.`.
+      if (last.endsWith(':') && piece.startsWith('/')) pieces[pieces.length - 1] = `${last.slice(0, -1)}&#58;`;
+      for (let p = 0; p < 3 && p < piece.length; p++) {
+        if (piece[p] !== '.') continue;
+        if ((tail(3 - p) + piece.slice(0, p)).toLowerCase() === 'www') piece = `${piece.slice(0, p)}&#46;${piece.slice(p + 1)}`;
+        break;
+      }
+      size += piece.length;
+      if (size > MAX_MARKDOWN_CHARS) malformed();
+      pieces.push(piece);
+    }
+    return bounded(pieces.join(''));
   }
 
   inlineNode(node: Node): string {
@@ -293,22 +373,34 @@ class Renderer {
     if (Object.hasOwn(MARKS, t)) {
       const inner = this.inline(node.children);
       const m = MARKS[t]!;
-      return inner.trim() ? `${m}${inner.trim()}${m}` : inner;
+      const text = inner.trim();
+      if (!text) return inner;
+      // Page text writes `~` as a reference, so a tilde here is a strike mark already (a nested strike).
+      // Another mark around it would build a run of three or more, which can open a fence: keep the text without it.
+      if (m === '~~' && (text.startsWith('~') || text.endsWith('~'))) return text;
+      return `${m}${text}${m}`;
     }
     if (PLAIN_INLINE.has(t)) return this.inline(node.children);
     if (t === 'code') {
-      return codeSpan(oneLine(collapse(rawText(node))));
+      const code = oneLine(collapse(rawText(node)));
+      // Inside link text, code is kept as plain text: a code span there can stop a renderer from
+      // reading the link at all (marked, with a multi-backtick span after other text), and the
+      // destination left behind as a bare URL would run on into whatever follows it.
+      return this.inLink ? escapeText(code) : codeSpan(code);
     }
     if (t === 'br') return '\n';
     if (t === 'a') {
       // The text is already escaped by inline(), so it cannot close the brackets.
+      this.inLink++;
       const text = oneLine(this.inline(node.children));
+      this.inLink--;
       const href = safeHref(node.attrs.get('href'));
-      if (!href) return text;
+      // A link inside a link keeps only its text: markdown has no nested links, and the outer one would break.
+      if (!href || this.inLink) return text;
       return `[${text || escapeText(href)}](${href})`;
     }
     if (t === 'ac:link') return this.acLink(node);
-    if (t === 'ac:image') return '[image]';
+    if (t === 'ac:image') return escapeText('[image]');
     // Outside the list: keep the text, mark the page partial.
     this.partial = true;
     return this.inline(node.children.filter((c) => !(isEl(c) && c.tag === 'ac:parameter')));
@@ -329,7 +421,7 @@ class Renderer {
     const out: string[] = [];
     let run: Node[] = [];
     const flush = () => {
-      const text = this.inline(run).split('\n').map((l) => l.trim()).join('\n').trim();
+      const text = this.inline(run).split('\n').map((l) => escapeLineStart(l.trim())).join('\n').trim();
       if (text) out.push(text);
       run = [];
     };
@@ -383,7 +475,7 @@ class Renderer {
       if (!isEl(child)) {
         if (child.trim()) {
           this.partial = true;
-          items.push(`- ${escapeText(collapse(child).trim())}`);
+          items.push(`- ${escapeLineStart(escapeText(collapse(child).trim()))}`);
         }
         continue;
       }

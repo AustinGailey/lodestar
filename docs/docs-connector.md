@@ -227,9 +227,9 @@ converted by `src/docs/confluence-storage.ts`, written here with no dependency:
 | `info`, `note`, `warning`, `tip`, `panel`, `expand` macros | A quote headed by the macro's label and `title` |
 | `ac:task-list` | `- [x]` and `- [ ]` |
 | `ac:link` to a page | Its link text, or the page's title |
-| `ac:image` | `[image]` (attachments are not imported) |
+| `ac:image` | `&#91;image&#93;`, which reads as [image] (attachments are not imported) |
 | `toc`, `anchor`, `children`, `pagetree` macros | Dropped: they hold no text of their own. This list is closed. One that does hold text (a body other than its parameters) marks the page partial |
-| Text outside code (from entities and CDATA too) | Backslash-escaped where it could start markup (`\`, `<`, `>`, `[`, `]`, backticks, and `&` before a letter or `#`), so page text never becomes a link or HTML. Code is kept verbatim |
+| Text outside code (from entities and CDATA too) | Literal. Characters that could start markup (`\`, `<`, `>`, `[`, `]`, backticks, `~`, `@`, `&` before a letter or `#`, the `:` of `://` and the `.` of `www.`) are written as character references, so page text never becomes a link, an autolink, a fence or HTML. At the start of a line, a heading, setext, list, quote, table or thematic-break marker is backslash-escaped. Code is kept verbatim; code inside link text is kept as plain text |
 
 **What the converter misses.** Every other element or macro (for example `jira`, `include`,
 `excerpt-include`, page layouts, emoticons, user mentions, dates, `sup`/`sub`, an unknown entity

@@ -42,9 +42,13 @@ documentation was not reachable from the session that built this.
   is bounded: an input size, a nesting depth and an output size limit, the output limit checked as
   each block is built (over any: that page is unreadable, scope `doc`), a single forward scan with no
   backtracking regular expression, and links kept only for `http`, `https` and `mailto` hrefs.
-  Page text outside code is backslash-escaped wherever it could start markup (`\`, `<`, `>`, `[`,
-  `]`, backticks, `&` before a letter or `#`), so text that decodes to `<script>` or
-  `[x](javascript:...)` stays text: the only links and tags in the output are the converter's own.
+  Page text outside code is literal: characters that could start markup (`\`, `<`, `>`, `[`, `]`,
+  backticks, `~`, `@`, `&` before a letter or `#`, the `:` of `://`, the `.` of `www.`) are written
+  as character references, which no CommonMark renderer reads as structure and which, unlike a
+  backslash escape, a GFM bare-URL autolink cannot swallow; line-start markers (heading, setext,
+  list, quote, table, thematic break) are backslash-escaped. So text that decodes to `<script>`,
+  `~~~` or `[x](javascript:...)` stays text: the only links, fences and tags in the output are the
+  converter's own.
   Storage format is used rather than `view` (which expands includes from other spaces) or the
   Atlassian document format (which would need a second converter of the same size), and because it
   names macros, so what was not understood can be detected.
