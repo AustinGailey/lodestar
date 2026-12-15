@@ -58,5 +58,5 @@ rationale:
 actuals:
   effort: 5
   completed_at: '2026-12-15'
-  pr: PENDING
+  pr: https://github.com/AustinGailey/lodestar/pull/44
   notes: "humansOf and reviewersOf return a RoleSet (src/bus/agents.ts): has() exact for known ids, RoleUnknown (a BusConflict naming the file) for an id a role-only damaged record may be about (its id, its file name's id, the bare id human for agents/human.json); every whole-set read (iterator, size, forEach, keys/values/entries, spread, Array.from, new Set, set operations, JSON.stringify) throws while any id is unknown. rolesOf stays strict. A presence file that does not parse or names no id refuses everything as before. listOverrides, listHeadings, listControls and spendStatus rethrow RoleUnknown instead of ignoring the record; posts run blocks the one post and records nothing; reap probes every claim holder and message author before writing. Two existing tests now read the whole set to keep asserting the refusal. Decision 0048 with the audit tables; property test over 250 random buses."
