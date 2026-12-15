@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0108",
+  "agent": "builder-3091",
+  "title": "Publishing: a dry run of posts run reports a send-held post as held, not as a dry run",
+  "at": "2026-12-15T20:32:21.040Z"
+}
