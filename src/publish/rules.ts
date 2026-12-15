@@ -4,7 +4,8 @@
  * approved it. A human can stand in for either of the last two.
  */
 import type { Agent } from '../bus/agents.ts';
-import { kindOf, type QueuedPost } from '../bus/posts.ts';
+import { isSendLocked, kindOf, publishedCommand, type QueuedPost } from '../bus/posts.ts';
+import { oneLine } from '../matrix/pi.ts';
 import { holdVerdict, publishVerdict, type Policy, type Verdict } from '../autonomy/policy.ts';
 import { holdHoursFor, needsHumanLegal, type LegalGate, type PublishConfig } from './config.ts';
 
@@ -136,4 +137,53 @@ export function sendVerdict(config: PublishConfig, post: QueuedPost, now = Date.
     return { ok: false, reason: `${post.decidedBy} both passed the legal gate and approved the post, and is not a human; that does not count` };
   }
   return { ok: true, reason: 'approved, due and past the legal gate' };
+}
+
+/** How long a send lock reads as "being sent" before it reads as "held". Wording only: a lock never expires. */
+export const LOCK_FRESH_MS = 10 * 60_000;
+/** The longest any one part of a lock (who, when, the post id) may be in a message. */
+const LOCK_PART_MAX = 100;
+
+export interface LockView {
+  /** Who took the post, safe to print. */
+  by: string;
+  /** When, as an ISO time, or words saying it cannot be read. Safe to print. */
+  at: string;
+  /** Taken less than `LOCK_FRESH_MS` ago, by the lock's own time. False for an unreadable or future time. */
+  fresh: boolean;
+}
+
+/**
+ * The send lock of a post, made safe to show: undefined when there is none. The record is written
+ * by agents, so `by` is cut to one bounded line without control or direction-changing characters,
+ * and `at` is shown only as a time this code formatted itself. A lock of any other shape still
+ * counts (`isSendLocked`); it is shown without a name or a time.
+ */
+export function lockView(post: { sending?: unknown }, now = Date.now()): LockView | undefined {
+  if (!isSendLocked(post)) return undefined;
+  const lock = (post.sending !== null && typeof post.sending === 'object' ? post.sending : {}) as { by?: unknown; at?: unknown };
+  const by = oneLine(typeof lock.by === 'string' ? lock.by : '', LOCK_PART_MAX) || 'an agent that is not named';
+  const ms = typeof lock.at === 'string' && lock.at.length <= LOCK_PART_MAX ? Date.parse(lock.at) : NaN;
+  const readable = !Number.isNaN(ms) && Math.abs(ms) < 8.64e15;
+  const age = now - ms;
+  return { by, at: readable ? new Date(ms).toISOString() : 'a time that cannot be read', fresh: readable && age >= 0 && age < LOCK_FRESH_MS };
+}
+
+/**
+ * Why a post that a run took is not sent, in one line: undefined when no run holds it. A young lock
+ * is "being sent"; an older one, or one whose time is unreadable or in the future, is "held" and
+ * says what a human does about it. The difference is words only: no run sends either.
+ */
+export function lockNote(post: { id: string; sending?: unknown }, now = Date.now()): string | undefined {
+  const lock = lockView(post, now);
+  if (!lock) return undefined;
+  if (lock.fresh) return `another run is sending it (by ${lock.by}, since ${lock.at})`;
+  return `held: a run by ${lock.by} took this post at ${lock.at} and recorded no result. Check the channel, then record it with ${publishedCommand(post.id)}, or reject it and queue it again`;
+}
+
+/** The one line a human sees after rejecting a post a run had taken: undefined when no run had. */
+export function rejectedLockNote(post: { sending?: unknown }, now = Date.now()): string | undefined {
+  const lock = lockView(post, now);
+  if (!lock) return undefined;
+  return `note: a run by ${lock.by} took this post at ${lock.at} and recorded no result, so it may already be out: check the channel. No run will send it now.`;
 }
