@@ -2,7 +2,7 @@ id: OPP-0071
 title: "Dispatch scheduler: run dispatch passes on a timer"
 type: automation
 pillar: golden-path
-status: scored
+status: done
 summary: Dispatch runs one pass per call. Add a scheduled workflow (or a
   documented cron setup) that calls it, so sessions stay supplied once a human
   has turned dispatch on. It must stay inert while dispatch.max_agents is 0.
@@ -10,7 +10,21 @@ source:
   - OPP-0012
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - A documented cron setup runs one live `lodestar dispatch` pass per tick from an up to date main, with
+    `flock -n` and the identity from the environment; a hosted workflow runs only `lodestar dispatch --dry-run`.
+  - The workflow triggers on schedule and workflow_dispatch only, every job needs main and the repository
+    variable LODESTAR_DISPATCH=on, every job has contents read, there is no secrets reference, no launch
+    command, a fixed ubuntu-latest runner and checkout without persisted credentials; a test asserts this shape.
+  - A read-only `lodestar dispatch enabled` reads lodestar.yaml only (no bus, no identity), fails closed with a
+    one-line reason, gates the workflow's pass job, and says off for this repo's lodestar.yaml (tested).
+  - A live pass with a launcher that throws launches nothing and leaves the bus unchanged at max_agents 0, under
+    a spend pause and at manual with no order (tested).
+  - A scheduler's report is one line of counts and item ids through oneLine; the launcher's error text is never
+    printed (tested).
+  - The guide covers the cron, its environment, the workflow and how to stop each; decision 0028 records the
+    dry-run-only choice; lodestar.yaml's dispatch settings are unchanged.
+  - npm run check passes.
 scores:
   value: 5
   time_criticality: 2
@@ -37,3 +51,8 @@ rationale:
     max_agents 0 launches nothing from it, and the guide; like OPP-0051's weekly
     workflow. Confidence medium. Evidence: docs/dispatch.md,
     src/dispatch/config.ts, OPP-0051, OPP-0012."
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: TBD
+  notes: "Shipped as approved (plan by builder-e1f3, ten binding conditions from reviewer-5a7d, agreed by the human on 2026-12-15 18:37Z): live passes only from the human's cron, a dry-run-only hosted workflow gated by the LODESTAR_DISPATCH variable and the new read-only `dispatch enabled`, and `--summary-line` for one sanitized line. The CLI no longer prints the launcher's error text (text or --json). Kept the hosted dry run: it previews what a live pass would start and exercises main's dispatch code against the real bus, at no cost while the variable is unset. Dispatch stays off; nothing turned on."
