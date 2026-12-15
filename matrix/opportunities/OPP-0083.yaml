@@ -3,7 +3,7 @@ title: "review-gate workflow: drop the pull request trigger GitHub blocks on
   public rep…"
 type: build
 pillar: golden-path
-status: scored
+status: done
 summary: "One-off ask, registered with `lodestar quick`: review-gate workflow:
   drop the pull request trigger GitHub blocks on public repos"
 source:
@@ -28,3 +28,8 @@ agent_mode: autonomous
 acceptance:
   - "review-gate workflow: drop the pull request trigger GitHub blocks on public
     repos"
+actuals:
+  effort: 1
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/16
+  notes: Removing the trigger was safer than swapping it; pull_request would have let a PR write its own status.
