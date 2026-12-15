@@ -48,7 +48,7 @@ rationale:
 actuals:
   effort: 1
   completed_at: '2026-12-15'
-  pr: https://github.com/AustinGailey/lodestar/pull/PRNUM
+  pr: https://github.com/AustinGailey/lodestar/pull/34
   notes: "Wording only, option A chosen by the human on a card: one line per gate that is true at every
     automation level. The src/warroom/commands.ts header comment is carried by OPP-0060, and docs/channels.md
     was already fixed by OPP-0066, so neither is touched here."
