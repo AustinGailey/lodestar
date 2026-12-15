@@ -549,7 +549,9 @@ test('storage: page text never becomes a link or HTML, whatever it decodes to', 
     ['<p>\\[x](javascript:alert(1))</p>', '&#92;&#91;x&#93;(javascript:alert(1))'],
     ['<p>` &lt;b&gt; <code>c</code></p>', '&#96; &lt;b&gt; `c`'],
     // A code span whose own text holds a double backtick cannot be closed early.
-    ['<p><code>a``&lt;script&gt;</code></p>', '``` a``<script> ```'],
+    ['<p><code>a``b</code></p>', '``` a``b ```'],
+    // Code holding `<`, `>`, `&` or `|` is escaped plain text, never a code span (sixth review).
+    ['<p><code>a``&lt;script&gt;</code></p>', 'a&#96;&#96;&lt;script&gt;'],
     // Text in link bodies, page titles, link bodies in CDATA and panel titles.
     ['<p><a href="https://e.example">[y](javascript:alert(1))</a></p>', '[&#91;y&#93;(javascript:alert(1))](https://e.example)'],
     ['<p><ac:link><ri:page ri:content-title="&lt;b&gt;[t](javascript:x)" /></ac:link></p>', '&lt;b&gt;&#91;t&#93;(javascript:x)'],
@@ -563,8 +565,9 @@ test('storage: page text never becomes a link or HTML, whatever it decodes to', 
     // With the one kept link taken out (it came from safeHref), nothing left can open a link or a tag.
     assert.doesNotMatch(activeMarkdown(r.markdown).replace(/\]\(https:\/\/e\.example\)$/, '').replace(/^\[/, x.includes('<a ') ? '' : '['), /[<[\]]/, `no live markup: ${x}`);
   }
-  // Text inside code is kept verbatim.
-  assert.equal(storageToMarkdown('<p><code>&lt;b&gt;[x](y)</code></p>').markdown, '`<b>[x](y)`');
+  // Text inside a code block is kept verbatim; inline, only code with none of `|<>&` stays a code span.
+  assert.equal(storageToMarkdown('<p><code>[x](y)</code></p>').markdown, '`[x](y)`');
+  assert.equal(storageToMarkdown('<p><code>&lt;b&gt;[x](y)</code></p>').markdown, '&lt;b&gt;&#91;x&#93;(y)');
   assert.equal(storageToMarkdown('<pre>&lt;b&gt;</pre>').markdown, '```\n<b>\n```');
   // Ordinary prose keeps its look.
   assert.equal(escapeText('Tom & Jerry (2 * 3) snake_case'), 'Tom & Jerry (2 * 3) snake_case');
@@ -608,11 +611,11 @@ test('storage: a carriage return in code is a line break like any other, so nest
       '1. - `````\n     a\n     ```` <img src=x onerror=alert(1)> ````\n     `````',
     ],
     // Flattened to one line: the CR goes with the other line breaks.
-    [`<h1><pre>a&#13;${S}</pre></h1>`, '# ``` a <script>alert(1)</script> ```'],
+    [`<h1><pre>a&#13;${S}</pre></h1>`, '# a &lt;script&gt;alert(1)&lt;/script&gt;'],
     [`<table><tbody><tr><td><pre>a&#13;${S}</pre></td></tr></tbody></table>`, '| a &lt;script&gt;alert(1)&lt;/script&gt; |\n| --- |'],
     [
       `<ac:task-list><ac:task><ac:task-status>incomplete</ac:task-status><ac:task-body><pre>a&#13;${S}</pre></ac:task-body></ac:task></ac:task-list>`,
-      '- [ ] ``` a <script>alert(1)</script> ```',
+      '- [ ] a &lt;script&gt;alert(1)&lt;/script&gt;',
     ],
     // Every spelling of a line break, raw or as a reference: CRLF, CR, U+2028, U+2029.
     ['<ul><li><pre>a&#13;&#10;b\r\nc\rd&#x2028;e&#x2029;f\u2028g</pre></li></ul>', '- ```\n  a\n  b\n  c\n  d\n  e\n  f\n  g\n  ```'],
@@ -663,8 +666,9 @@ test('storage: code in a table cell is escaped plain text, and a pipe after a ba
     assert.doesNotMatch(body, /\\/, x);
     for (const cell of body.slice(2, -2).split(' | ')) assert.deepEqual(liveMarkup(cell), [], x);
   }
-  // Outside a table, code is still a code span or a fence.
-  assert.equal(storageToMarkdown('<p><code>a\\|b</code></p>').markdown, '`a\\|b`');
+  // Outside a table, code with a `|` is escaped plain text too (sixth review); code without one is a span.
+  assert.equal(storageToMarkdown('<p><code>a\\|b</code></p>').markdown, 'a&#92;|b');
+  assert.equal(storageToMarkdown('<p><code>a\\b</code></p>').markdown, '`a\\b`');
 });
 
 test('storage: a `!` before a link never makes it an image, wherever the link is written (fifth review)', () => {
@@ -705,10 +709,116 @@ test('storage: a quote flattened inline, a trailing `&` and a rule in a list ite
   assert.equal(storageToMarkdown('<p>&amp;<span>lt;b&gt;</span></p>').markdown, '&amp;lt;b&gt;');
   assert.equal(escapeText('a & b'), 'a & b');
   assert.equal(escapeText('a &'), 'a &amp;');
-  // A rule right under text in a list item is a thematic break, not a setext heading underline.
-  assert.equal(storageToMarkdown('<ul><li>text<hr/></li></ul>').markdown, '- text\n  ***');
+  // A rule under text in a list item is a blank line away from it, so it is never a setext heading underline.
+  assert.equal(storageToMarkdown('<ul><li>text<hr/></li></ul>').markdown, '- text\n\n  ---');
   // Between paragraphs it is still `---`.
   assert.equal(storageToMarkdown('<p>a</p><hr/><p>b</p>').markdown, 'a\n\n---\n\nb');
+});
+
+/**
+ * Lines that follow a table row and are neither another row nor blank, with container prefixes
+ * (indentation, quote markers, list and task markers) set aside and fenced code skipped. GFM runs a
+ * table on until a blank line, so any such line would be read as one more row.
+ */
+function linesAfterTableRows(md: string): string[] {
+  const strip = (l: string) => l.replace(/^(?:[ >]+|(?:[-+*]|\d{1,9}[.)])(?: +|$)(?:\[[ x]\] +)?)*/, '');
+  const lines = md.split('\n');
+  const problems: string[] = [];
+  let fence = '';
+  for (let k = 0; k < lines.length; k++) {
+    const s = strip(lines[k]!);
+    const f = /^`{3,}/.exec(s)?.[0];
+    if (fence) {
+      if (f && f.length >= fence.length && s.trim() === f) fence = '';
+      continue;
+    }
+    if (f && !s.slice(f.length).includes('`')) {
+      fence = f;
+      continue;
+    }
+    const next = lines[k + 1];
+    if (s.startsWith('|') && next !== undefined && strip(next) !== '' && !strip(next).startsWith('|')) problems.push(next);
+  }
+  return problems;
+}
+
+test('storage: a table is always followed and preceded by a blank line, in every container (sixth review)', () => {
+  const T = '<table><tr><th>a</th><th>b</th></tr></table>';
+  const S = '&lt;script&gt;alert(1)&lt;/script&gt;';
+  // The sixth review's three inputs: the line after the table is a paragraph, and its code is escaped text.
+  const exact: [string, string][] = [
+    [`<ul><li>${T}<p><code>x|${S}</code></p></li></ul>`, `- | a | b |\n  | --- | --- |\n\n  x|${S}`],
+    [`<ul><li>${T}<span><pre>x|&lt;img src=x onerror=alert(1)&gt;</pre></span></li></ul>`, '- | a | b |\n  | --- | --- |\n\n  x|&lt;img src=x onerror=alert(1)&gt;'],
+    [`<ol><li>${T}<p>Example: <code>grep -E "a|b" &lt;file&gt;</code></p></li></ol>`, '1. | a | b |\n   | --- | --- |\n\n   Example: grep -E "a|b" &lt;file&gt;'],
+    // A table at the end of an item, then the next item; in a quote in an item, then text.
+    [`<ul><li>${T}</li><li>next</li></ul>`, '- | a | b |\n  | --- | --- |\n\n- next'],
+    [`<ul><li><blockquote>${T}</blockquote>tail</li></ul>`, '- > | a | b |\n  > | --- | --- |\n\n  tail'],
+    // Text, then a table, in an item: a blank line before the table too.
+    [`<ul><li>intro${T}</li></ul>`, '- intro\n\n  | a | b |\n  | --- | --- |'],
+    // The common nested list stays tight.
+    ['<ul><li><p>x</p><ul><li>y</li></ul></li></ul>', '- x\n  - y'],
+  ];
+  for (const [x, want] of exact) {
+    const r = storageToMarkdown(x);
+    assert.equal(r.markdown, want, x);
+    assert.equal(r.partial, false, x);
+    assert.deepEqual(linesAfterTableRows(r.markdown), [], x);
+  }
+  const containers: Record<string, (x: string) => string> = {
+    ul: (x) => `<ul><li>${x}</li></ul>`,
+    ol: (x) => `<ol><li>${x}</li></ol>`,
+    quote: (x) => `<blockquote>${x}</blockquote>`,
+    panel: (x) => `<ac:structured-macro ac:name="info"><ac:rich-text-body>${x}</ac:rich-text-body></ac:structured-macro>`,
+    task: (x) => `<ac:task-list><ac:task><ac:task-status>incomplete</ac:task-status><ac:task-body>${x}</ac:task-body></ac:task></ac:task-list>`,
+    'quote in ul': (x) => `<ul><li><blockquote>${x}</blockquote></li></ul>`,
+    'ul in panel': (x) => `<ac:structured-macro ac:name="note"><ac:rich-text-body><ul><li>${x}</li></ul></ac:rich-text-body></ac:structured-macro>`,
+  };
+  const after: Record<string, string> = {
+    code: `<p><code>x|${S}</code></p>`,
+    'inline code': `<code>a|&lt;b&gt;</code>`,
+    pre: `<pre>x|${S}</pre>`,
+    'code macro': `<ac:structured-macro ac:name="code"><ac:plain-text-body><![CDATA[x|<script>alert(1)</script>]]></ac:plain-text-body></ac:structured-macro>`,
+    text: 'a | b',
+    table: T,
+    list: '<ul><li>u</li></ul>',
+    quote: '<blockquote><p>q</p></blockquote>',
+    heading: '<h2>h</h2>',
+    rule: '<hr/>',
+  };
+  for (const [cname, wrap] of Object.entries(containers)) {
+    for (const [aname, a] of Object.entries(after)) {
+      for (const x of [wrap(`${T}${a}`), wrap(`${a}${T}`), `${wrap(T)}${a}`]) {
+        const md = storageToMarkdown(x).markdown;
+        assert.deepEqual(linesAfterTableRows(md), [], `${cname} / ${aname}: ${x}`);
+        // Outside a fence, no `<` is left raw: code is a fence on its own lines or escaped text.
+        assert.doesNotMatch(activeMarkdown(md), /</, `${cname} / ${aname}: ${md}`);
+      }
+    }
+  }
+});
+
+test('storage: inline code is a code span only when it holds none of `|`, `<`, `>`, `&` (sixth review)', () => {
+  const cases: [string, string][] = [
+    ['<p><code>a_b()</code></p>', '`a_b()`'],
+    ['<p><code>a`b</code></p>', '`` a`b ``'],
+    ['<p><code>a|b</code></p>', 'a|b'],
+    ['<p><code>a &amp;&amp; b</code></p>', 'a && b'],
+    ['<p><code>&amp;lt;</code></p>', '&amp;lt;'],
+    ['<p><code>x&gt;y *z*</code></p>', 'x&gt;y &#42;z&#42;'],
+    // A pre or code macro flattened inline (in a span, a heading, link text, a task) follows the same rule.
+    ['<p>s <span><pre>a|b</pre></span></p>', 's  a|b'],
+    ['<p>s <span><pre>ab</pre></span></p>', 's  `ab`'],
+    ['<h2><ac:structured-macro ac:name="code"><ac:plain-text-body><![CDATA[<b>]]></ac:plain-text-body></ac:structured-macro></h2>', '## &lt;b&gt;'],
+    ['<p><a href="https://ok.example/"><pre>a|&lt;b&gt;</pre></a></p>', '[a|&lt;b&gt;](https://ok.example/)'],
+    ['<ac:task-list><ac:task><ac:task-status>complete</ac:task-status><ac:task-body><pre>ok</pre><pre>a|b</pre></ac:task-body></ac:task></ac:task-list>', '- [x] `ok` a|b'],
+  ];
+  for (const [x, want] of cases) {
+    const r = storageToMarkdown(x);
+    assert.equal(r.markdown, want, x);
+    assert.equal(r.partial, false, x);
+  }
+  // A fence is still a fence where it stands on its own lines.
+  assert.equal(storageToMarkdown('<pre>a|&lt;b&gt;</pre>').markdown, '```\na|<b>\n```');
 });
 
 test('storage: NUL and other C0 controls are dropped from text, attributes and CDATA; line breaks stay', () => {
@@ -764,7 +874,8 @@ test('storage: page text never becomes a bare-URL or email autolink, even split 
     ['<p><span>https:</span>//evil.example/</p>', 'https&#58;//evil.example/'],
     ['<p><span>ww</span>w.evil.example</p>', 'www&#46;evil.example'],
     // A GFM autolink runs to the next space or `<`: it would swallow a code span's opening backtick.
-    ['<p>https://evil.example/<code>&lt;script&gt;</code></p>', 'https&#58;//evil.example/`<script>`'],
+    ['<p>https://evil.example/<code>x.y</code></p>', 'https&#58;//evil.example/`x.y`'],
+    ['<p>https://evil.example/<code>&lt;script&gt;</code></p>', 'https&#58;//evil.example/&lt;script&gt;'],
   ];
   for (const [x, want] of cases) {
     assert.equal(storageToMarkdown(x).markdown, want, x);
@@ -774,9 +885,9 @@ test('storage: page text never becomes a bare-URL or email autolink, even split 
 
 test('storage: code spans stay closed next to each other and next to links', () => {
   // Side by side, two code spans would share one backtick run.
-  assert.equal(storageToMarkdown('<p><code>``</code><code>&lt;script&gt;</code></p>').markdown, '``` `` ``` `<script>`');
+  assert.equal(storageToMarkdown('<p><code>``</code><code>x()</code></p>').markdown, '``` `` ``` `x()`');
   // Code inside link text is plain text: a code span there can stop a renderer from reading the link.
-  assert.equal(storageToMarkdown('<p><a href="https://ok.example/">a<code>``</code></a><code>&lt;script&gt;</code></p>').markdown, '[a&#96;&#96;](https://ok.example/)`<script>`');
+  assert.equal(storageToMarkdown('<p><a href="https://ok.example/">a<code>``</code></a><code>x()</code></p>').markdown, '[a&#96;&#96;](https://ok.example/)`x()`');
   // A link inside a link keeps only its text.
   assert.equal(storageToMarkdown('<p><a href="https://a.example/">x <a href="https://b.example/">t</a></a></p>').markdown, '[x t](https://a.example/)');
 });

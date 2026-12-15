@@ -82,4 +82,11 @@ actuals:
     so no link can become an image; a line-start `>`, a trailing `&` and a rule
     under text in a list item stay literal. 60k generated pages with `!` and `&`
     around every written construct: 0 with an img or script tag in all three
-    renderers (the previous head: about 3.1k per 30k)."
+    renderers (the previous head: about 3.1k per 30k). Round 6: blocks are
+    separated by a blank line in every container (only text before a nested
+    list stays tight), and a list item ending in a table is followed by one, so
+    no line after a table is ever read as a row; inline code is a code span only
+    when it holds none of | < > & or a line break, and escaped text otherwise.
+    About 135k generated pages, a table in 15 containers preceded and followed
+    by 56 constructs: 0 failures in all three renderers (the previous head:
+    about 3.3k with live markup in marked, 3k in markdown-it)."

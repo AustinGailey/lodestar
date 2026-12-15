@@ -18,7 +18,8 @@
  *
  * Links are kept only for `http`, `https` and `mailto` hrefs; any other href (`javascript:`,
  * `data:`, a relative path, anything odd) keeps only its text. Page text is escaped (`escapeText`,
- * `escapeLineStart`) everywhere outside code (and code too inside a table cell or link text), so text that reads as markup after entity decoding
+ * `escapeLineStart`) everywhere outside code (and code too inside a table cell or link text, or whenever
+ * it holds `|`, `<`, `>` or `&`: see `inlineCode`), so text that reads as markup after entity decoding
  * (`&lt;script&gt;`, `[x](javascript:...)`, `<javascript:...>`, `[x][1]`, `~~~`, `# x`, a bare URL)
  * stays literal text: the only links, fences and HTML-looking markup in the output are the ones this
  * converter writes itself.
@@ -198,6 +199,13 @@ function parse(xml: string, state: { partial: boolean }): El {
   return root;
 }
 
+/** Blocks that are lists: the only block a list item puts right under its text, with no blank line. */
+const LIST_TAGS = new Set(['ul', 'ol', 'ac:task-list']);
+/**
+ * True when markdown ends with a table row. Only the converter's tables start a line with `|`, once
+ * indentation and quote markers are set aside (`escapeLineStart` writes a page's leading `|` as a reference).
+ */
+const endsWithTableRow = (md: string) => /^[ >]*\|/.test(md.slice(md.lastIndexOf('\n') + 1));
 const BLOCK_TAGS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'pre', 'blockquote', 'table', 'hr', 'div', 'ac:structured-macro', 'ac:task-list']);
 /** Inline elements whose text is kept with a markdown mark around it. */
 const MARKS: Readonly<Record<string, string>> = { strong: '**', b: '**', em: '_', i: '_', s: '~~', del: '~~' };
@@ -371,6 +379,26 @@ class Renderer {
    */
   inCell = 0;
 
+  /**
+   * More than zero while a block is flattened onto one line (a block inside inline text, a task
+   * body): a `pre` or code macro there is written as inline code (`inlineCode`), never as a fence
+   * that `oneLine` would turn into a code span holding raw text.
+   */
+  inFlat = 0;
+
+  /**
+   * Code written inline. A code span keeps its text raw, so it is used only for text with none of
+   * `|`, `<`, `>`, `&` or a line break: a span can then never carry a character that a table's cell
+   * split or an HTML parser could act on, whatever line it lands on. Anything else (and all code in a
+   * table cell or link text) is escaped plain text. Raw code text otherwise appears only inside a
+   * fenced code block on its own lines (`codeBlock`).
+   */
+  inlineCode(text: string): string {
+    if (this.inCell || /[|<>&\n]/.test(text)) return cellCode(text);
+    if (this.inLink) return escapeText(text);
+    return codeSpan(text);
+  }
+
   /** The parameter of a macro by name, as plain text. */
   param(macro: El, name: string): string | undefined {
     const p = childEls(macro, 'ac:parameter').find((c) => c.attrs.get('ac:name') === name);
@@ -419,7 +447,12 @@ class Renderer {
     if (!isEl(node)) return escapeText(collapse(node));
     const t = node.tag;
     // A block inside inline text (a list in a table cell, say) keeps its text on one line.
-    if (BLOCK_TAGS.has(t) || /^h[1-6]$/.test(t)) return ` ${oneLine(this.block(node))} `;
+    if (BLOCK_TAGS.has(t) || /^h[1-6]$/.test(t)) {
+      this.inFlat++;
+      const text = oneLine(this.block(node));
+      this.inFlat--;
+      return ` ${text} `;
+    }
     if (Object.hasOwn(MARKS, t)) {
       const inner = this.inline(node.children);
       const m = MARKS[t]!;
@@ -436,9 +469,8 @@ class Renderer {
       // Inside link text, code is kept as plain text: a code span there can stop a renderer from
       // reading the link at all (marked, with a multi-backtick span after other text), and the
       // destination left behind as a bare URL would run on into whatever follows it.
-      // In a table cell, too: see `inCell`.
-      if (this.inCell) return cellCode(code);
-      return this.inLink ? escapeText(code) : codeSpan(code);
+      // In a table cell, too: see `inCell`. Elsewhere, see `inlineCode`.
+      return this.inlineCode(code);
     }
     if (t === 'br') return '\n';
     if (t === 'a') {
@@ -468,27 +500,39 @@ class Renderer {
     return escapeText(plain ? oneLine(collapse(rawText(plain))) : oneLine(collapse(page?.attrs.get('ri:content-title') ?? '')));
   }
 
-  /** A run of nodes as markdown blocks: inline pieces between blocks become paragraphs. */
-  blocks(nodes: Node[], sep = '\n\n'): string {
-    const out: string[] = [];
+  /**
+   * A run of nodes as markdown blocks: inline pieces between blocks become paragraphs. Blocks are
+   * separated by a blank line. `tight` (a list item) allows one exception, the common nested list:
+   * text, then a list, on the next line. That join is safe because a list item marker starts a new
+   * block wherever it stands. Every other pair gets a blank line, so no block whose extent is "until
+   * a blank line" (a table, a paragraph that a setext underline or a table row could extend) can
+   * reach into the block after it, in any container.
+   */
+  blocks(nodes: Node[], tight = false): string {
+    let joined = '';
+    let prevEndsTable = false;
+    let count = 0;
     let run: Node[] = [];
+    const push = (text: string, isList: boolean) => {
+      joined += count === 0 ? text : `${tight && isList && !prevEndsTable ? '\n' : '\n\n'}${text}`;
+      bounded(joined);
+      prevEndsTable = endsWithTableRow(text);
+      count++;
+    };
     const flush = () => {
       const text = this.inline(run).split('\n').map((l) => escapeLineStart(l.trim())).join('\n').trim();
-      if (text) out.push(text);
+      if (text) push(text, false);
       run = [];
     };
     for (const node of nodes) {
       if (isEl(node) && (BLOCK_TAGS.has(node.tag) || /^h[1-6]$/.test(node.tag))) {
         flush();
-        let b = this.block(node);
-        // Joined by one line break (a list item), `---` under a line of text would make it a setext
-        // heading; `***` is a thematic break wherever it stands.
-        if (sep === '\n' && !this.inCell && b === '---' && out.length) b = '***';
-        if (b.trim()) out.push(b);
+        const b = this.block(node);
+        if (b.trim()) push(b, LIST_TAGS.has(node.tag));
       } else run.push(node);
     }
     flush();
-    return bounded(out.join(sep));
+    return bounded(joined);
   }
 
   block(el: El): string {
@@ -504,7 +548,7 @@ class Renderer {
       case 'hr':
         return '---';
       case 'pre':
-        return this.inCell ? cellCode(oneLine(rawText(el))) : codeBlock(rawText(el));
+        return this.inCell || this.inFlat ? this.inlineCode(oneLine(rawText(el))) : codeBlock(rawText(el));
       case 'blockquote': {
         const inner = this.blocks(el.children);
         return inner ? bounded(quote(inner)) : '';
@@ -537,10 +581,13 @@ class Renderer {
       if (child.tag !== 'li') this.partial = true;
       k++;
       const marker = ordered ? `${k}. ` : '- ';
-      const body = this.blocks(child.children, '\n');
+      const body = this.blocks(child.children, true);
       items.push(indent(body || '', marker, ' '.repeat(marker.length)));
     }
-    return bounded(items.join('\n'));
+    // An item that ends with a table is followed by a blank line, like a table anywhere else.
+    let out = '';
+    for (let n = 0; n < items.length; n++) out += n === 0 ? items[n] : `${endsWithTableRow(items[n - 1]!) ? '\n\n' : '\n'}${items[n]}`;
+    return bounded(out);
   }
 
   table(el: El): string {
@@ -570,7 +617,7 @@ class Renderer {
         // Every `|` as a reference, not `\|`: with no code kept raw in a cell (`inCell`), no page
         // backslash can sit before it, and a reference has no backslash for a renderer to pair up.
         this.inCell++;
-        const text = oneLine(this.blocks(cell.children, '\n'));
+        const text = oneLine(this.blocks(cell.children, true));
         this.inCell--;
         cells.push(text.replaceAll('|', '&#124;'));
       }
@@ -596,7 +643,10 @@ class Renderer {
       const done = status ? rawText(status).trim() : '';
       if (done !== 'complete' && done !== 'incomplete') this.partial = true;
       const body = firstEl(child, 'ac:task-body');
-      const text = body ? oneLine(this.blocks(body.children, '\n')) : '';
+      // A task is one line: its body is flattened, so its code is inline code, never a fence.
+      this.inFlat++;
+      const text = body ? oneLine(this.blocks(body.children, true)) : '';
+      this.inFlat--;
       items.push(`- [${done === 'complete' ? 'x' : ' '}] ${text}`.trimEnd());
     }
     return bounded(items.join('\n'));
@@ -612,7 +662,7 @@ class Renderer {
     if (CODE_MACROS.includes(name)) {
       const body = firstEl(el, 'ac:plain-text-body');
       const language = this.param(el, 'language') ?? '';
-      if (this.inCell) return cellCode(oneLine(body ? rawText(body) : ''));
+      if (this.inCell || this.inFlat) return this.inlineCode(oneLine(body ? rawText(body) : ''));
       return codeBlock(body ? rawText(body) : '', /^[A-Za-z0-9_+#.-]{1,32}$/.test(language) ? language : '');
     }
     if (PANEL_MACROS.includes(name)) {

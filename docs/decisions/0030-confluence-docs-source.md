@@ -51,7 +51,12 @@ documentation was not reachable from the session that built this.
   converter's own.
   Inside a table cell (and inside link text) code is written the same way, as escaped plain text,
   never as a code span or fence, and the cell writes `|` as `&#124;`: nothing raw reaches a cell, so
-  no backslash from a page can pair with a cell's pipe escape. NUL and other C0 control characters
+  no backslash from a page can pair with a cell's pipe escape. Raw code text appears only inside a
+  fenced code block on its own lines; inline code (a `code` element, or a `pre` or code macro
+  flattened onto one line) is a code span only when it holds none of `|`, `<`, `>`, `&` or a line
+  break, and is escaped plain text otherwise. Blocks are separated by a blank line in every
+  container, so a table (which runs on until a blank line) never takes the next line as a row; the
+  one exception is text followed by a nested list in a list item. NUL and other C0 control characters
   (all but tab and line feed) are dropped from decoded text and CDATA.
   Storage format is used rather than `view` (which expands includes from other spaces) or the
   Atlassian document format (which would need a second converter of the same size), and because it
