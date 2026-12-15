@@ -194,7 +194,8 @@ source: the safest row is the one that never leaves the product.
 
 ## Reading signals (intake)
 
-The intake skill is not built yet (OPP-0007). Its read path exists and is tested on its own:
+The intake skill (`.claude/skills/opportunity-buddy/SKILL.md`) reads recent signals as one of its
+sources, with:
 
 ```bash
 npx lodestar signal list --json --since 30
