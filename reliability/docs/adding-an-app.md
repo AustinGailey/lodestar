@@ -130,7 +130,8 @@ fi
 - The commands get the version from `--done --version`, the note from `--done --note` (else the first call's) and
   the holder as `LODESTAR_RELEASE_WHO`.
 - `--done` needs the app to load, so `LODESTAR_APPS_PATH` must be set in that step too. A wrong token, an app that
-  does not load, a bad setting or a missing flag: exit 1, nothing runs, the lock is kept.
+  does not load, a bad setting or a missing flag: exit 1, nothing runs, the lock is kept. With no lock at all
+  (no `GO` was taken, or the release already finished) `--done` exits 1 and records nothing.
 - `--done` is refused while the lock belongs to a release that runs its own publish command (that process finishes
   itself); it is accepted only once `GO` was printed (`--status` shows `"stage": "go"`).
 - Two `--done` calls with one token cannot both verify: the first takes `locks/<app>.<token>.finishing`; the second
@@ -203,6 +204,8 @@ recorded, and the command that was running carries on in its own session.
 - When the outside publish failed, call `--abort <token>`, not `--done`: `--done` says "it went out".
 - A `--done <token>` whose token already has a verdict (a re-run CI step, say) now exits 1 and records nothing; it
   used to record `published` again, which hid a still-live failed release from Needs you. Take a new `GO` instead.
+- `--done` with no lock now always exits 1 and records nothing (a token never seen used to be recorded as `published`
+  without verify); `--done` / `--abort` with no token value are usage errors.
 - A `--verify` or `--rollback` flag given on the first call must be repeated on `--done` (or moved to app.json).
 - New default limits: a publish over 3600 s, a verify attempt over 600 s or a rollback over 900 s is now killed and
   counts as failed. Raise the limit for a slower command.
