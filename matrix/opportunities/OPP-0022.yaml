@@ -22,3 +22,29 @@ depends_on:
 agent_mode: agent+review
 acceptance:
   - report generated from SoT for one real environment within a day
+rationale:
+  value: "The Existing Systems pillar's own deliverable, the auto-generated
+    artifact the vision names, and the first thing Discovery's feeds add up to
+    for a person; nothing else in the pillar reaches a user, so 10 and not 9.
+    Confidence high. Evidence: docs/vision.md, OPP-0018, OPP-0020, OPP-0021."
+  time_criticality: "It is the headline output of the pillar, but it cannot
+    start before the cloud connector, which waits on sandbox access, so its
+    delay costs less now than its value suggests; 6 and not 7. Confidence
+    medium. Evidence: docs/decisions/0004-vcs-connector-oracle-and-infrastructure.md,
+    OPP-0020, OPP-0019."
+  risk_reduction: "Puts what the feeds found in front of a person: systems
+    nobody listed, stale or contradictory docs, drift between infrastructure
+    and its code; it reports risk rather than removing it, so 6 and not 7.
+    Confidence medium. Evidence: docs/decisions/0017-systems-and-connections-shape.md,
+    db/migrations/0005_sot_docs_provenance.sql, OPP-0020."
+  feasibility: "Once its feeds exist it only reads tables that are already
+    there and renders a page, as the static dashboard does; 6 and not 8
+    because the acceptance asks for one real environment, which an agent
+    cannot supply. Confidence medium. Evidence:
+    db/migrations/0006_systems_and_connections.sql,
+    docs/decisions/0024-matrix-dashboard-static-report.md, OPP-0014,
+    OPP-0074."
+  effort: "Joins three feeds into one new output with tests on fixtures, about
+    the size of the static dashboard (8 actual) and the docs connector (8
+    actual); velocity suggests 8 for a build item. Confidence medium.
+    Evidence: OPP-0014, OPP-0021, src/discovery/inventory.ts."
