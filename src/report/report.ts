@@ -15,6 +15,7 @@ import { openAsks } from '../warroom/model.ts';
 import type { WarInput } from '../warroom/types.ts';
 import type { ChannelView } from '../channels/types.ts';
 import { kitPath } from '../channels/kit.ts';
+import { flagTitle, signalLine, type SignalView } from '../signals/signals.ts';
 
 export interface RepoReport {
   source: string;
@@ -41,6 +42,8 @@ export interface RepoReport {
   nextUp: { id: string; title: string; wsjf: number | null; selected: boolean; via: string }[];
   /** The project's public channels with their latest readings and health (docs/channels.md). */
   channels: ChannelView[];
+  /** Declared product signals: the latest value, the change since the previous period, and flags (docs/signals.md). */
+  signals: SignalView[];
   /** What the runs cost in the period, cost per shipped item, and the weekly cap's state. */
   spend: Spend;
   warnings: string[];
@@ -207,6 +210,15 @@ export function buildReport(
     trouble.push({ severity: 'warning', title: `${prefix} ${c.health.reasons.join('; ')}`, ...(c.url ? { link: c.url } : {}) });
   }
 
+  // Signals: a flagged one is something to watch. As with channels, the warning event that
+  // `signal record` logged when it turned is dropped while the signal itself is listed.
+  const signals = input.signals ?? [];
+  for (const v of signals.filter((v) => v.flags.length)) {
+    const prefix = `signal ${v.name}:`;
+    for (let i = trouble.length - 1; i >= 0; i--) if (trouble[i]!.severity === 'warning' && trouble[i]!.title.startsWith(prefix)) trouble.splice(i, 1);
+    trouble.push({ severity: 'warning', title: flagTitle(v) });
+  }
+
   const inProgress = input.claims.map((c) => ({
     opp: c.opp,
     title: opps.get(c.opp)?.title ?? '',
@@ -277,6 +289,7 @@ export function buildReport(
     due,
     nextUp,
     channels,
+    signals,
     spend,
     warnings: input.warnings.map((w) => w.split('\n')[0]!.trim()),
   };
@@ -368,6 +381,7 @@ export function renderReport(reports: RepoReport[], { days = 1 } = {}): string {
       list(r.inProgress, (c) => `${c.opp} ${c.title}: ${c.agent}, heartbeat ${c.heartbeatHoursAgo}h ago${c.stale ? ' (stale)' : ''}`, 'no active claims'),
       ...(r.openPrs.length ? ['', '**Open PRs**', list(r.openPrs, (p) => `#${p.pr}${p.opp ? ` (${p.opp})` : ''}: ${p.state}`, '')] : []),
       ...(r.channels.length ? ['', '**Channels**', list(r.channels, channelLine, '')] : []),
+      ...(r.signals.length ? ['', '**Signals**', list(r.signals, signalLine, '')] : []),
       '',
       '**To watch**',
       list(r.trouble, (t) => `${t.severity}: ${t.title}${t.link ? ` (${t.link})` : ''}`, 'nothing'),

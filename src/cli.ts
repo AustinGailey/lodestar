@@ -42,6 +42,9 @@ import { init, pinWarning } from './init/init.ts';
 import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
 import { loadChannels } from './channels/registry.ts';
 import { PRIVACY_HELP, privacyCommand } from './privacy/cli.ts';
+import { SIGNALS_HELP, signalCommand } from './signals/cli.ts';
+import { loadSignalsConfig } from './signals/config.ts';
+import { SignalRefused } from './signals/signals.ts';
 import { DB_HELP, dbCommand } from './db/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS } from './bus/reaper.ts';
 import { effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
@@ -106,6 +109,8 @@ Observatory (the live 3D star chart of agents, gates and comms; \`warroom\` is a
                                    (--days 1 = morning log, 7 = weekly report; PATHs: several repos in one report)
 
 ${CHANNELS_HELP}
+
+${SIGNALS_HELP}
 
   event --theater T --title TEXT [--severity S] [--opp OPP] [--link URL] [DETAIL...]
                                    Report ops activity (theaters: ${THEATERS.join(', ')}; severities: ${SEVERITIES.join(', ')})
@@ -527,7 +532,7 @@ async function main(argv: string[]) {
   const repo = repoRoot();
   // `due --check` takes no value, but `--check` is `autonomy set`'s CHECK=MODE flag; lift it out first.
   const dueCheck = command === 'due' && rest.includes('--check');
-  const { values: flags, positionals } = parseArgs({
+  const parse = () => parseArgs({
     args: dueCheck ? rest.filter((a) => a !== '--check') : rest,
     allowPositionals: true,
     options: {
@@ -611,14 +616,28 @@ async function main(argv: string[]) {
       'data-dir': { type: 'string' },
       weeks: { type: 'string' },
       estimate: { type: 'string' },
+      period: { type: 'string' },
+      value: { type: 'string' },
       threshold: { type: 'string' },
       resolution: { type: 'string' },
       due: { type: 'string' },
-      amount: { type: 'string' },
       unit: { type: 'string' },
+      file: { type: 'string' },
+      since: { type: 'string' },
+      amount: { type: 'string' },
       clear: { type: 'boolean' },
     },
   });
+  let parsed: ReturnType<typeof parse>;
+  try {
+    parsed = parse();
+  } catch (e) {
+    // The parser's own message quotes the argument it did not know. For a signal that argument may
+    // be the very text that must stay out of a public job log, so it is not repeated.
+    if (command === 'signal') fail('signal: an argument was not recognised. A signal has a name, a period, a value and an optional unit, and nothing else (docs/signals.md)');
+    throw e;
+  }
+  const { values: flags, positionals } = parsed;
 
   switch (command) {
     case 'validate': {
@@ -636,10 +655,12 @@ async function main(argv: string[]) {
         errors.push((e as Error).message);
       }
       errors.push(...loadChannels(repo).errors);
-      try {
-        loadDispatchConfig(repo);
-      } catch (e) {
-        errors.push((e as Error).message);
+      for (const load of [loadSignalsConfig, loadDispatchConfig]) {
+        try {
+          load(repo);
+        } catch (e) {
+          errors.push((e as Error).message);
+        }
       }
       if (errors.length) fail(`${errors.length} problem(s):\n  ${errors.join('\n  ')}`);
       return console.log(`ok: ${opportunities.length} opportunities valid`);
@@ -1272,6 +1293,14 @@ async function main(argv: string[]) {
         fail((e as Error).message);
       }
 
+    case 'signal':
+      try {
+        return signalCommand(repo, positionals[0], positionals.slice(1), flags);
+      } catch (e) {
+        if (e instanceof BusConflict) throw e;
+        // A refusal lists its own problems; none of them repeats what was refused.
+        fail(e instanceof SignalRefused ? e.message : (e as Error).message);
+      }
     case 'spend':
       return spend(repo, positionals[0], positionals.slice(1), flags);
 

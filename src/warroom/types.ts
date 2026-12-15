@@ -9,6 +9,7 @@ import type { Incident } from '../bus/incidents.ts';
 import type { QueuedPost } from '../bus/posts.ts';
 import type { SpendRecord } from '../bus/spend.ts';
 import type { ChannelView } from '../channels/types.ts';
+import type { SignalView } from '../signals/signals.ts';
 import type { Review, ReviewRequest, GateState } from '../review/review.ts';
 import type { Portfolio, ProjectConfig, SkyProject, StarState } from './project.ts';
 
@@ -52,6 +53,8 @@ export interface WarInput {
   incidents?: Incident[];
   /** The project's public channels with their latest readings (docs/channels.md). Absent means none. */
   channels?: ChannelView[];
+  /** Declared product signals with their latest value and change (docs/signals.md). Absent means none. */
+  signals?: SignalView[];
   prs: PrState[];
   apps: AppStatus[];
   warnings: string[];
