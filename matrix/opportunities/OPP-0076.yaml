@@ -2,18 +2,50 @@ id: OPP-0076
 title: "Docs connector: Confluence as a second docs source"
 type: data-feed
 pillar: existing-systems
-status: candidate
-summary: "OPP-0021 built the docs connector with Notion as its first source, behind the DocsSource interface
-  (src/docs/types.ts). Confluence is the other tool named in the original item. Add it as a second
-  implementation of the same interface, read-only with an exact request allowlist, so that import and flags
-  work unchanged. Open questions for the plan: Cloud or Data Center first, which API generation, and how the
-  storage format becomes markdown."
+status: scored
+summary: "OPP-0021 built the docs connector with Notion as its first source,
+  behind the DocsSource interface (src/docs/types.ts). Confluence is the other
+  tool named in the original item. Add it as a second implementation of the same
+  interface, read-only with an exact request allowlist, so that import and flags
+  work unchanged. Open questions for the plan: Cloud or Data Center first, which
+  API generation, and how the storage format becomes markdown."
 source:
   - OPP-0021
 depends_on:
   - OPP-0021
 agent_mode: agent+review
 acceptance:
-  - A Confluence source implements DocsSource; `lodestar docs import --source confluence` imports a space with provenance and needs no change to the importer or the flag rules
-  - Read-only by an exact request allowlist with redirects refused, tested; synthetic fixtures only, no network and no token in tests
-  - Output carries counts and local row ids only; API assumptions are listed in the source file and the guide
+  - A Confluence source implements DocsSource; `lodestar docs import --source
+    confluence` imports a space with provenance and needs no change to the
+    importer or the flag rules
+  - Read-only by an exact request allowlist with redirects refused, tested;
+    synthetic fixtures only, no network and no token in tests
+  - Output carries counts and local row ids only; API assumptions are listed in
+    the source file and the guide
+scores:
+  value: 5
+  time_criticality: 3
+  risk_reduction: 3
+  feasibility: 6
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "A second docs source behind an interface that exists; no client or note
+    in this repo names this tool as the one in use, and the first source is not
+    yet verified live. Confidence medium. Evidence: src/docs/types.ts,
+    docs/decisions/0019-docs-connector.md, OPP-0075."
+  time_criticality: "Nothing depends on it, and it makes more sense after the
+    first source has been checked against a real workspace. Confidence medium.
+    Evidence: OPP-0075, OPP-0021."
+  risk_reduction: "Shows the interface holds for a second vendor; it closes no
+    existing risk. Confidence medium. Evidence: src/docs/types.ts."
+  feasibility: "The interface, importer and allowlist pattern are there to copy,
+    but it would again be built from memory on invented fixtures, and three
+    choices (hosted or self-hosted, which API generation, how the storage format
+    becomes markdown) are open for the plan. Confidence medium. Evidence:
+    src/docs/notion.ts, src/docs/types.ts, docs/docs-connector.md."
+  effort: "One source file like the first plus a storage-format-to-markdown
+    converter, which the first source did not need, with fixtures and guide; the
+    first connector took 8 with the importer, flags and migration that this one
+    reuses. Confidence medium. Evidence: src/docs/notion.ts, src/docs/import.ts,
+    test/docs-connector.test.ts, OPP-0021."

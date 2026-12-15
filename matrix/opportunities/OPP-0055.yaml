@@ -3,7 +3,7 @@ title: "lodestar due --check: fail a milestone that has passed with open or
   undated items"
 type: build
 pillar: risks-opportunities
-status: candidate
+status: scored
 summary: Review of OPP-0040 found that a dated milestone whose day has passed
   does not fail lodestar due --check when its open items have no due date. The
   countdown prints it as overdue but exits 0. A passed milestone with any open
@@ -13,3 +13,26 @@ source:
 depends_on: []
 agent_mode: autonomous
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 2
+  risk_reduction: 4
+  feasibility: 9
+  effort: 2
+  toil_hours_per_week: 0
+rationale:
+  value: "Closes one gap in a check that nothing in this repo uses yet: no
+    milestone has a date and no open item has a due date. Confidence high.
+    Evidence: lodestar.yaml, src/matrix/countdown.ts."
+  time_criticality: "It matters only from the day a dated milestone passes, and
+    none is dated. Confidence high. Evidence: lodestar.yaml."
+  risk_reduction: "A passed milestone with open undated items exits 0, so a
+    schedule or CI job watching it would stay green on a missed date. Confidence
+    medium. Evidence: src/matrix/countdown.ts, OPP-0040."
+  feasibility: "One pure function decides the check and it has tests; the
+    milestone rows it needs are already computed. Confidence high. Evidence:
+    src/matrix/countdown.ts, test/due.test.ts."
+  effort: "One rule in checkCountdown, tests, and the due section of the matrix
+    guide, which today says undated items are shown and not failed; 2 and not 1
+    because that documented rule changes. Confidence medium. Evidence:
+    src/matrix/countdown.ts, test/due.test.ts, matrix/README.md, OPP-0040."
