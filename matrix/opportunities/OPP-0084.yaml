@@ -2,7 +2,7 @@ id: OPP-0084
 title: "PI proposals: chain items blocked only by a proposed item"
 type: build
 pillar: risks-opportunities
-status: scored
+status: done
 summary: Let pi propose include an item whose only open dependency is itself in
   the same proposal, ordered after it. Today such an item goes to not_fitting
   with reason dependency (decision 0022).
@@ -10,7 +10,30 @@ source:
   - OPP-0009
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "A ready-except-for-dependencies scored item whose every open dependency is in
+    this proposal's items (committed or newly proposed) is proposed when its own
+    cost fits what is left. It is not listed in not_fitting."
+  - "Chains work at any depth (A <- B <- C). A cycle is never proposed. A
+    dependency in another project (alpha/OPP-0001) still blocks. A blocker that is
+    not in items (did not fit, is a candidate, is infeasible, has no acceptance, is
+    human-led, ...) still blocks, and the dependent is listed as dependency with
+    blocked_by as today."
+  - "Order: every item in items comes after all of its in-proposal blockers, and
+    records them in a new optional field after: [ids]. Items without in-proposal
+    blockers have no after key, so existing proposals render the same bytes and
+    old PI files stay valid."
+  - "Capacity: each chained item pays its own calibrated cost. The dependent never
+    takes capacity when its blocker was not taken."
+  - "lodestar validate (checkPis) fails when an after id is not in items, is the
+    item itself, or appears later in items than the item naming it."
+  - "pi select refuses to choose an item while dropping (via --only/--drop) an item
+    it is after, unless that blocker is done in the matrix by now. The message
+    names both ids and both ways out."
+  - "describeProposal shows the chain (OPP-B after OPP-A). README \"PI proposals\"
+    and a decision record say what changed from 0022. Same matrix, date and flags
+    still give identical bytes."
+  - "Tests cover 1-7; npm run check passes."
 scores:
   value: 4
   time_criticality: 2
@@ -36,3 +59,7 @@ rationale:
     validation of that order and tests; the original ran from 5 to 8 on
     plan-review conditions, so a 2 would repeat that miss. Confidence medium.
     Evidence: src/matrix/pi.ts, test/pi.test.ts, OPP-0009."
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  notes: "Fitting loop holds an item whose blockers are all local scored or selected items and places it right after the last one is taken (cascade), with `after`; checkPis checks `after` order; pi select refuses to keep a dependent while leaving out its blocker unless the blocker is done or selected by now. Decision 0029, one-line pointer in 0022. A golden file rendered by main's code holds that a proposal with no chain keeps its bytes. Plan approved with six conditions; all met in the PR."
