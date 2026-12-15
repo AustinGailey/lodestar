@@ -50,7 +50,7 @@ import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, leg
 import { describeResult, heldSummary, runDue, runExitCode } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
 import { githubSlug, readLive } from './warroom/sources.ts';
-import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, openEvidence, publishInVerified, planEvidence, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
+import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, openEvidence, publishInVerified, planEvidence, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
 import { buildReport, indexSafeWarnings, renderReport } from './report/report.ts';
 import { init, pinWarning } from './init/init.ts';
 import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
@@ -449,11 +449,13 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
     case 'check': {
       const check = positionals[0] as Check;
       if (!(CHECKS as readonly string[]).includes(check)) fail(`autonomy check needs one of: ${CHECKS.join(', ')}`);
-      const verified = verifiedConfig(repo);
+      // The plan and merge checks read verified mode from main, so a branch can't switch it off for
+      // itself (decision 0049); the other checks still read this checkout (OPP-0120).
+      const verified = check === 'plan' || check === 'merge' ? verifiedAtMain(repo) : verifiedConfig(repo);
       // In verified mode a bus identity with the human role is judged as an agent (decision 0049).
-      const agent = deciderOf(repo, requireAgent(repo));
+      const agent = deciderOf(repo, requireAgent(repo), verified);
       const view = fetchBus(repo);
-      const humans = decidingHumans(repo, view);
+      const humans = decidingHumans(repo, view, verified);
       const policy = currentPolicy(repo, view, humans);
       let v: { ok: boolean; reason: string };
       switch (check) {

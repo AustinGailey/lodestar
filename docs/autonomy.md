@@ -308,6 +308,15 @@ While it is on:
   PR comment line `merge #45 1a2b3c4: Approved` (at least seven characters of the head's SHA). Any
   other text after the colon, or a "changes requested" review on the head, is a veto. The comment
   exists because GitHub does not let an account review a PR it opened itself.
+- **An edited comment never approves.** Anyone with write access to the repository can edit any
+  comment, and the comment keeps its author's login, so a `plan` or `merge` line in a comment that
+  was edited after it was posted does not approve (a "no" in it still stops). Fixed a typo? Post a
+  fresh comment. A review counts by its state, which an edit can't change.
+- **Read from main.** The plan and merge checks take verified mode from `lodestar.yaml` on main
+  (fetched), not from the checkout they run in, so a branch that sets `verified: false` can't switch
+  the check off for its own PR. When main has it on, main's logins and decisions issue are used.
+  When main has it off, a checkout that turns it on only makes checks stricter; when main can't be
+  read, the checkout decides, so on stays on. The other checks still read the checkout (OPP-0120).
 - **Turning it off is the human's.** The merge check refuses a PR that changes the `humans:` or
   `autonomy:` keys of `lodestar.yaml` until a listed login approved its head, whatever the merge
   mode. The automation level is then the `autonomy:` key on main, and nothing on the bus overrides it.
@@ -331,4 +340,4 @@ While it is on:
 **The way out is always GitHub.** If verified mode locks you out (a lost token, GitHub down, a
 login you no longer use), edit `lodestar.yaml` on main and set `verified: false`, through a PR you
 approve as a listed login, or directly on GitHub as the repository owner. Declared mode takes over
-on the next command.
+on the next command in a checkout that has pulled it.

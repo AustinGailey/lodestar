@@ -23,6 +23,8 @@ import {
   planDecisions,
   planEvidence,
   publishInVerified,
+  effectiveVerified,
+  issueComments,
   verifiedConfig,
   withVerifiedNote,
   type Access,
@@ -43,7 +45,7 @@ const NOW = Date.parse('2026-12-15T12:00:00Z');
 const hoursAgo = (h: number) => new Date(NOW - h * 3600_000).toISOString();
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const CFG: VerifiedConfig = { logins: new Set(['octocat']), decisionsIssue: 7 };
-const comment = (login: string, body: string, at: string, id = Math.floor(Math.random() * 1e9)): Comment => ({ id, login, body, createdAt: at });
+const comment = (login: string, body: string, at: string, edited = false, id = Math.floor(Math.random() * 1e9)): Comment => ({ id, login, body, createdAt: at, edited });
 
 /** A fetcher over fixed answers: a path (without its page query) maps to a value, or to an Error to throw. */
 function fixtures(routes: Record<string, unknown>, calls: string[] = []): Fetcher {
@@ -214,7 +216,7 @@ test('plan: a listed login\'s comment line after the plan settles it; others, ea
 test('plan evidence: missing or shared evidence is never a decision; no decisions issue says where to write one', async () => {
   const missing: Access = { state: 'missing', reason: 'no GITHUB_TOKEN is set' };
   assert.deepEqual(await planEvidence(missing, 'OPP-0001', {}), { decisions: null, reason: 'no GITHUB_TOKEN is set' });
-  const fetch = fixtures({ '/repos/o/r/issues/7/comments': [{ id: 1, user: { login: 'octocat' }, body: 'plan OPP-0001: Approved', created_at: hoursAgo(1) }] });
+  const fetch = fixtures({ '/repos/o/r/issues/7/comments': [{ id: 1, user: { login: 'octocat' }, body: 'plan OPP-0001: Approved', created_at: hoursAgo(1), updated_at: hoursAgo(1) }] });
   const shared: Access = { state: 'shared', fetch, slug: 'o/r', logins: CFG.logins, decisionsIssue: 7, reason: 'shared' };
   assert.equal((await planEvidence(shared, 'OPP-0001', {})).decisions, null);
   const ok: Access = { state: 'ok', fetch, slug: 'o/r', logins: CFG.logins };
@@ -268,7 +270,7 @@ test('merge evidence from GitHub fixtures, and what the merge check does with it
   assert.deepEqual(plain, { humans: {}, changed: [] });
   const off = await mergeEvidence(ok(routes(base.replace('true', 'false'))) as Exclude<Access, { state: 'missing' }>, 12, HEAD);
   assert.deepEqual(off.changed, ['humans']);
-  const approved = { '/repos/o/r/issues/12/comments': [{ id: 1, user: { login: 'octocat' }, body: `merge #12 ${HEAD.slice(0, 8)}: Approved`, created_at: hoursAgo(1) }] };
+  const approved = { '/repos/o/r/issues/12/comments': [{ id: 1, user: { login: 'octocat' }, body: `merge #12 ${HEAD.slice(0, 8)}: Approved`, created_at: hoursAgo(1), updated_at: hoursAgo(1) }] };
   const offApproved = await mergeEvidence(ok(routes(base.replace('true', 'false'), approved)) as Exclude<Access, { state: 'missing' }>, 12, HEAD);
   assert.deepEqual(offApproved.humans, { approvedBy: 'octocat' });
 
@@ -311,4 +313,88 @@ test('publish in verified mode: no hold window passes, since a human objection t
 test('oneLineText: control and bidi characters go, length is bounded', () => {
   assert.equal(oneLineText('a\nb\tc‮d⁦e'), 'a b cde');
   assert.equal(oneLineText('x'.repeat(200), 10), `${'x'.repeat(9)}…`);
+});
+
+test('edited comments: anyone with write access can edit a comment and keep its author, so an edited one never approves', async () => {
+  const raw = (body: string, updated: string | undefined, id: number) => ({ id, user: { login: 'octocat' }, body, created_at: hoursAgo(3), ...(updated === undefined ? {} : { updated_at: updated }) });
+  const merge = `merge #12 ${HEAD.slice(0, 7)}: Approved`;
+  const read = async (...cs: ReturnType<typeof raw>[]) => issueComments(fixtures({ '/repos/o/r/issues/12/comments': cs }), 'o/r', 12);
+  const [fresh, edited, unknown] = await read(raw(merge, hoursAgo(3), 1), raw(merge, hoursAgo(0), 2), raw(merge, undefined, 3));
+  assert.equal(fresh!.edited, false);
+  assert.equal(edited!.edited, true);
+  assert.equal(unknown!.edited, true, 'no proof it was not edited counts as edited');
+  const m = (comments: Comment[]) => mergeHumans({ pr: 12, head: HEAD, reviews: [], comments, logins: CFG.logins });
+  assert.deepEqual(m([fresh!]), { approvedBy: 'octocat' }, 'an unedited approval counts');
+  assert.deepEqual(m([edited!]), {}, 'an edited approval does not');
+  assert.deepEqual(m([comment('octocat', `merge #12 ${HEAD.slice(0, 7)}: wait`, hoursAgo(1), true)]), { objectedBy: 'octocat' }, 'an objection in an edited comment still stops');
+
+  const ask: Message = { id: 'ask', from: 'builder-a', to: ['human'], kind: 'decision-request', opp: 'OPP-0001', at: hoursAgo(5), body: 'plan' };
+  const plan = (c: Comment) => {
+    const d = planDecisions([c], CFG.logins, 'OPP-0001');
+    return planVerdict(resolve({ level: 'manual' }, 'file'), [ask, ...d], 'OPP-0001', 'builder-a', new Set(d.map((x) => x.from)), NOW);
+  };
+  assert.equal(plan(comment('octocat', 'plan OPP-0001: Approved', hoursAgo(1))).ok, true, 'an unedited plan approval counts');
+  assert.equal(plan(comment('octocat', 'plan OPP-0001: Approved', hoursAgo(1), true)).ok, false, 'an edited one does not');
+  assert.equal(plan(comment('octocat', 'plan OPP-0001: \u200bApproved', hoursAgo(1), true)).ok, false, 'nor with a hidden character before it');
+  assert.match(plan(comment('octocat', 'plan OPP-0001: not yet', hoursAgo(1), true)).reason, /did not approve/);
+});
+
+test('verified mode for a check comes from main: a branch can\'t switch it off, and the stricter side wins', () => {
+  const on = 'humans:\n  github: [octocat]\n  verified: true\n  decisions_issue: 9\n';
+  const local = (cfg: VerifiedConfig | null) => () => cfg;
+  const boom = () => {
+    throw new Error('the checkout is not read when main decides');
+  };
+  assert.deepEqual(effectiveVerified(boom, { text: on }), { logins: new Set(['octocat']), decisionsIssue: 9 }, 'main on: main wins, and its logins');
+  assert.equal(effectiveVerified(local(null), { text: on.replace('true', 'false') }), null);
+  assert.equal(effectiveVerified(local(CFG), { text: 'autonomy: { level: full }\n' }), CFG, 'main off: on in the checkout only makes it stricter');
+  assert.equal(effectiveVerified(local(CFG), { text: null }), CFG);
+  assert.equal(effectiveVerified(local(CFG), { error: 'git fetch failed' }), CFG, 'main unreadable: on stays on');
+  assert.equal(effectiveVerified(local(null), { error: 'git fetch failed' }), null);
+  assert.throws(() => effectiveVerified(local(null), { text: 'humans:\n  verified: true\n' }), /lists no login/);
+  assert.throws(() => effectiveVerified(local(null), { text: 'humans: [\n' }), /on main can't be parsed/);
+});
+
+test('merge check: a PR whose checkout sets verified: false is still judged in verified mode when main has it on', () => {
+  const { origin, clones: [a] } = makeRemote(1);
+  const base = 'autonomy: { level: full }\nhumans:\n  github: [octocat]\n  verified: true\n';
+  const head = 'autonomy: { level: full }\nhumans:\n  github: [octocat]\n  verified: false\n';
+  writeFileSync(join(a!, 'lodestar.yaml'), base);
+  execFileSync('git', ['add', 'lodestar.yaml'], { cwd: a! });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '--quiet', '-m', 'verified on'], { cwd: a! });
+  execFileSync('git', ['push', '--quiet', 'origin', 'HEAD:main'], { cwd: a! });
+  writeFileSync(join(a!, 'lodestar.yaml'), head);
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '--quiet', '-am', 'switch it off'], { cwd: a! });
+  const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: a!, encoding: 'utf8' }).trim();
+  execFileSync('git', ['push', '--quiet', origin, `HEAD:refs/pull/48/head`], { cwd: a! });
+  hello(a!, 'builder', 'builder-a');
+
+  const dir = mkdtempSync(join(tmpdir(), 'lodestar-ghstub-'));
+  const routes = {
+    '/user': { login: 'lodestar-bot' },
+    '/repos/o/r/pulls/48/reviews': [],
+    '/repos/o/r/issues/48/comments': [],
+    [`/repos/o/r/compare/main...${sha}`]: { merge_base_commit: { sha: 'base1' } },
+    '/repos/o/r/contents/lodestar.yaml?ref=base1': b64(base),
+    [`/repos/o/r/contents/lodestar.yaml?ref=${sha}`]: b64(head),
+  };
+  const stub = join(dir, 'github.mjs');
+  writeFileSync(
+    stub,
+    `const routes = ${JSON.stringify(routes)};\n` +
+      `globalThis.fetch = async (u) => { const p = new URL(String(u)); const key = (p.pathname + p.search).replace(/[?&]per_page=100&page=\\d+$/, ''); ` +
+      `return key in routes ? new Response(JSON.stringify(routes[key]), { status: 200 }) : new Response('not found', { status: 404 }); };\n`,
+  );
+  const env = { ...process.env, LODESTAR_AGENT: 'builder-a', LODESTAR_ROLE: 'builder', GITHUB_TOKEN: 't', GITHUB_REPOSITORY: 'o/r' };
+  let out = '';
+  let code = 0;
+  try {
+    out = execFileSync(process.execPath, ['--import', tsx, '--import', stub, cli, 'autonomy', 'check', 'merge', '--pr', '48'], { cwd: a!, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    const err = e as { status: number; stdout?: string; stderr?: string };
+    code = err.status;
+    out = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+  }
+  assert.equal(code, 1, out);
+  assert.match(out, /^WAIT \(merge: auto, level full\): this PR changes `humans:` in lodestar\.yaml, which only the human changes in verified mode/);
 });

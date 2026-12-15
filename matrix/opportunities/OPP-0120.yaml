@@ -10,7 +10,10 @@ summary: "Reviewer condition 5 on OPP-0049, scoped out of its first slice. With
   listed account, or to come from a merged PR a listed login approved (merge #N
   sha: Approved, or a PR review). Never use git author or committer fields or
   the API author.login. Under shared credentials this evidence fails closed too;
-  otherwise every check WAITs and says why."
+  otherwise every check WAITs and says why. Every check must read that policy
+  (autonomy: and humans:) from lodestar.yaml on main, fetched, never from the
+  working checkout: OPP-0049 does this only for whether verified mode is on in
+  the plan and merge checks."
 source:
   - OPP-0049
 depends_on: []
@@ -19,3 +22,4 @@ acceptance:
   - "With verified mode on, every check waits unless the newest commit touching lodestar.yaml on main is GitHub-verified-signed by a listed account or came from a merged PR a listed login approved"
   - "Git author/committer fields and the API author.login are never used as evidence"
   - "Shared credentials and unreachable GitHub fail closed, with the reason; tests use fixtures only"
+  - "Every check reads autonomy: and humans: from lodestar.yaml on main (fetched), never from the working checkout; a branch that changes them changes no check's answer for itself"

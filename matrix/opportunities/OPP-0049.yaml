@@ -49,4 +49,5 @@ actuals:
     merge, strict config, decision 0049 and docs/autonomy.md. Reviewer conditions 1, 2, 3, 4, 7, 8,
     9 and 10 are met. Condition 5 (lodestar.yaml provenance) is OPP-0120; condition 6 (GitHub
     routes for work orders, release, posts, PI/sprint, heading, spend and Observatory commands) is
-    OPP-0119, and until then those refuse their bus path in verified mode and say so."
+    OPP-0119, and until then those refuse their bus path in verified mode and say so. After review:
+    edited comments never approve, and the plan and merge checks read verified-ness from main."

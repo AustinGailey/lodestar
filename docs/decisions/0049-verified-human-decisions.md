@@ -30,6 +30,14 @@ the only thing between an agent and a merge or a public post, it is the weakest 
   review on the current head by a listed login, or a comment line `merge #N <sha>: Approved` naming
   the head (GitHub won't let an account review its own PR). Lines match at their start; GitHub
   text shown to a person is one line, stripped of control and bidi characters, and bounded.
+- **An edited comment never approves.** GitHub lets anyone with write access edit any comment
+  while it keeps its author's login, so a comment whose `updated_at` differs from its `created_at`
+  (or that lacks one) approves nothing; the human posts a fresh one. A "no" in it still stops, since
+  a forged veto can only stop more. Reviews count by state, which an edit can't change.
+- **Verified-ness comes from main.** The plan and merge checks read `humans:` from `lodestar.yaml`
+  on main (fetched), not the checkout, so a PR that sets `verified: false` can't switch the check
+  off for itself. Main on: main's settings win. Main off: the checkout may only make it stricter.
+  Main unreadable: the checkout decides (on stays on). An invalid `humans:` on main refuses.
 - **Missing evidence is never consent.** No token, no repo, or a failed fetch: the evidence is
   missing, the check waits and names the failure, it never falls back to bus identities, and no hold
   window passes. The merge check reads GitHub at every mode.
@@ -52,7 +60,9 @@ the only thing between an agent and a merge or a public post, it is the weakest 
   refuses its bus path in verified mode and its refusal says so; no surface is silently left open.
 - **OPP-0120**: provenance of `lodestar.yaml` itself (a GitHub-verified signature from a listed
   account, or a merged PR a listed login approved) before the policy it sets is trusted. Until
-  then, main changes only through merges, and the merge check guards the two keys.
+  then, main changes only through merges, and the merge check guards the two keys. OPP-0120 also
+  makes every other check read the policy from main rather than the checkout (this slice does that
+  only for verified-ness in the plan and merge checks).
 
 ## Consequences
 A project that gives its agents their own GitHub account can make "a human approved" mean it for

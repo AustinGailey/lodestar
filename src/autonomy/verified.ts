@@ -24,6 +24,7 @@ import { humansOf, type Agent } from '../bus/agents.ts';
 import type { BusView } from '../bus/bus.ts';
 import type { Message } from '../bus/messages.ts';
 import { api } from '../github.ts';
+import { git } from '../git.ts';
 import type { Policy, Verdict } from './policy.ts';
 import { holdHoursFor, type PublishConfig } from '../publish/config.ts';
 
@@ -65,11 +66,57 @@ export function parseHumans(raw: unknown): HumansSettings {
   return parsed.data;
 }
 
-/** Verified mode's settings when it is on, else null. */
-export function verifiedConfig(repo: string): VerifiedConfig | null {
-  const s = humansSettings(repo);
+function toVerified(s: HumansSettings | null): VerifiedConfig | null {
   if (!s?.verified) return null;
   return { logins: new Set(s.github.map((l) => l.toLowerCase())), ...(s.decisions_issue ? { decisionsIssue: s.decisions_issue } : {}) };
+}
+
+/** Verified mode's settings when it is on in this checkout, else null. */
+export function verifiedConfig(repo: string): VerifiedConfig | null {
+  return toVerified(humansSettings(repo));
+}
+
+/** lodestar.yaml on main as fetched: its text, null when main has none, or why it could not be read. */
+export type MainConfig = { text: string | null } | { error: string };
+
+/** Fetch main and read its lodestar.yaml. Never throws: a failure is returned as `error`. */
+export function readMainConfig(repo: string): MainConfig {
+  const remote = process.env.LODESTAR_REMOTE ?? 'origin';
+  const ref = `refs/remotes/${remote}/main`;
+  try {
+    git(repo, ['fetch', '--quiet', remote, `+refs/heads/main:${ref}`]);
+    const listed = git(repo, ['ls-tree', '--name-only', ref, '--', CONFIG]);
+    return { text: listed ? git(repo, ['show', `${ref}:${CONFIG}`], { raw: true }) : null };
+  } catch (e) {
+    return { error: oneLineText((e as Error).message) };
+  }
+}
+
+/**
+ * Verified mode as a check that decides a human's say must see it: from lodestar.yaml on main, so a
+ * branch can't switch it off for itself, and the stricter of main and the checkout otherwise.
+ *  - main on: main's settings (its logins and decisions issue), whatever the checkout says.
+ *  - main off or without the key: the checkout's, so turning it on locally only makes checks stricter.
+ *  - main unreadable: the checkout's (on stays on; fail closed).
+ * An invalid `humans:` on main throws: no check is decided from a config nobody can read.
+ */
+export function effectiveVerified(local: () => VerifiedConfig | null, main: MainConfig): VerifiedConfig | null {
+  if ('text' in main && main.text !== null) {
+    let doc: { humans?: unknown } | null;
+    try {
+      doc = YAML.parse(main.text) as { humans?: unknown } | null;
+    } catch (e) {
+      throw new Error(`${CONFIG} on main can't be parsed (${oneLineText((e as Error).message)}), so whether verified mode is on is unknown`);
+    }
+    const onMain = doc?.humans === undefined ? null : toVerified(parseHumans(doc.humans));
+    if (onMain) return onMain;
+  }
+  return local();
+}
+
+/** `effectiveVerified` for this repo: main fetched from the remote, the checkout as the fallback. */
+export function verifiedAtMain(repo: string): VerifiedConfig | null {
+  return effectiveVerified(() => verifiedConfig(repo), readMainConfig(repo));
 }
 
 /**
@@ -77,13 +124,13 @@ export function verifiedConfig(repo: string): VerifiedConfig | null {
  * verified mode. Only check-deciding call sites use this; a claim's staleness (decision 0043),
  * presence and display keep `humansOf`.
  */
-export function decidingHumans(repo: string, view: BusView | null): Set<string> {
-  return verifiedConfig(repo) ? new Set() : humansOf(view);
+export function decidingHumans(repo: string, view: BusView | null, cfg: VerifiedConfig | null = verifiedConfig(repo)): Set<string> {
+  return cfg ? new Set() : humansOf(view);
 }
 
 /** In verified mode a bus identity with the human role acts as an agent where a check is decided. */
-export function deciderOf<A extends Pick<Agent, 'role'>>(repo: string, agent: A): A {
-  return agent.role === 'human' && verifiedConfig(repo) ? { ...agent, role: 'builder' } : agent;
+export function deciderOf<A extends Pick<Agent, 'role'>>(repo: string, agent: A, cfg: VerifiedConfig | null = verifiedConfig(repo)): A {
+  return agent.role === 'human' && cfg ? { ...agent, role: 'builder' } : agent;
 }
 
 export const VERIFIED_NOTE =
@@ -126,6 +173,12 @@ export interface Comment {
   login: string;
   body: string;
   createdAt: string;
+  /**
+   * Changed after it was posted, or with no proof it wasn't. Anyone with write access can edit any
+   * comment and it keeps its author's login, so an edited comment never approves; an objection in
+   * it still stops (a veto that may be forged only stops more).
+   */
+  edited: boolean;
 }
 
 export interface PrReview {
@@ -138,11 +191,22 @@ export interface PrReview {
 const iso = (t: string) => new Date(t).toISOString();
 
 export async function issueComments(fetch: Fetcher, slug: string, n: number): Promise<Comment[]> {
-  type Raw = { id: number; user?: { login?: string } | null; body?: string | null; created_at: string };
+  type Raw = { id: number; user?: { login?: string } | null; body?: string | null; created_at: string; updated_at?: string | null };
   return (await pages<Raw>(fetch, `/repos/${slug}/issues/${n}/comments`))
     .filter((c) => typeof c.user?.login === 'string' && typeof c.created_at === 'string' && !Number.isNaN(Date.parse(c.created_at)))
-    .map((c) => ({ id: c.id, login: c.user!.login!, body: c.body ?? '', createdAt: iso(c.created_at) }));
+    .map((c) => ({
+      id: c.id,
+      login: c.user!.login!,
+      body: c.body ?? '',
+      createdAt: iso(c.created_at),
+      edited: typeof c.updated_at !== 'string' || Date.parse(c.updated_at) !== Date.parse(c.created_at),
+    }));
 }
+
+/**
+ * Reviews are counted by state only. A review's body can be edited but its state can't (dismissing
+ * it makes it DISMISSED, which counts for nothing), so reviews need no edit check.
+ */
 
 export async function prReviews(fetch: Fetcher, slug: string, n: number): Promise<PrReview[]> {
   type Raw = { user?: { login?: string } | null; state: string; commit_id: string; submitted_at?: string | null };
@@ -233,7 +297,9 @@ export function planDecisions(comments: Comment[], logins: Set<string>, opp: str
     c.body.split(/\r?\n/).forEach((line, i) => {
       const m = /^plan (OPP-\d{4,})\s*:(.*)$/i.exec(line);
       if (!m || m[1]!.toUpperCase() !== opp) return;
-      out.push({ id: `github-comment-${c.id}-${i}`, from: githubId(c.login), to: [], kind: 'decision', opp, at: c.createdAt, body: oneLineText(m[2]!) });
+      const body = oneLineText(m[2]!);
+      if (c.edited && APPROVED.test(body)) return; // an edited comment never approves
+      out.push({ id: `github-comment-${c.id}-${i}`, from: githubId(c.login), to: [], kind: 'decision', opp, at: c.createdAt, body });
     });
   }
   return out;
@@ -265,6 +331,7 @@ export function mergeHumans(input: { pr: number; head: string; reviews: PrReview
     for (const line of c.body.split(/\r?\n/)) {
       const m = /^merge #(\d+) ([0-9a-f]{7,40})\s*:(.*)$/i.exec(line);
       if (!m || Number(m[1]) !== input.pr || !head.startsWith(m[2]!.toLowerCase())) continue;
+      if (c.edited && APPROVED.test(m[3]!)) continue; // an edited comment never approves
       events.push({ login: c.login.toLowerCase(), at: c.createdAt, ok: APPROVED.test(m[3]!) });
     }
   }
@@ -323,6 +390,8 @@ export interface MergeGitHub {
   humans: MergeHumans;
   /** Guarded lodestar.yaml keys the PR changes. */
   changed: string[];
+  /** lodestar.yaml is on main's side but not found at the head: deleted, or a head GitHub can't serve here (a fork's). */
+  headMissing?: boolean;
 }
 
 /** What GitHub says about merging PR `pr` at `head`; throws when it can't be read. */
@@ -333,7 +402,11 @@ export async function mergeEvidence(access: Exclude<Access, { state: 'missing' }
     mergeBase(access.fetch, access.slug, base, head),
   ]);
   const [before, after] = await Promise.all([configAt(access.fetch, access.slug, from), configAt(access.fetch, access.slug, head)]);
-  return { humans: mergeHumans({ pr, head, reviews, comments, logins: access.logins }), changed: guardedKeysChanged(before, after) };
+  return {
+    humans: mergeHumans({ pr, head, reviews, comments, logins: access.logins }),
+    changed: guardedKeysChanged(before, after),
+    ...(before !== null && after === null ? { headMissing: true } : {}),
+  };
 }
 
 /**
@@ -352,7 +425,8 @@ export function mergeInputs(access: Access, mode: 'human' | 'hold' | 'auto', got
   if (humanObjected) return { humanApproved: false, humanObjected: true };
   if (got.changed.length && !humanApproved) {
     const why = trusted ? `a listed login must approve it (a review, or a comment line \`merge #N <head sha>: Approved\`)` : access.reason;
-    return { ok: false, reason: `this PR changes ${got.changed.map((k) => `\`${k}:\``).join(' and ')} in ${CONFIG}, which only the human changes in verified mode: ${why}` };
+    const unseen = got.headMissing ? ` (${CONFIG} was not found at the PR's head: the PR deletes it, or its head commit isn't in this repository, as with a PR from a fork, so its keys count as changed)` : '';
+    return { ok: false, reason: `this PR changes ${got.changed.map((k) => `\`${k}:\``).join(' and ')} in ${CONFIG}${unseen}, which only the human changes in verified mode: ${why}` };
   }
   if (!trusted && mode !== 'auto') return { ok: false, reason: access.reason };
   return { humanApproved, humanObjected };
