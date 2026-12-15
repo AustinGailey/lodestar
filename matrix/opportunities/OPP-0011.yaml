@@ -1,0 +1,29 @@
+id: OPP-0011
+title: GitHub Issues sync for agent-ready items
+type: data-feed
+pillar: agility-accessibility
+milestone: M4
+status: done
+summary: Mirror selected items to GitHub Issues (one-way, matrix is canonical) so humans can follow
+  along where they already work.
+source:
+  - chat:2026-09-30
+scores:
+  value: 6
+  time_criticality: 5
+  risk_reduction: 4
+  feasibility: 7
+  effort: 3
+depends_on:
+  - OPP-0004
+agent_mode: autonomous
+acceptance:
+  - issues created/updated from matrix files, labelled by pillar and mode
+  - closing an issue by hand never changes the matrix
+actuals:
+  effort: 3
+  completed_at: 2026-10-03
+  pr: "#4 (private development repo)"
+  notes: "`lodestar issues sync [--dry-run]` + issues-sync workflow on push to main. Pure planSync()
+    behind a Tracker interface so the human's separate project planner can plug in as a second
+    target. Shared GitHub client moved to src/github.ts. Dry run against the repo: 17 creates."

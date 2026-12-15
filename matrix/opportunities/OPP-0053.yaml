@@ -1,0 +1,47 @@
+id: OPP-0053
+title: "Docs pass: bring the dashboard guide in line with the automation levels and the publish gate"
+type: build
+pillar: governance
+status: done
+summary: "docs/warroom.md has fallen behind the code. It says only a human identity can approve a
+  post, which stopped being true when automation levels arrived: src/bus/posts.ts and
+  docs/autonomy.md let a different agent pass a post when the publish check is auto or its hold
+  window has passed. It also still describes the dashboard as a battle map, wording the owner has
+  asked to drop in favour of a plain overview. Read the guide against posts.ts, the autonomy policy
+  and the dashboard's commands, correct every statement that no longer holds, and replace the war
+  wording in the docs. Renaming commands or files is not part of this."
+source:
+  - journey-simulation:2026-12-14 G19
+scores:
+  value: 4
+  time_criticality: 4
+  risk_reduction: 4
+  feasibility: 10
+  effort: 2
+rationale:
+  value: Agents act on these docs; a wrong rule about who approves posts misleads them.
+  time_criticality: Should be right before any project starts publishing through the queue.
+  risk_reduction: Removes a contradiction about a public-facing gate.
+  feasibility: Text-only change checked against code that already exists.
+  effort: One careful read of the guide against three source files.
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - docs/warroom.md states who may approve a post at each publish mode, matching src/bus/posts.ts
+    and docs/autonomy.md
+  - Every command and gate described in the guide is checked against the code, and the PR lists what
+    was corrected
+  - Battle and war wording is gone from the prose of docs/warroom.md and the README; command and
+    file names are unchanged
+  - No source behaviour changes in this PR
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/17
+  notes: "Re-based onto the Observatory guide: main replaced docs/warroom.md with docs/observatory.md
+    (decisions 0010 and 0011) while this was in review, so the pass was redone against the new guide
+    and the current source (posts.ts, policy.ts, publish/rules.ts, the Observatory's commands, model
+    and CLI). docs/observatory.md gained a publish gate section with who may approve at each mode and
+    a table of what each gate lists; the corrections are listed in the PR. Two stale mentions of the
+    old name in the README now say the Observatory. test/docs.test.ts guards the guide. Not done,
+    filed as OPP-0064: the page's gate rule lines and docs/channels.md still carry the old wording."

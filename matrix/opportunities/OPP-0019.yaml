@@ -1,0 +1,21 @@
+id: OPP-0019
+title: "Access: sandbox cloud account for Discovery testing"
+type: access-request
+pillar: governance
+milestone: P1
+status: scored
+summary: Discovery connectors need a realistic, disposable environment. Human-provisioned.
+source:
+  - notes/p37-discovery
+  - docs/decisions/0004
+scores:
+  value: 7
+  time_criticality: 6
+  risk_reduction: 5
+  feasibility: 9
+  effort: 1
+depends_on:
+  - OPP-0030
+agent_mode: human-led
+acceptance:
+  - read-only role available to the dev environment

@@ -1,0 +1,14 @@
+id: OPP-0025
+title: Bus tolerates malformed records
+type: build
+pillar: security-stability
+status: candidate
+summary: One malformed JSON or message file on the bus currently throws in
+  listClaims, listMessages and listReviews for every agent. Skip and report bad
+  records instead of failing, and have validate-style tooling flag them. Found
+  in review of the bootstrap branch.
+source:
+  - review:bootstrap-7b764ba
+depends_on: []
+agent_mode: autonomous
+acceptance: []

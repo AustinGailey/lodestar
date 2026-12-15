@@ -1,0 +1,24 @@
+id: OPP-0022
+title: Existing Systems report v0
+type: build
+pillar: existing-systems
+milestone: P1
+status: scored
+summary: The "scary auto-generated artifact" from page 35 that provides context to the core
+  deliverable.
+source:
+  - notes/p35-north-star
+  - notes/p37-discovery
+scores:
+  value: 10
+  time_criticality: 6
+  risk_reduction: 6
+  feasibility: 6
+  effort: 8
+depends_on:
+  - OPP-0018
+  - OPP-0020
+  - OPP-0021
+agent_mode: agent+review
+acceptance:
+  - report generated from SoT for one real environment within a day

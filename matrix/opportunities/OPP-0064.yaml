@@ -1,0 +1,19 @@
+id: OPP-0064
+title: "Observatory: gate rule lines that match the automation levels, and the
+  last mentions of the old name"
+type: build
+pillar: governance
+status: candidate
+summary: The Observatory redesign renamed the page's labels, but two things are
+  left. The plan and publish gate rule lines in src/warroom/model.ts say a human
+  must decide, which is no longer true where those checks are hold or auto, and
+  the header comment in src/warroom/commands.ts says the same about posts. And
+  docs/channels.md still calls the Observatory by its old name in its diagram
+  and its table. Make the rule strings and the comment match docs/observatory.md
+  (The publish gate, The four gates) and use the current name in
+  docs/channels.md; keep command and file names.
+source:
+  - OPP-0053
+depends_on: []
+agent_mode: agent+review
+acceptance: []

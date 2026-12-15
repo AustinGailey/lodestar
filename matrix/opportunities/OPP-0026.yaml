@@ -1,0 +1,26 @@
+id: OPP-0026
+title: Decide first connector stacks and the Oracle's default autonomy
+type: build
+pillar: governance
+status: done
+summary: "The two OPP-0023 questions left open: which stacks the first
+  connectors target, and how much the Oracle may do without a human by default."
+source:
+  - OPP-0023
+scores:
+  value: 7
+  time_criticality: 7
+  risk_reduction: 6
+  feasibility: 10
+  effort: 1
+depends_on: []
+agent_mode: human-led
+acceptance:
+  - decision recorded in docs/decisions/
+actuals:
+  effort: 1
+  completed_at: 2026-10-03
+  pr: "#23 (private development repo)"
+  notes: "GitHub first behind a VCS-agnostic interface; Oracle set aside and redefined as a future
+    monitor agent (docs/decisions/0004). Same message: lanes answer (vision p36), no infra before a
+    project plan (OPP-0030), merge the architecture plans (OPP-0029)."

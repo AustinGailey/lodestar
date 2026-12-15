@@ -1,0 +1,36 @@
+id: OPP-0035
+title: "Per-check hold windows: configure the holding period for plan, merge and publish separately"
+type: build
+pillar: governance
+status: done
+summary: "The human, in chat 2026-12-14, after choosing full autopilot for his first product: \"those
+  should still be toggleable features - where you can configure that holding period\". Hold
+  windows already toggle per check (`--check publish=hold`), but one `hold_hours` value covers
+  plan, merge and publish. Let each project set the holding period per check, in lodestar.yaml
+  and with `lodestar autonomy set`, and show it in `lodestar autonomy`."
+source:
+  - chat:2026-12-14
+scores:
+  value: 6
+  time_criticality: 6
+  risk_reduction: 4
+  feasibility: 9
+  effort: 2
+rationale:
+  value: "The human asked for it directly; a short window on merges and a longer one on posts is a natural setup."
+  time_criticality: "Asked while setting up the first project on autopilot."
+  risk_reduction: "Lets a human keep a long catch-window on posts without slowing code."
+  effort: "Settings schema, verdict functions, CLI flag parsing, docs and tests."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "hold_hours accepts a number (every holdable check) or a map of plan/merge/publish to hours; unset checks use the default 4h"
+  - "plan, merge and publish verdicts each use their own window"
+  - "`lodestar autonomy set ... --hold-hours 2` or `--hold-hours publish=8,merge=1` sets them (human only)"
+  - "`lodestar autonomy` prints each holdable check's window; docs/autonomy.md describes it"
+  - "tests cover a per-check map and the number form"
+actuals:
+  effort: 2
+  completed_at: '2026-12-14'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/3
+  notes: Policy.holdHours became Policy.hold (per check); verdicts share one holdVerdict helper.

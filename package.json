@@ -1,0 +1,32 @@
+{
+  "name": "lodestar",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Lodestar: a WSJF-ranked backlog that coding agents claim work from through the repo, plus a reliability layer (journey registry, real-path checks, release gate) for the software they build.",
+  "bin": {
+    "lodestar": "./bin/lodestar.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lodestar": "tsx src/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"test/**/*.test.ts\"",
+    "validate": "tsx src/cli.ts validate",
+    "check": "npm run typecheck && npm test && npm run validate",
+    "check:reliability": "python3 -m unittest discover -s reliability/tests",
+    "demo:claims": "bash scripts/demo-claims.sh"
+  },
+  "dependencies": {
+    "three": "^0.187.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.4",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

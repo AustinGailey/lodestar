@@ -1,0 +1,26 @@
+id: OPP-0002
+title: "Repo coordination bus: claims, messages, id reservation"
+type: build
+pillar: governance
+milestone: M0
+status: done
+summary: "Agents coordinate through an orphan `lodestar-bus` branch using optimistic
+  compare-and-swap pushes: atomic claims with heartbeats, addressed messages, and collision-free id
+  reservation."
+source:
+  - chat:2026-09-30
+scores:
+  value: 10
+  time_criticality: 9
+  risk_reduction: 8
+  feasibility: 8
+  effort: 5
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - concurrent claims from separate processes yield exactly one winner
+  - messages route by agent id, role, "all" and held opportunity
+actuals:
+  effort: 5
+  completed_at: 2026-09-30
+  notes: Built in the bootstrap session; see docs/decisions/0001.

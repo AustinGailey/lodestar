@@ -1,0 +1,23 @@
+id: OPP-0007
+title: "Opportunity Buddy skill: intake"
+type: skill
+pillar: risks-opportunities
+milestone: M2
+status: scored
+summary: A Claude Code skill that reads new sources (vision notes, issues, merged PRs, bus messages,
+  run results) and drafts candidate opportunities via `lodestar new`, citing evidence in `source`.
+source:
+  - notes/p39-opportunity-matrix
+scores:
+  value: 9
+  time_criticality: 8
+  risk_reduction: 5
+  feasibility: 7
+  effort: 5
+depends_on:
+  - OPP-0001
+  - OPP-0002
+agent_mode: agent+review
+acceptance:
+  - .claude/skills/opportunity-buddy/ exists with an intake procedure
+  - running intake on docs/vision.md proposes no duplicates of existing items

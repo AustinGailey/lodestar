@@ -1,0 +1,38 @@
+id: OPP-0047
+title: lodestar report shows progress against the heading
+type: build
+pillar: risks-opportunities
+status: done
+summary: "Heading-driven selection (OPP-0041) gives a repo a written heading, but the morning log
+  and the weekly report do not mention it, so the human cannot see at a glance whether the work is
+  on heading. Add a heading section to `lodestar report`: the heading as written and who set it,
+  what shipped in the period that fits it and what did not, and what the heading will pick next."
+source:
+  - journey-simulation:2026-12-14 G9
+scores:
+  value: 6
+  time_criticality: 5
+  risk_reduction: 3
+  feasibility: 9
+  effort: 2
+rationale:
+  value: Answers "are we on heading?" in the first lines of the daily read.
+  time_criticality: Most useful as soon as headings are in use.
+  risk_reduction: Makes drift visible; does not prevent it.
+  feasibility: The report and the heading match function both exist once OPP-0041 lands.
+  effort: One report section, its text and JSON output, and tests.
+depends_on:
+  - OPP-0041
+agent_mode: autonomous
+acceptance:
+  - The morning log and weekly report show the current heading, where it came from and when it was
+    set
+  - Shipped items in the period are split into on heading and off heading, with counts
+  - Next up comes from the same function `lodestar next` uses, so the two never disagree
+  - A repo with no heading gets one line saying so and how to set one
+  - "`--json` output carries the same fields"
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/16
+  notes: The report's JSON gains a `course` object; the older one-line `heading` field is kept. A heading from lodestar.yaml has no date of its own, so the report shows when that file last changed in git. The split and the heading show at every level; where a human selects, the section says the heading does not pick yet.

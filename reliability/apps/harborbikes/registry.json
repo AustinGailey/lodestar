@@ -1,0 +1,529 @@
+{
+ "app": "harborbikes",
+ "name": "Harbor Bikes",
+ "journeys": [
+  {
+   "id": "j.book-a-bike",
+   "title": "Book reserves the bike for that day",
+   "criticality": "critical",
+   "owner": "bookings (server.py)",
+   "surface": "page+server",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=book]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "POST /api/bookings with bike, day, name, email",
+     "actor": "page (actions.book)",
+     "consumer": "server"
+    },
+    {
+     "step": "booking saved as confirmed",
+     "actor": "server",
+     "consumer": "bookings.json"
+    },
+    {
+     "step": "the bike is no longer offered for that day",
+     "actor": "server",
+     "consumer": "GET /api/bikes"
+    }
+   ],
+   "result": {
+    "where": "the green message with the booking id, and the bike shows (booked) in the list"
+   },
+   "checks": [
+    "journey.book"
+   ],
+   "capability": "Booking",
+   "intent": "I pick a bike and a day, press Book, and that bike is mine for the day.",
+   "touches": {
+    "model": [
+     "bookings.json"
+    ],
+    "modules": [
+     "app.js",
+     "server.py"
+    ]
+   },
+   "status": "done",
+   "run": "staging",
+   "proof": null
+  },
+  {
+   "id": "j.confirmation-queued",
+   "title": "A booking queues one confirmation email",
+   "criticality": "critical",
+   "owner": "mailer (server.py Store.mail)",
+   "surface": "page+server",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=book]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "booking saved",
+     "actor": "server",
+     "consumer": "mailer"
+    },
+    {
+     "step": "one confirmation written for the rider",
+     "actor": "mailer",
+     "consumer": "outbox/ (stands in for the email provider)"
+    }
+   ],
+   "result": {
+    "where": "an email to the rider naming the booking"
+   },
+   "checks": [
+    "journey.confirmation"
+   ],
+   "capability": "Booking",
+   "intent": "After I book, a confirmation email is on its way to me.",
+   "touches": {
+    "model": [
+     "outbox/"
+    ],
+    "modules": [
+     "server.py"
+    ]
+   },
+   "status": "done",
+   "run": "staging",
+   "proof": null
+  },
+  {
+   "id": "j.confirmation-delivered",
+   "title": "The confirmation arrives in a real inbox",
+   "criticality": "daily",
+   "owner": "mailer + email provider",
+   "surface": "page+server",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=book]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "confirmation handed to the email provider",
+     "actor": "mailer",
+     "consumer": "provider"
+    },
+    {
+     "step": "delivered",
+     "actor": "provider",
+     "consumer": "the rider's inbox"
+    }
+   ],
+   "result": {
+    "where": "the rider's inbox"
+   },
+   "checks": [
+    "proof.confirmation-delivered"
+   ],
+   "capability": "Booking",
+   "intent": "The confirmation actually shows up in my inbox, not only in a queue.",
+   "touches": {
+    "modules": [
+     "server.py"
+    ]
+   },
+   "status": "queued",
+   "run": "real",
+   "proof": null
+  },
+  {
+   "id": "j.no-double-booking",
+   "title": "A bike can't be booked twice for the same day",
+   "criticality": "critical",
+   "owner": "bookings (server.py)",
+   "surface": "page+server",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=book]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "second POST /api/bookings for the same bike and day",
+     "actor": "page",
+     "consumer": "server"
+    },
+    {
+     "step": "availability checked under the lock",
+     "actor": "server",
+     "consumer": "bookings.json"
+    },
+    {
+     "step": "409 with a plain message",
+     "actor": "server",
+     "consumer": "page (#msg)"
+    }
+   ],
+   "result": {
+    "where": "the red message 'already booked', and no second booking exists"
+   },
+   "checks": [
+    "journey.double"
+   ],
+   "capability": "Availability",
+   "intent": "If someone already has the bike that day, I'm told so and nobody is double-booked.",
+   "touches": {
+    "model": [
+     "bookings.json"
+    ],
+    "modules": [
+     "server.py"
+    ]
+   },
+   "status": "done",
+   "run": "staging",
+   "proof": null
+  },
+  {
+   "id": "j.cancel-frees-bike",
+   "title": "Cancel frees the bike for someone else",
+   "criticality": "daily",
+   "owner": "bookings (server.py)",
+   "surface": "page+server",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=cancel]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "POST /api/bookings/{id}/cancel",
+     "actor": "page (actions.cancel)",
+     "consumer": "server"
+    },
+    {
+     "step": "status set to cancelled",
+     "actor": "server",
+     "consumer": "bookings.json"
+    },
+    {
+     "step": "the bike is offered again",
+     "actor": "server",
+     "consumer": "GET /api/bikes"
+    }
+   ],
+   "result": {
+    "where": "the booking shows cancelled in My bookings and the bike is bookable again"
+   },
+   "checks": [
+    "journey.cancel"
+   ],
+   "capability": "Availability",
+   "intent": "When I cancel, the bike goes back on the list.",
+   "touches": {
+    "model": [
+     "bookings.json"
+    ],
+    "modules": [
+     "app.js",
+     "server.py"
+    ]
+   },
+   "status": "done",
+   "run": "staging",
+   "proof": null
+  },
+  {
+   "id": "j.my-bookings",
+   "title": "My bookings lists mine and only mine",
+   "criticality": "daily",
+   "owner": "bookings (server.py)",
+   "surface": "page+server",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=my-bookings]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "GET /api/bookings?email=",
+     "actor": "page (actions['my-bookings'])",
+     "consumer": "server"
+    },
+    {
+     "step": "rows filtered by email",
+     "actor": "server",
+     "consumer": "page (#mine)"
+    }
+   ],
+   "result": {
+    "where": "the list under Your details"
+   },
+   "checks": [
+    "journey.mine"
+   ],
+   "capability": "Account",
+   "intent": "I can see my bookings, and nobody else's.",
+   "touches": {
+    "modules": [
+     "app.js",
+     "server.py"
+    ]
+   },
+   "status": "done",
+   "run": "staging",
+   "proof": null
+  },
+  {
+   "id": "j.pay-deposit",
+   "title": "Pay a deposit when booking",
+   "criticality": "weekly",
+   "owner": "unassigned",
+   "surface": "page+server",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=book]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "deposit charged",
+     "actor": "page",
+     "consumer": "payment provider"
+    }
+   ],
+   "result": {
+    "where": "a receipt"
+   },
+   "checks": [
+    "todo.pay-deposit"
+   ],
+   "capability": "Payments",
+   "intent": "I pay a small deposit when I book so the shop knows I'm coming.",
+   "touches": {
+    "modules": [
+     "server.py"
+    ]
+   },
+   "status": "parked",
+   "run": "staging",
+   "proof": null,
+   "askedOn": "2026-11-02",
+   "unblocksWhen": "a payment provider is chosen"
+  },
+  {
+   "id": "site.up",
+   "title": "The site answers",
+   "criticality": "critical",
+   "owner": "server.py",
+   "surface": "site",
+   "trigger": {
+    "route": "/",
+    "element": "page",
+    "action": "GET"
+   },
+   "chain": [
+    {
+     "step": "GET /",
+     "actor": "visitor",
+     "consumer": "server"
+    },
+    {
+     "step": "GET /healthz",
+     "actor": "probe",
+     "consumer": "server"
+    }
+   ],
+   "result": {
+    "where": "the home page with the search control, inside 800 ms"
+   },
+   "checks": [
+    "probe.home",
+    "probe.health"
+   ]
+  },
+  {
+   "id": "btn.search",
+   "title": "Button \"search\" does something",
+   "criticality": "weekly",
+   "owner": "harborbikes page",
+   "surface": "page",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=\"search\"]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "click -> actions.search",
+     "actor": "page",
+     "consumer": "app.js"
+    },
+    {
+     "step": "handler's api() calls match the server's ROUTES",
+     "actor": "app.js",
+     "consumer": "server"
+    }
+   ],
+   "result": {
+    "where": "the control has a handler and every call it makes is a declared route"
+   },
+   "checks": [
+    "static.wiring"
+   ]
+  },
+  {
+   "id": "btn.my-bookings",
+   "title": "Button \"my-bookings\" does something",
+   "criticality": "weekly",
+   "owner": "harborbikes page",
+   "surface": "page",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=\"my-bookings\"]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "click -> actions.my-bookings",
+     "actor": "page",
+     "consumer": "app.js"
+    },
+    {
+     "step": "handler's api() calls match the server's ROUTES",
+     "actor": "app.js",
+     "consumer": "server"
+    }
+   ],
+   "result": {
+    "where": "the control has a handler and every call it makes is a declared route"
+   },
+   "checks": [
+    "static.wiring"
+   ]
+  },
+  {
+   "id": "btn.book",
+   "title": "Button \"book\" does something",
+   "criticality": "weekly",
+   "owner": "harborbikes page",
+   "surface": "page",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=\"book\"]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "click -> actions.book",
+     "actor": "page",
+     "consumer": "app.js"
+    },
+    {
+     "step": "handler's api() calls match the server's ROUTES",
+     "actor": "app.js",
+     "consumer": "server"
+    }
+   ],
+   "result": {
+    "where": "the control has a handler and every call it makes is a declared route"
+   },
+   "checks": [
+    "static.wiring"
+   ]
+  },
+  {
+   "id": "btn.cancel",
+   "title": "Button \"cancel\" does something",
+   "criticality": "weekly",
+   "owner": "harborbikes page",
+   "surface": "page",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=\"cancel\"]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "click -> actions.cancel",
+     "actor": "page",
+     "consumer": "app.js"
+    },
+    {
+     "step": "handler's api() calls match the server's ROUTES",
+     "actor": "app.js",
+     "consumer": "server"
+    }
+   ],
+   "result": {
+    "where": "the control has a handler and every call it makes is a declared route"
+   },
+   "checks": [
+    "static.wiring"
+   ]
+  }
+ ],
+ "checks": [
+  {
+   "id": "journey.book",
+   "kind": "journey",
+   "run": "book",
+   "journey": "j.book-a-bike"
+  },
+  {
+   "id": "journey.confirmation",
+   "kind": "journey",
+   "run": "confirmation",
+   "journey": "j.confirmation-queued"
+  },
+  {
+   "id": "proof.confirmation-delivered",
+   "kind": "journey",
+   "run": "proof",
+   "journey": "j.confirmation-delivered"
+  },
+  {
+   "id": "journey.double",
+   "kind": "journey",
+   "run": "double",
+   "journey": "j.no-double-booking"
+  },
+  {
+   "id": "journey.cancel",
+   "kind": "journey",
+   "run": "cancel",
+   "journey": "j.cancel-frees-bike"
+  },
+  {
+   "id": "journey.mine",
+   "kind": "journey",
+   "run": "mine",
+   "journey": "j.my-bookings"
+  },
+  {
+   "id": "todo.pay-deposit",
+   "kind": "static",
+   "run": "not_built",
+   "journey": "j.pay-deposit"
+  },
+  {
+   "id": "probe.home",
+   "kind": "probe",
+   "run": "home",
+   "journey": "site.up",
+   "args": {
+    "max_ms": 800
+   }
+  },
+  {
+   "id": "probe.health",
+   "kind": "probe",
+   "run": "health",
+   "journey": "site.up"
+  },
+  {
+   "id": "static.wiring",
+   "kind": "static",
+   "run": "wiring",
+   "title": "every control has a handler and a declared route"
+  }
+ ]
+}

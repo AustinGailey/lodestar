@@ -1,0 +1,50 @@
+name: review-gate
+
+# Publishes the `lodestar/review` commit status on every open PR: success only when an
+# agent other than the author has approved the PR's current head on the lodestar-bus.
+# Make `lodestar/review` a required status check on main so GitHub enforces it.
+#
+# Every trigger runs the workflow file from the default branch, and the job checks out
+# `main`, so PR code is never checked out or executed here.
+#
+# Reviews are recorded on the lodestar-bus, an orphan branch with no workflow files, so a
+# bus push can't trigger anything. Instead, the review skill posts the verdict as a PR
+# comment (issue_comment), with a schedule as backstop. `lodestar review status` is the
+# authoritative check before merging; this status can lag it by a few minutes.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: review-gate
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    # Opt-in: set the repository variable LODESTAR_AUTOMATION=on (it needs the lodestar-bus branch to mean anything).
+    if: vars.LODESTAR_AUTOMATION == 'on' && (github.event_name != 'issue_comment' || github.event.issue.pull_request)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Publish review status for open PRs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx lodestar review gate-all

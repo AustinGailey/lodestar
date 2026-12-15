@@ -1,0 +1,38 @@
+id: OPP-0045
+title: Dispatcher issues reviewers, so authors stop launching their own
+type: automation
+pillar: governance
+status: scored
+summary: "The review gate needs a different agent, and today the author launches that reviewer and
+  hands it an identity. The reviewer is independent in context but chosen by the party it checks,
+  and registering a reviewer from inside an author's session has been refused by a session safety
+  layer at least once, which left a plan waiting for a human. Once dispatch (OPP-0012) exists, have
+  the dispatcher own this: a review request or plan decision-request on the bus makes the dispatcher
+  start a reviewer session with an identity it issued, and the gate can tell a dispatcher-issued
+  reviewer from a self-declared one."
+source:
+  - journey-simulation:2026-12-14 G7
+scores:
+  value: 6
+  time_criticality: 4
+  risk_reduction: 7
+  feasibility: 5
+  effort: 5
+rationale:
+  value: Removes a manual stall at the plan and review checks and makes independence structural.
+  time_criticality: Useful only after dispatch exists, so it cannot be urgent before then.
+  risk_reduction: Closes the path where an author picks or impersonates its own reviewer.
+  feasibility: Blocked on OPP-0012; the identity issue format needs a design decision.
+  effort: Reviewer issue records, a dispatcher hook, gate changes and tests.
+depends_on:
+  - OPP-0012
+agent_mode: agent+review
+acceptance:
+  - A `review request` or plan `decision-request` on the bus causes the dispatcher to start a
+    reviewer session without the author doing anything
+  - Reviewer identities issued by the dispatcher are recorded on the bus with who issued them and
+    for which PR or plan
+  - A setting makes the review gate and plan check count only dispatcher-issued reviewers; without
+    it, behaviour is unchanged
+  - An author-launched reviewer still works when no dispatcher is running, and the docs say which
+    mode a repo is in

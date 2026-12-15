@@ -1,0 +1,43 @@
+id: OPP-0041
+title: "Heading-driven selection: autopilot agents pick work without a human selecting"
+type: build
+pillar: risks-opportunities
+status: done
+summary: "The human, in the project chat on 2026-12-14, on the journey simulation's gap list: \"fix
+  these and cook as hard as you can\". Gap G2: `lodestar next` printed \"Nothing selected is ready
+  and unclaimed\" on this repo, because agents may only pick `selected` items, only a human
+  selects, and nothing was selected, so agents on autopilot stalled with 16 scored items waiting.
+  His operating model (decision 0008) is steering a ship: agents always have momentum, he sets a
+  heading per project and can override. Adds a `select` check to the automation dial and a
+  per-project heading: where select is auto (autopilot, full), agents pick a human's selected
+  items first and then the best-scored items that fit the heading. Manual, assisted and guided
+  still need a human to select."
+source:
+  - chat:2026-12-14
+scores:
+  value: 9
+  time_criticality: 9
+  risk_reduction: 5
+  feasibility: 9
+  effort: 3
+rationale:
+  value: "Without it an autopilot repo does no work at all until a human runs a selection step."
+  time_criticality: "Agents on this repo are stalled today."
+  risk_reduction: "Removes a silent stall; adds exclude, max_effort and a human-first order as guard rails."
+  feasibility: "Follows the automation-level pattern already in place: lodestar.yaml plus human records on the bus."
+  effort: "A check, a heading module, next/report/CLI wiring, docs, a decision record and tests."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "A `select` check is human at manual, assisted and guided (unchanged behaviour) and auto at autopilot and full; it can be overridden per check"
+  - "lodestar.yaml takes a `heading:` (note, pillars, theaters, types, milestones, max_effort, include, exclude); `lodestar heading set|clear` lets a human change it on the bus, and agents cannot"
+  - "Where select is auto, `lodestar next` offers selected items, then pinned items in order, then scored items that fit the heading by WSJF, and says why in a VIA column; no heading fits every ready item"
+  - "human-led items, unready items and candidates are never offered; a human's selected pick outranks the heading; excluded items are never picked by it"
+  - "`lodestar autonomy check select [--opp]`, `lodestar validate` (invalid heading, unknown ids) and `lodestar report` (heading line, next up) follow the same rule"
+  - "docs/autonomy.md, the operating manual, the init templates and decision 0009 describe it; tests cover the presets, the heading and the ordering"
+  - "`npx lodestar next` on this repo lists scored items"
+actuals:
+  effort: 3
+  completed_at: '2026-12-14'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/9
+  notes: No heading is set for this repo, so every ready scored item fits; the heading is the human's to set. `claim` still does not enforce selection, as before.

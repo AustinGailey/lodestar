@@ -1,0 +1,32 @@
+id: OPP-0013
+title: Actuals feedback and estimate calibration
+type: build
+pillar: risks-opportunities
+milestone: M4
+status: done
+summary: 'The Oracle-lite loop: record actual effort on completion and report estimate accuracy by
+  type and pillar, feeding future scoring. This is our own "measurable velocity" evidence.'
+source:
+  - notes/p35-north-star
+  - notes/p41-automation-platform
+scores:
+  value: 8
+  time_criticality: 5
+  risk_reduction: 6
+  feasibility: 8
+  effort: 3
+depends_on:
+  - OPP-0003
+agent_mode: autonomous
+acceptance:
+  - "`lodestar velocity` reports points/week and estimate error"
+  - Buddy scoring reads calibration data
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/15
+  notes: "`lodestar velocity` (src/matrix/velocity.ts): actual points per week, and estimate error overall, by
+    type and by pillar. `--estimate E --type T --pillar P` (and `--json`) is what scoring reads: the raw guess
+    times the factor for that history, snapped to the effort scale. No Buddy skill exists yet (OPP-0007 is
+    open), so the reading step is the CLI plus the scoring procedure in matrix/README.md; the skill should call
+    it when it lands. Went faster than the 3 estimated: one pure module and one command."

@@ -1,0 +1,38 @@
+id: OPP-0046
+title: "Signals feed: privacy-safe product counts become bus events, a report section and intake input"
+type: data-feed
+pillar: risks-opportunities
+status: scored
+summary: "Nothing a customer does in a product ever reaches the backlog: funnel numbers are copied
+  by hand or not kept at all, so reports can measure code shipped but not customers served, and
+  intake has no signal to work from. Define a small signals format (a named count, a period, a
+  number; never a record about a person) and `lodestar signal record`, which a product's scheduled
+  job or CI step calls. Signals land on the bus as events, get their own section in `lodestar
+  report`, and are readable by the intake skill (OPP-0007) so a falling count or a rising wait can
+  become a scored item. Building the counts endpoint inside each product is that product's own
+  item."
+source:
+  - journey-simulation:2026-12-14 G8
+scores:
+  value: 8
+  time_criticality: 5
+  risk_reduction: 5
+  feasibility: 7
+  effort: 8
+rationale:
+  value: Lets the backlog and reports follow customers, which is what the business is for.
+  time_criticality: Worth having before the first product launch so there is a baseline.
+  risk_reduction: Counts-only by design keeps personal data off the bus; otherwise modest.
+  feasibility: Bus events and the report exist; the format is the only real design question.
+  effort: Schema, command, report section, docs for product owners and tests.
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - A documented signal format carries a name, a period and a number, and validation refuses free
+    text and anything shaped like an email address or an id
+  - "`lodestar signal record` writes signals to the bus from a product repo's scheduled job"
+  - "`lodestar report` shows the latest value and the change since the previous period for each
+    signal"
+  - A threshold in lodestar.yaml flags a signal in the report when it is crossed
+  - The intake skill (OPP-0007) can read recent signals; if it is not built yet, the read path is
+    documented and tested on its own

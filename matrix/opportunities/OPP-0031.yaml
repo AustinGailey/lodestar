@@ -1,0 +1,26 @@
+id: OPP-0031
+title: "Architecture decisions: runner, write scope, access, tenancy, automation
+  engine, language"
+type: build
+pillar: governance
+status: done
+summary: The human's answers to the six architecture questions raised while
+  merging the SRE and FDE plans (OPP-0029).
+source:
+  - chat:2026-10-04
+scores:
+  value: 8
+  time_criticality: 7
+  risk_reduction: 7
+  feasibility: 10
+  effort: 1
+depends_on: []
+agent_mode: human-led
+acceptance:
+  - decision recorded in docs/decisions/
+actuals:
+  effort: 1
+  completed_at: 2026-10-04
+  pr: "#24 (private development repo)"
+  notes: "docs/decisions/0005; vision p41 gains the automation engine. Open questions listed in the
+    ADR's agent section, including the human's own build-vs-adopt question for the engine."

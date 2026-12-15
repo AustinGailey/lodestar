@@ -1,0 +1,18 @@
+# This repo's automation level (docs/autonomy.md). The human chose autopilot on 2026-12-14:
+# agents pick work, a reviewer agent approves plans, reviewed PRs merge, releases go through the
+# release gate, and posts wait out the hold window. A human can change it any time with
+# `npx lodestar autonomy set`, or by editing this file in a PR.
+autonomy:
+  level: autopilot
+# No heading is set, so every ready scored item fits and agents pick by WSJF. The heading is the
+# human's to set: `npx lodestar heading set --note "..." --pillar governance --include OPP-0013`,
+# or a `heading:` key here (docs/autonomy.md).
+
+# How this repo appears on the Observatory (docs/observatory.md): its star's name and, optionally,
+# the categories that become its planets. With no categories, the four defaults are used.
+project:
+  name: Lodestar
+
+# The human asked on 2026-12-14 for "a dedicated legal gate we check": every post needs a legal pass from an agent other than its author (docs/publishing.md).
+publish:
+  legal: { gate: agent }

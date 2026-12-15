@@ -1,0 +1,44 @@
+id: OPP-0062
+title: "Course panel: set the heading, automation level and hold windows from the dashboard"
+type: build
+pillar: governance
+status: done
+summary: "The human, in the project chat on 2026-12-14: \"how do I get to the heading in the app?\"
+  The heading, the automation dial and the hold windows were CLI-only (`lodestar heading set`,
+  `lodestar autonomy set`). Adds a settings API to the dashboard server and a self-contained
+  `<lodestar-course>` panel, so a human can see and set all three in `lodestar warroom` and watch
+  what agents would pick next before saving. Setting stays human-only and writes the same bus
+  records as the CLI."
+source:
+  - "Austin, project chat 2026-12-14: how do I get to the heading in the app?"
+scores:
+  value: 8
+  time_criticality: 7
+  risk_reduction: 4
+  feasibility: 9
+  effort: 3
+rationale:
+  value: "The heading and the dial are how the human steers; they were out of reach from the place he watches the work."
+  time_criticality: "Agents on autopilot already pick by the heading, and the human asked how to reach it."
+  risk_reduction: "A live preview of the next picks shows what a heading does before it is saved; the rules themselves do not change."
+  feasibility: "The heading and policy modules and the server's token, localhost and JSON-only checks already exist."
+  effort: "One server module with routes, one custom element, a small host page, two short hooks, tests and docs."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "`GET /api/settings` returns the effective heading, automation level, per-check modes and hold windows with their source (file or bus, who set them and when), what agents pick next, and the options the panel offers"
+  - "`POST /api/settings/preview` returns the picks, the off-course count and the heading line for a draft heading without writing anything"
+  - "`POST /api/settings/heading` sets or clears the heading and `POST /api/settings/autonomy` sets the level, per-check overrides and hold hours, writing the same bus records as `lodestar heading set|clear` and `lodestar autonomy set`"
+  - "every route is localhost only; POSTs need the `x-war-token` header and a JSON content type, and answer `{ ok:false, message }` with 400, 403, 409, 413 or 415 otherwise; only a human identity can set, and anyone else is refused with 403"
+  - "`<lodestar-course>` is a dependency-free custom element served at `/settings/panel.js`: any host page adds one script tag and calls `LodestarCourse.open()`, or places `<lodestar-course inline>`; attributes `token`, `api` and `inline`"
+  - "the heading editor covers note, pillars, theaters, types, milestones, max effort, include and exclude, and shows a live preview of what agents would pick next and how many ready items fall off course"
+  - "the automation dial shows the five levels with each check's mode, allows per-check overrides, and edits the hold windows for plan, merge and publish up to 336 hours"
+  - "a non-human identity gets a read-only panel that says why"
+  - "in `--demo` changes are kept in memory only and nothing is written to the bus"
+  - "`lodestar warroom` has a Course button that opens the panel, and `/settings` serves it on a page by itself"
+  - "tests cover the settings view, the preview, both setters and the refusals; docs/course-panel.md describes the panel, the API and embedding; npm run check passes"
+actuals:
+  effort: 3
+  completed_at: '2026-12-14'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/22
+  notes: Built as new files with two small hooks in page.html and server.ts, because an unmerged PR rewrites both.

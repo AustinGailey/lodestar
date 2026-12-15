@@ -1,0 +1,31 @@
+id: OPP-0005
+title: Dependency graph output (`lodestar graph`)
+type: build
+pillar: risks-opportunities
+milestone: M1
+status: done
+summary: Render the dependency/effort project map from page 39 as Mermaid, colored by pillar and
+  marked by status and claim.
+source:
+  - notes/p39-opportunity-matrix
+scores:
+  value: 5
+  time_criticality: 3
+  risk_reduction: 3
+  feasibility: 9
+  effort: 2
+depends_on:
+  - OPP-0003
+agent_mode: autonomous
+acceptance:
+  - "`lodestar graph` prints a Mermaid flowchart of open opportunities"
+  - blocked edges and claimed nodes are visually distinct
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/14
+  notes: >-
+    `lodestar graph [--all]` prints a Mermaid flowchart (src/matrix/graph.ts). Fill is the pillar,
+    border is the status; a claimed node is a rounded box with a thick orange border and the
+    holder's id (dashed when stale); an edge from an unfinished dependency is thick, red and
+    labelled "blocks". Finished dependencies of open items are drawn so every arrow has both ends.

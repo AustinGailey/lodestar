@@ -1,0 +1,28 @@
+id: OPP-0006
+title: Stale-claim reaper and bus hygiene
+type: automation
+pillar: security-stability
+milestone: M1
+status: done
+summary: Scheduled job that messages holders of stale claims, releases them after a grace period,
+  and archives old messages so the bus stays small.
+source:
+  - chat:2026-09-30
+scores:
+  value: 5
+  time_criticality: 4
+  risk_reduction: 6
+  feasibility: 8
+  effort: 3
+depends_on:
+  - OPP-0002
+  - OPP-0004
+agent_mode: agent+review
+acceptance:
+  - stale claims get a `blocker` message, then auto-release after a configurable grace period
+  - messages older than N days move to an archive path
+actuals:
+  effort: 3
+  completed_at: '2026-12-14'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/7
+  notes: Plan approved by austin on the bus (and a reviewer agent's 7 conditions, all handled). Decisions are taken inside the transaction that writes them.

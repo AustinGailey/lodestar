@@ -1,0 +1,267 @@
+/** The Observatory's view of the world: one JSON snapshot the page renders and the CLI can export. */
+import type { Theater } from '../matrix/schema.ts';
+import type { Opportunity } from '../matrix/schema.ts';
+import type { AgentRecord, Agent } from '../bus/agents.ts';
+import type { Claim } from '../bus/claims.ts';
+import type { Message } from '../bus/messages.ts';
+import type { OpsEvent } from '../bus/events.ts';
+import type { QueuedPost } from '../bus/posts.ts';
+import type { ChannelView } from '../channels/types.ts';
+import type { Review, ReviewRequest, GateState } from '../review/review.ts';
+import type { Portfolio, ProjectConfig, SkyProject, StarState } from './project.ts';
+
+export type Mode = 'live' | 'demo' | 'snapshot';
+
+/** A reliability-platform app, reduced to what the release gate needs. */
+export interface AppStatus {
+  app: string;
+  name: string;
+  slo: number | null;
+  target: number | null;
+  counts: { green: number; amber: number; red: number; grey: number };
+  /** Release-critical journeys that are red or have never run. */
+  blocking: { id: string; title: string; status: string; why: string }[];
+  lastRelease: { at: string; verdict: string; version?: string | null; who?: string | null } | null;
+  lockedBy: string | null;
+  /** Can the Observatory run this app's publish command? (app.json release.command) */
+  canShip: boolean;
+}
+
+export interface PrState {
+  request: ReviewRequest;
+  reviews: Review[];
+  /** Current head commit, if the remote could be read. */
+  head: string | null;
+}
+
+/** Everything the model needs, from the real repo or from the demo world. */
+export interface WarInput {
+  mode: Mode;
+  source: string;
+  now: number;
+  me: Agent | null;
+  opportunities: Opportunity[];
+  agents: AgentRecord[];
+  claims: Claim[];
+  messages: Message[];
+  events: OpsEvent[];
+  posts: QueuedPost[];
+  /** The project's public channels with their latest readings (docs/channels.md). Absent means none. */
+  channels?: ChannelView[];
+  prs: PrState[];
+  apps: AppStatus[];
+  warnings: string[];
+  /** `project:` from lodestar.yaml: name, venture and categories. Absent means defaults. */
+  project?: ProjectConfig;
+  /** Shown when the project names none (the repo's name, live). */
+  projectName?: string;
+  /** Sibling projects for the sky, from a portfolio file. */
+  portfolio?: Portfolio | null;
+}
+
+export interface Action {
+  cmd: CommandName;
+  label: string;
+  args: Record<string, string>;
+  /** Shown in an in-page confirmation before running; set on anything hard to undo. */
+  confirm?: string;
+  danger?: boolean;
+  /** Why the action can't run right now (rendered disabled with this as the reason). */
+  disabled?: string;
+}
+
+export const COMMANDS = [
+  'message',
+  'decide',
+  'dispatch',
+  'assign',
+  'release-claim',
+  'approve-post',
+  'reject-post',
+  'merge',
+  'check-app',
+  'ship',
+] as const;
+export type CommandName = (typeof COMMANDS)[number];
+
+export interface ItemPin {
+  id: string;
+  title: string;
+  theater: Theater;
+  /** The project category (planet) it belongs to. */
+  category: string;
+  /** How far along it is: 0 candidate, 1 scored, 2 selected, 3 in progress, 4 in review, 5 done; -1 rejected. */
+  stage: number;
+  status: string;
+  wsjf: number | null;
+  ready: boolean;
+  blockedBy: string[];
+  mode: string;
+  holder: string | null;
+  stale: boolean;
+  effort: number | null;
+  summary: string;
+  dependsOn: string[];
+  /** Open items that can't start until this one is done (transitively). */
+  unblocks: number;
+  /** The day it must be finished by (`YYYY-MM-DD`), and who is answerable for it, when set. */
+  due: string | null;
+  owner: string | null;
+  /** Whole days to the due day while the item is open; negative = overdue. Null with no date or once closed. */
+  daysLeft: number | null;
+}
+
+export type UnitState = 'active' | 'idle' | 'stale' | 'offline';
+
+export interface Unit {
+  id: string;
+  role: string;
+  theater: Theater | null;
+  opp: string | null;
+  holds: string[];
+  lastSeenAt: string;
+  state: UnitState;
+  note: string | null;
+  sent24h: number;
+}
+
+export type GateId = 'plan' | 'review' | 'release' | 'publish';
+
+export interface GateEntry {
+  ref: string;
+  label: string;
+  detail: string;
+  theater: Theater;
+  /** The item this entry is about, when there is one. */
+  opp: string | null;
+  since: string | null;
+  state: 'waiting' | 'blocked' | 'clear' | 'refused';
+  actions: Action[];
+}
+
+export interface Gate {
+  id: GateId;
+  name: string;
+  rule: string;
+  entries: GateEntry[];
+  waiting: number;
+}
+
+export interface Courier {
+  id: string;
+  from: string;
+  to: string[];
+  kind: string;
+  opp: string | null;
+  theater: Theater | null;
+  at: string;
+  body: string;
+  replyTo: string | null;
+}
+
+export interface LedgerEntry {
+  id: string;
+  type: 'message' | 'event' | 'post' | 'review';
+  at: string;
+  from: string;
+  to: string[];
+  kind: string;
+  theater: Theater | null;
+  opp: string | null;
+  title: string;
+  body: string;
+}
+
+export type Severity = 'critical' | 'serious' | 'warning' | 'info';
+
+export interface OracleItem {
+  id: string;
+  severity: Severity;
+  kind: string;
+  title: string;
+  detail: string;
+  theater: Theater | null;
+  /** The item it concerns, when there is one (the chart flies there). */
+  opp: string | null;
+  since: string | null;
+  actions: Action[];
+}
+
+export interface TheaterView {
+  id: Theater;
+  name: string;
+  motto: string;
+  condition: 'calm' | 'contested' | 'burning';
+  items: string[];
+  units: string[];
+  open: number;
+  done: number;
+  waitingAtGates: number;
+  incidents24h: number;
+}
+
+/** One planet of the project's system: a category of its work. */
+export interface CategoryView {
+  id: string;
+  name: string;
+  color: string;
+  items: string[];
+  open: number;
+  done: number;
+  inFlight: number;
+  waitingAtGates: number;
+  condition: 'calm' | 'contested' | 'burning';
+}
+
+/** The star at the centre of a project's system: its AI crew, and how well it is running. */
+export interface AiStar {
+  state: StarState;
+  /** 0–100; what was taken off, and why, is in `reasons`. */
+  score: number;
+  agents: { active: number; idle: number; stale: number };
+  /** Items finished in the last 7 days. */
+  shipped7d: number;
+  reasons: string[];
+}
+
+export interface ProjectView {
+  id: string;
+  name: string;
+  venture: string;
+  categories: CategoryView[];
+  star: AiStar;
+}
+
+export interface SkyVenture {
+  id: string;
+  name: string;
+  projects: (SkyProject & { current: boolean })[];
+}
+
+export interface Snapshot {
+  at: string;
+  mode: Mode;
+  source: string;
+  me: Agent | null;
+  canCommand: boolean;
+  /** This project as a star system: the AI at the centre, a planet per category. */
+  project: ProjectView;
+  /** Every venture and project in view. Without a portfolio file: this project alone. */
+  sky: { ventures: SkyVenture[] };
+  theaters: TheaterView[];
+  items: ItemPin[];
+  units: Unit[];
+  gates: Gate[];
+  couriers: Courier[];
+  ledger: LedgerEntry[];
+  oracle: {
+    needsYou: OracleItem[];
+    prophecy: string[];
+    burndown: { doneItems: number; openItems: number; donePoints: number; openPoints: number };
+    nextUp: string[];
+  };
+  apps: AppStatus[];
+  posts: QueuedPost[];
+  channels: ChannelView[];
+  warnings: string[];
+}

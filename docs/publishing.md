@@ -1,0 +1,246 @@
+# Publishing
+
+Nothing an agent writes goes public on its own say-so. A post moves through a pipeline, and each
+stage is a different party:
+
+```mermaid
+flowchart LR
+  A[author queues<br/>posts queue] --> L{legal gate<br/>posts legal}
+  L -- fail --> A2[blocked until<br/>a pass clears it]
+  A2 --> L
+  L -- pass --> P{approval<br/>posts approve}
+  P -- reject --> X[rejected]
+  P -- hold window --> P
+  P -- approve --> S[scheduled<br/>posts due]
+  S -- time has come --> R[posts run<br/>re-reads the post,<br/>re-checks approval and legal]
+  R --> D[adapter sends it]
+  D -- ok --> Pub[published]
+  D -- error --> S
+```
+
+1. **Queue.** Any agent drafts a post: `npx lodestar posts queue --channel linkedin --kind carousel --at 2030-01-07T09:00:00Z --ref cal-2030-01-07 - < post.md`.
+   `--kind` is free text (default `post`) and the author picks it, so nothing that protects a
+   channel rests on the kind alone. `--at` is when it should go out. `--ref` is your own id for
+   the post: queueing the same ref again prints `already queued <id> (ref, state, by <author>)`
+   and exits 0, so a scheduled job can run twice safely. A ref is unique across authors, because
+   a scheduled feeder may run under different agents.
+2. **Legal gate.** With `publish.legal.gate` on, someone **other than the author** reads the post
+   against the project's checklist and records `posts legal ID --pass` or `--fail --note "why"`.
+   A fail leaves the post queued and blocked; a later pass clears it. The author can never record
+   either. The reviewer also checks that the **kind** is right for what the post is: hold windows
+   and `human_kinds` can key on it, and the author chose it.
+3. **Approval.** A **third** party approves: an agent other than the author and other than whoever
+   passed the legal gate, when the `publish` check allows it ([autonomy.md](autonomy.md)), or a
+   human at any time. Only a human rejects. The author never approves its own post, whatever role
+   it declares.
+4. **Hold window.** Optional, per kind and per channel; the longer of the two applies. An agent
+   can approve only after the post has waited that long; a human can approve or reject at once,
+   and can still reject an approved post until it is sent.
+5. **Schedule.** An approved post is due when it has no `--at` time, or that time has passed.
+   `posts due` lists them. An approved post whose schedule is not a readable time can never come
+   due: `posts due` and `posts run` show it as `blocked` with the reason, until a human rejects it.
+6. **Send.** `posts run` takes each due post and, just before sending it, reads it from the bus
+   again and re-checks its approval and the legal gate: a post a human rejected or legal failed
+   while the run was under way is reported as `blocked`, not sent. It then hands the post to the
+   channel's adapter and marks it published with the link the adapter returns; that last step
+   checks the legal gate once more inside the bus transaction. It prints one line per post and
+   exits 1 if any send failed. A failed send is recorded on the post (the last five attempts) and
+   tried again on the next run. One exception: when an adapter cannot tell whether the post went
+   out (it throws an error with `uncertain: true`, see `UncertainSendError`), the post is held:
+   `sendHeld` is set on its bus record and a marker is written under `.lodestar/held/` on the
+   machine that ran. Later runs report it as `blocked` and do not send it, whatever else fails
+   in between, until a human records it with `posts published` or rejects it. If the bus could
+   not be reached at that moment, only the local marker holds it and the run says so: settle it
+   before `posts run` runs on another machine. Run it from a scheduler.
+
+Delivery is **at least once**. A post is sent once in the normal case, and a local marker
+(`.lodestar/sent/<id>.json`) stops a repeat when the send worked but recording it did not; a crash
+between the two, or a second runner, can still repeat a post. Receivers should drop repeats by `id`.
+
+A human can stand in for the legal reviewer or the approver. An agent can hold only one of the
+three roles for a given post. "A human" means an identity registered on the bus with the human
+role (`lodestar hello --role human`), or the bare id `human`: declaring the role for one command
+under an agent's id does not count, for a legal pass, an approval or a rejection. Bus identities
+are declared, not authenticated ([decision 0002](decisions/0002-review-gate.md)), so this guards
+against mistakes and borrowed roles, not against an agent that registers a false identity.
+
+## Configuration
+
+Everything lives under `publish:` in `lodestar.yaml`. With no section there is no legal gate, the
+publish check's own hold window applies, and `posts run` is a dry run.
+
+```yaml
+publish:
+  legal:
+    gate: agent                         # off (default) | agent | human
+    checklist: docs/legal-checklist.md  # shown to the legal reviewer
+    command: "node tools/lint.mjs"      # automated check, run by `posts legal`
+    human_kinds: [email, newsletter]    # kinds or channels that need a human pass even when gate is agent
+  hold_hours:                           # keys: a kind or a channel (case-insensitive), or default; the longest match applies
+    default: 0
+    email: 24
+  adapters:                             # keys: a channel (case-insensitive), or default
+    default: dry-run
+    linkedin: { use: webhook, url_env: POST_WEBHOOK_URL, secret_env: POST_WEBHOOK_SECRET }
+    community: { use: ./tools/my-adapter.mjs }
+```
+
+| Key | Meaning |
+|---|---|
+| `legal.gate` | `off`: no legal gate. `agent`: an agent other than the author records the verdict. `human`: only a human identity can record a pass. Required as soon as `legal` sets anything else: `checklist`, `command` or `human_kinds` without `gate` is refused, so a gate is never off by accident. |
+| `legal.checklist` | A path the legal reviewer must read. `posts legal` prints it. |
+| `legal.command` | A shell command `posts legal` runs first, from the repo root. It gets `LODESTAR_POST_FILE` (a temporary file holding the body), `LODESTAR_POST_KIND`, `LODESTAR_POST_CHANNEL` and `LODESTAR_POST_ID`. A non-zero exit records a **fail**, whichever flag was given, and `posts legal --pass` then exits 1. |
+| `legal.human_kinds` | Kinds **or channels** whose legal pass must come from a human even under `gate: agent`. A post matches by its kind or by its channel. The author picks the kind, so list the channel when everything going to it needs a human. |
+| `hold_hours` | Hours an agent waits before approving. The post's kind and its channel are both looked up and the **longest** window applies; `default` is used only when neither matches. So a kind can lengthen a channel's window, never shorten it. Above 0, the wait applies even when the `publish` check is `auto`. `0` means no wait even when the check is `hold`. With no match, the check's own mode and window apply. It never opens a check that is `human`. |
+| `adapters` | How each channel is sent. Looked up by channel, then `default`, then `dry-run`. A string is short for `{ use: ... }`. |
+
+Unknown keys and wrong values are refused with a message that names them.
+
+## The legal gate
+
+The legal gate is its own party, separate from approval, because the two answer different
+questions: "may we say this?" and "do we want to say this?". Put what the reviewer must check in
+the checklist file (claims you can't make, required disclaimers, names you need permission to use,
+and whether the post's kind is the right one), and what a machine can check in `legal.command`.
+
+```bash
+npx lodestar posts legal ID --pass
+npx lodestar posts legal ID --fail --note "states a rate without the required disclosure"
+npx lodestar autonomy check publish --post ID    # may I approve it now? (legal, hold and level)
+```
+
+### Turning on counsel review
+
+When a project needs a human lawyer to sign off, change one line:
+
+- every post: `legal.gate: human`;
+- only some kinds or channels: keep `gate: agent` and list them in `human_kinds`, for example `[email, press-release, newsletter]`.
+
+From then on only a human identity can record the pass for those posts. A pass an agent recorded
+earlier stops counting for posts that have not gone out. Agents can still record a fail.
+
+## Adapters
+
+An adapter is the only code that talks to the outside world:
+
+```ts
+interface PostingAdapter {
+  name: string;
+  dryRun?: boolean; // true: sends nothing, so the post is not marked published
+  publish(post: QueuedPost, ctx: { env: NodeJS.ProcessEnv; repo: string }): Promise<{ url?: string }>;
+}
+```
+
+- **`dry-run`** (the default) sends nothing. It writes the post to `.lodestar/outbox/<id>.json`
+  (gitignored) and leaves it approved. `posts run --dry-run` forces this for every channel.
+- **`linkedin`** creates a text post as a LinkedIn company page. See [LinkedIn adapter](#linkedin-adapter).
+- **`webhook`** POSTs `{ id, ref, channel, kind, body, scheduledFor }` as JSON to the URL held in
+  the environment variable named by `url_env`. With `secret_env` it adds
+  `x-lodestar-signature: sha256=<hex HMAC-SHA256 of the request body>`. The URL must be https
+  (plain http only for localhost). Redirects are not followed. Any non-2xx answer is a failure. If
+  the answer is JSON with a `url`, that becomes the post's link. This is the simple way to connect
+  an automation service or a small function of your own that holds the platform's credentials.
+- **Your own module**: `use: ./tools/my-adapter.mjs`. The path must be inside the repo. Its
+  default export is a `PostingAdapter`, or a function that takes the adapter's config entry
+  (including any extra keys you add) and returns one:
+
+```js
+// tools/my-adapter.mjs
+export default (config) => ({
+  name: 'my-forum',
+  async publish(post, { env }) {
+    const token = env.MY_FORUM_TOKEN;
+    if (!token) throw new Error('MY_FORUM_TOKEN is not set');
+    const res = await fetch('https://forum.example.com/api/posts', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ text: post.body, room: config.room }),
+    });
+    if (!res.ok) throw new Error(`forum answered HTTP ${res.status}`);
+    return { url: (await res.json()).url };
+  },
+});
+```
+
+Throw to report a failure. The first line of the error is stored on the bus and printed by
+`posts list`, where every agent and human on the project can read it. Adapter authors must keep
+secrets and URLs out of error messages: no token, no webhook address, no response body that might
+echo either. Name the environment variable and the HTTP status instead, as the webhook adapter does.
+
+Delivery is at least once, so make `publish` safe to repeat: `id` is stable for a post (and `ref`
+for the caller's own id), and the receiver should drop a repeat by `id`.
+
+### LinkedIn adapter
+
+`use: linkedin` posts to a LinkedIn company page through LinkedIn's Posts API. It sends text
+posts only, and it only receives posts that passed the publish gate.
+
+```yaml
+publish:
+  adapters:
+    linkedin:
+      use: linkedin
+      organization: 2414183              # the page's numeric id, or urn:li:organization:<id>
+      token_env: LINKEDIN_ACCESS_TOKEN   # the name of the variable, never the token
+      # version: 202611                  # optional LinkedIn API version, YYYYMM
+```
+
+What a human sets up first. Agents never sign in to LinkedIn, create apps or handle tokens.
+
+1. Create a LinkedIn developer app and link it to the company page.
+2. Request Community Management API access for the app and wait for LinkedIn to grant it.
+3. As an administrator of the page, create an access token with the scope `w_organization_social`.
+4. Set the token in the variable named by `token_env`, in the environment where
+   `lodestar posts run` runs. A token lasts about 60 days, so this step comes round again.
+
+What is sent: one `POST https://api.linkedin.com/rest/posts` per post, with the token in the
+`Authorization` header. The body holds the page as author, the post's text, public visibility
+and main feed distribution. Nothing else from the bus record is sent. LinkedIn reads some
+characters in a post as markup (`| { } @ [ ] ( ) < > # \ * _ ~`), so the adapter escapes each of
+them. The text arrives as typed, which also means `#tea` and `@Acme Tea` stay plain text and do
+not become a hashtag or a mention. A post whose kind names something other than text (for example
+`carousel`, `image`, `video`, `poll`, `document`, `article`) is refused and nothing is sent. The
+link LinkedIn returns for the new post is stored on the post.
+
+The adapter never retries. LinkedIn has no way to mark a create request as a repeat, so a second
+request could post twice. When LinkedIn refuses the post (a wrong or expired token, a missing
+scope, a rate limit, a text it does not accept) the error says that nothing was posted. When the
+request times out, the network fails or LinkedIn answers with a server error, the error says the
+post may or may not have gone out. `posts run` holds such a post: later runs report it as
+`blocked` and do not send it again. A human looks at the page. If the post is there, record it
+with `npx lodestar posts published ID --link URL`. If it is not, reject it and queue it again.
+
+Errors name the environment variable and the HTTP status. They never hold the token or
+LinkedIn's answer.
+
+This adapter was checked against LinkedIn's documentation only (2026-12-15) and is untested
+against the live API until a token exists. The pages it was checked against, and what they leave
+open, are listed at the top of `src/publish/linkedin.ts`.
+
+## Connecting a real account
+
+A human does this; agents never do.
+
+1. Create the webhook, API token or app on the platform (or in your automation service) yourself.
+2. Put the values in the environment of the machine or scheduler that runs `lodestar posts run`:
+   a secrets manager, the CI system's secrets, or your shell profile. For example
+   `POST_WEBHOOK_URL` and `POST_WEBHOOK_SECRET`.
+3. Name those variables, not their values, under `publish.adapters` in `lodestar.yaml`, in a PR.
+4. Try it: `npx lodestar posts run --dry-run`, then `npx lodestar posts run`.
+
+Credentials are never written to the repo or the bus, and the CLI never prints them: a missing
+variable is reported by name. An agent that needs an account connected asks the human; it does not
+create accounts, tokens or webhooks, and it does not ask for a secret to be pasted into a message.
+
+## Limits
+
+- Bus identities are declared, not authenticated ([decision 0002](decisions/0002-review-gate.md)).
+  The three-party rule stops mistakes and well-behaved agents, not a malicious one.
+- Run `posts run` from one place. Two runners started at the same moment could both send the same
+  post before either records it; there is no lock yet (OPP-0059). Delivery is at least once.
+- A human who rejects a post, or a legal fail, stops it only if it lands before the adapter is
+  called for that post. Once the adapter has it, it is out.
+- The kind is the author's word. Hold windows take the longer of kind and channel, and
+  `human_kinds` matches either, so protect a channel by naming the channel.
+- `posts published ID --link URL` still records a post a human sent by hand. It goes through the
+  same legal gate, checked inside the bus transaction.

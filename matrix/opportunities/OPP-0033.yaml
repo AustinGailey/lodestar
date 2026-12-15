@@ -1,0 +1,40 @@
+id: OPP-0033
+title: "War Table: live battle map of agents, gates and comms across business, platform, communities and social"
+type: build
+pillar: governance
+status: done
+summary: "The human, in chat 2026-12-14: \"We need a dashboard to visualize the various parts of
+  the system. We'll need to manage the business, the Lodestar platform, the communities and social
+  posts, entirely agentically and we will need to visualize the gates and how all the agents are
+  communicating from like a war master looking at a battle map or crystal ball oracle type
+  interface.\" A local live view (`lodestar warroom`) built from the matrix, the bus and the
+  reliability results: four theaters, agents as units, gates as chokepoints, messages as couriers,
+  an Oracle panel of what needs the human, and a replayable comms ledger. Covers the single-page
+  and phone-width acceptance of OPP-0014 without its burndown and velocity charts."
+source:
+  - chat:2026-12-14
+scores:
+  value: 8
+  time_criticality: 6
+  risk_reduction: 5
+  feasibility: 8
+  effort: 13
+rationale:
+  value: "The human's stated way to run the business, platform, communities and social agentically."
+  effort: "Model, bus records, command layer, server, a large page, demo world, tests and docs."
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "`lodestar warroom` serves a live page built only from repo, bus and reliability state, with no new runtime dependencies"
+  - "battle map shows four theaters (business, platform, communities, social), every live agent placed on the item it holds, the gates (plan approval, review, release, publish) with what is waiting at each, and messages between agents"
+  - "Oracle panel lists everything waiting on the human: open decision-requests, queued posts, blocked items, stale claims, red release-critical journeys"
+  - "comms ledger replays the message history, filterable by agent, item and theater"
+  - "every opportunity has a theater (an explicit `theater` field, defaulting to platform) and an ops event-feed format lets future agents report activity in any theater"
+  - "`--demo` runs against a simulated campaign so the map is alive without a real bus"
+  - "`lodestar warroom --out FILE` writes a static snapshot that works at phone width"
+  - "the snapshot model has tests; npm run check passes"
+actuals:
+  effort: 13
+  completed_at: "2026-12-14"
+  pr: "https://github.com/AustinGailey/lodestar-archive/pull/1"
+  notes: "Human chose full command (dispatch, assign, release, merge, ship) on 2026-12-14. Merge and ship recheck their gates at run time. Added theater field, ops events, publish-gate post queue and the order message kind (docs/decisions/0007)."

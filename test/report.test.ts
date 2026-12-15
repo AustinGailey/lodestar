@@ -1,0 +1,235 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Message } from '../src/bus/messages.ts';
+import type { QueuedPost } from '../src/bus/posts.ts';
+import type { Opportunity as Opp } from '../src/matrix/schema.ts';
+import { resolve } from '../src/autonomy/policy.ts';
+import { nextReady } from '../src/matrix/next.ts';
+import { buildReport, renderReport } from '../src/report/report.ts';
+import type { WarInput } from '../src/warroom/types.ts';
+
+const NOW = Date.parse('2026-12-14T12:00:00Z');
+const hoursAgo = (h: number) => new Date(NOW - h * 3600_000).toISOString();
+const HUMANS = new Set(['human']);
+
+const opp = (id: string, over: Partial<Opp> = {}): Opp => ({
+  id,
+  title: `Item ${id}`,
+  type: 'build',
+  pillar: 'risks-opportunities',
+  status: 'scored',
+  summary: 's',
+  source: ['test'],
+  scores: { value: 5, time_criticality: 5, risk_reduction: 5, feasibility: 8, effort: 3, toil_hours_per_week: 0 },
+  depends_on: [],
+  agent_mode: 'autonomous',
+  acceptance: ['works'],
+  ...over,
+});
+const msg = (over: Partial<Message>): Message => ({ id: `m-${Math.random()}`, from: 'builder-a', to: ['human'], kind: 'fyi', at: hoursAgo(1), body: 'hello', ...over });
+const post = (over: Partial<QueuedPost>): QueuedPost => ({ id: 'p1', author: 'builder-a', theater: 'social', channel: 'linkedin', body: 'hi', state: 'queued', queuedAt: hoursAgo(1), ...over });
+
+function input(over: Partial<WarInput> = {}): WarInput {
+  return { mode: 'live', source: 'acme/app', now: NOW, me: null, opportunities: [], agents: [], claims: [], messages: [], events: [], posts: [], prs: [], apps: [], warnings: [], ...over };
+}
+
+test('report: shipped counts only items completed inside the window', () => {
+  const done = (id: string, at: string) => opp(id, { status: 'done', actuals: { effort: 1, completed_at: at, pr: `https://x/pull/${id}` } });
+  const items = [done('OPP-0001', '2026-12-13'), done('OPP-0002', '2026-12-10'), done('OPP-0003', hoursAgo(30)), done('OPP-0004', hoursAgo(2)), done('OPP-0005', '2026-12-14')];
+  const r = buildReport(input({ opportunities: items }), resolve({ level: 'guided' }, 'file'), HUMANS, { days: 1 });
+  assert.deepEqual(r.shipped.map((s) => s.id), ['OPP-0001', 'OPP-0004'], 'a date-only item shows in the first log after its day ends');
+  const tomorrow = buildReport(input({ opportunities: items, now: NOW + 24 * 3600_000 }), resolve({ level: 'guided' }, 'file'), HUMANS, { days: 1 });
+  assert.deepEqual(tomorrow.shipped.map((s) => s.id), ['OPP-0005'], 'and only once');
+  const week = buildReport(input({ opportunities: items }), resolve({ level: 'guided' }, 'file'), HUMANS, { days: 7 });
+  assert.deepEqual(week.shipped.map((s) => s.id), ['OPP-0001', 'OPP-0002', 'OPP-0003', 'OPP-0004']);
+});
+
+test('report: needs-you lists open asks, held posts and selected human-led items, per the publish mode', () => {
+  const ask = msg({ id: 'ask', kind: 'decision-request', opp: 'OPP-0001', body: 'Plan: do the thing\nmore' });
+  const answered = msg({ id: 'q', kind: 'question', body: 'which?' });
+  const reply = msg({ from: 'reviewer-r', kind: 'answer', replyTo: 'q', to: ['builder-a'] });
+  const base = input({
+    opportunities: [opp('OPP-0001'), opp('OPP-0002', { agent_mode: 'human-led', status: 'selected' })],
+    messages: [ask, answered, reply],
+    posts: [post({})],
+  });
+  const guided = buildReport(base, resolve({ level: 'guided' }, 'file'), HUMANS);
+  assert.deepEqual(guided.needsYou.map((n) => n.what), ['decision-request on OPP-0001 from builder-a', 'post p1 to linkedin', 'OPP-0002 is yours (human-led)']);
+  assert.equal(guided.needsYou[0]!.detail, 'Plan: do the thing');
+  const held = buildReport(base, resolve({ level: 'autopilot', hold_hours: { publish: 6 } }, 'file'), HUMANS);
+  assert.match(held.needsYou[1]!.detail, /after the 6h hold/);
+  const full = buildReport(base, resolve({ level: 'full' }, 'file'), HUMANS);
+  assert.ok(!full.needsYou.some((n) => n.what.startsWith('post')), 'under auto a queued post needs nobody');
+});
+
+test('report: stale claims and incidents go under "to watch"; next up falls back to scored items', () => {
+  const r = buildReport(
+    input({
+      opportunities: [opp('OPP-0001'), opp('OPP-0002'), opp('OPP-0003')],
+      claims: [{ opp: 'OPP-0001', agent: 'builder-a', branch: 'b', claimedAt: hoursAgo(40), heartbeatAt: hoursAgo(30) }],
+      events: [
+        { id: 'e1', from: 'ci', theater: 'platform', severity: 'incident', title: 'deploy failed', at: hoursAgo(2) },
+        { id: 'e2', from: 'ci', theater: 'platform', severity: 'incident', title: 'old', at: hoursAgo(50) },
+        { id: 'e3', from: 'ci', theater: 'platform', severity: 'win', title: 'launched', at: hoursAgo(3) },
+      ],
+    }),
+    resolve({ level: 'guided' }, 'file'),
+    HUMANS,
+  );
+  assert.deepEqual(r.trouble.map((t) => t.title), ['deploy failed', 'claim on OPP-0001 by builder-a is stale (no heartbeat for 30h)']);
+  assert.deepEqual(r.wins.map((w) => w.title), ['launched']);
+  assert.ok(r.inProgress[0]!.stale);
+  assert.deepEqual(r.nextUp.map((n) => [n.id, n.selected]), [['OPP-0001', false], ['OPP-0002', false], ['OPP-0003', false]]);
+});
+
+test('report: where the heading selects, next up is what agents will pick, and the heading is shown', () => {
+  const opportunities = [opp('OPP-0001', { pillar: 'governance' }), opp('OPP-0002'), opp('OPP-0003', { status: 'selected' })];
+  const heading = { heading: { note: 'hold the line', pillars: ['risks-opportunities' as const] }, source: 'file' as const };
+  const r = buildReport(input({ opportunities }), resolve({ level: 'autopilot' }, 'file'), HUMANS, { heading });
+  assert.deepEqual(r.nextUp.map((n) => [n.id, n.via, n.selected]), [['OPP-0003', 'selected', true], ['OPP-0002', 'heading', false]]);
+  const text = renderReport([r]);
+  assert.match(text, /\*\*Heading\*\*\n- Course: "hold the line" · pillars risks-opportunities \(from lodestar\.yaml\)/);
+  assert.doesNotMatch(text, /not selected yet/);
+  const guided = buildReport(input({ opportunities }), resolve({ level: 'guided' }, 'file'), HUMANS, { heading });
+  assert.equal(guided.heading, undefined, 'where a human selects, the heading is not in play');
+  assert.deepEqual(guided.nextUp.map((n) => n.id), ['OPP-0003']);
+  const none = buildReport(input({ opportunities: [opp('OPP-0001', { pillar: 'governance' })] }), resolve({ level: 'full' }, 'file'), HUMANS, { heading });
+  assert.match(renderReport([none]), /nothing ready fits the heading/);
+});
+
+test('report: the heading section splits what shipped into on and off heading, and says what it picks next', () => {
+  const done = (id: string, over: Partial<Opp> = {}) => opp(id, { status: 'done', actuals: { effort: 1, completed_at: hoursAgo(2) }, ...over });
+  const opportunities = [
+    done('OPP-0001'),
+    done('OPP-0002', { pillar: 'governance' }),
+    done('OPP-0003', { pillar: 'governance' }),
+    done('OPP-0004', { actuals: { effort: 1, completed_at: hoursAgo(60) } }),
+    opp('OPP-0005'),
+    opp('OPP-0006', { pillar: 'governance' }),
+    opp('OPP-0007', { status: 'selected', pillar: 'governance' }),
+    opp('OPP-0008', { pillar: 'governance' }),
+  ];
+  const heading = { heading: { note: 'hold the line', pillars: ['risks-opportunities' as const], include: ['OPP-0003', 'OPP-0008'] }, source: 'bus' as const, setBy: 'human', setAt: hoursAgo(30) };
+  const policy = resolve({ level: 'autopilot' }, 'file');
+  const r = buildReport(input({ opportunities }), policy, HUMANS, { heading });
+  assert.deepEqual(r.course.onHeading.map((s) => s.id), ['OPP-0001', 'OPP-0003'], 'fits the filters, or is pinned');
+  assert.deepEqual(r.course.offHeading.map((s) => s.id), ['OPP-0002']);
+  assert.deepEqual([r.course.onCount, r.course.offCount], [2, 1]);
+  assert.equal(r.course.onCount + r.course.offCount, r.shipped.length, 'every shipped item is on one side');
+  assert.deepEqual({ set: r.course.set, note: r.course.note, source: r.course.source, setBy: r.course.setBy, setAt: r.course.setAt, selects: r.course.selects }, { set: true, note: 'hold the line', source: 'bus', setBy: 'human', setAt: hoursAgo(30), selects: true });
+
+  // Next: exactly what `lodestar next` offers because of the heading, in its order.
+  const viaHeading = nextReady(opportunities, [], { limit: 50, now: NOW, selectAuto: true, heading: heading.heading }).filter((n) => n.via !== 'selected');
+  assert.deepEqual(r.course.next.map((n) => [n.id, n.via]), viaHeading.map((n) => [n.opp.id, n.via]));
+  assert.deepEqual(r.course.next.map((n) => n.id), ['OPP-0008', 'OPP-0005']);
+  assert.deepEqual(r.nextUp.map((n) => n.id), ['OPP-0007', 'OPP-0008', 'OPP-0005'], 'a human pick still comes first in Next up');
+
+  const text = renderReport([r]);
+  assert.match(text, new RegExp(`- Course: "hold the line" · pillars risks-opportunities; first OPP-0003, OPP-0008 \\(set by human at ${hoursAgo(30)}\\)`));
+  assert.match(text, /- Shipped: 2 on heading, 1 off heading\n- On heading: OPP-0001 Item OPP-0001; OPP-0003 Item OPP-0003\n- Off heading: OPP-0002 Item OPP-0002\n- Picks next: OPP-0008 Item OPP-0008 \(WSJF [\d.]+\); OPP-0005/);
+  assert.ok(text.indexOf('**Heading**') < text.indexOf('**Needs you**'), 'the heading comes first');
+  assert.deepEqual(JSON.parse(JSON.stringify([r]))[0].course, r.course, '--json carries the same fields');
+
+  const week = buildReport(input({ opportunities }), policy, HUMANS, { heading, days: 7 });
+  assert.deepEqual([week.course.onCount, week.course.offCount], [3, 1], 'the weekly report splits its own period');
+  assert.match(renderReport([week], { days: 7 }), /- Shipped: 3 on heading, 1 off heading/);
+
+  // Where a human selects, the heading and the split still show; it just does not pick.
+  const guided = buildReport(input({ opportunities }), resolve({ level: 'guided' }, 'file'), HUMANS, { heading });
+  assert.deepEqual([guided.course.selects, guided.course.onCount, guided.course.offCount, guided.course.next.length], [false, 2, 1, 0]);
+  assert.match(renderReport([guided]), /- Picks next: a human selects work at level guided, so the heading does not pick yet/);
+
+  const file = buildReport(input({ opportunities }), policy, HUMANS, { heading: { heading: { types: ['skill'] }, source: 'file', setAt: '2026-12-10T08:00:00.000Z' } });
+  assert.match(renderReport([file]), /- Course: types skill \(from lodestar\.yaml, last changed 2026-12-10T08:00:00\.000Z\)\n- Shipped: 0 on heading, 3 off heading\n- Off heading: .*\n- Picks next: nothing ready fits it/);
+});
+
+test('report: a repo with no heading gets one line saying so and how to set one', () => {
+  const opportunities = [opp('OPP-0001', { status: 'done', actuals: { effort: 1, completed_at: hoursAgo(2) } }), opp('OPP-0002')];
+  for (const level of ['guided', 'autopilot'] as const) {
+    const r = buildReport(input({ opportunities }), resolve({ level }, 'file'), HUMANS);
+    assert.deepEqual({ set: r.course.set, source: r.course.source, on: r.course.onCount, off: r.course.offCount }, { set: false, source: 'none', on: 0, off: 0 });
+    assert.match(r.course.hint!, /lodestar heading set/);
+    const section = renderReport([r]).split('**Heading**\n')[1]!.split('\n\n')[0]!;
+    assert.equal(section.split('\n').length, 1, 'one line');
+    assert.match(section, /^- No heading is set, so every ready item fits: set one with `lodestar heading set .*` or a `heading:` key in lodestar\.yaml$/);
+  }
+});
+
+test('report: open PR state follows the review gate (any request-changes blocks; comments do not count)', () => {
+  const head = 'abcdef1234567890';
+  const request = { pr: 7, author: 'builder-a', branch: 'b', opp: 'OPP-0001', at: hoursAgo(5) };
+  const rv = (reviewer: string, verdict: 'approve' | 'request-changes' | 'comment', h: number) => ({ pr: 7, sha: head, reviewer, verdict, blocking: verdict === 'request-changes' ? 1 : 0, at: hoursAgo(h), body: '' });
+  const state = (reviews: ReturnType<typeof rv>[]) =>
+    buildReport(input({ prs: [{ request, reviews, head }] }), resolve({ level: 'guided' }, 'file'), HUMANS).openPrs[0]!.state;
+  assert.equal(state([]), 'waiting for review');
+  assert.equal(state([rv('r1', 'request-changes', 3), rv('r2', 'approve', 2)]), 'changes requested');
+  assert.equal(state([rv('r1', 'approve', 3), rv('r2', 'comment', 2)]), 'approved, ready to merge');
+  assert.equal(state([rv('builder-a', 'approve', 2)]), 'waiting for review', 'the author cannot approve');
+  assert.equal(buildReport(input({ prs: [{ request, reviews: [], head: null }] }), resolve({ level: 'guided' }, 'file'), HUMANS).openPrs[0]!.state, 'head unknown');
+});
+
+test('report: renders one markdown log for several repos', () => {
+  const a = buildReport(input({ source: 'acme/one', opportunities: [opp('OPP-0001', { status: 'selected' })] }), resolve({ level: 'full' }, 'file'), HUMANS);
+  const b = buildReport(input({ source: 'acme/two', warnings: ['bus unreachable: x\nstack'] }), resolve({ level: 'guided' }, 'file'), HUMANS);
+  const md = renderReport([a, b]);
+  assert.match(md, /^# Morning log \(last 24 hours\)/);
+  assert.match(md, /0 shipped · 0 need you · 0 to watch · 2 projects/);
+  assert.match(md, /## acme\/one\nAutomation level: full \(publish: auto\)/);
+  assert.match(md, /- OPP-0001 Item OPP-0001 \(WSJF [\d.]+\)\n/);
+  assert.match(md, /_Warnings: bus unreachable: x_/);
+  assert.match(renderReport([a], { days: 7 }), /^# Weekly report \(last 7 days\)/);
+});
+
+test('report: channels get their own section, a planned one needs the human, a troubled one is watched once', () => {
+  const base = { purpose: 'News', owner: 'human', connected: true } as const;
+  const channels: NonNullable<WarInput['channels']> = [
+    { ...base, id: 'x-acme-tea', platform: 'x', handle: 'acmetea', status: 'live', health: { level: 'trouble', reasons: ['12 replies waiting, oldest 30h'] }, followers: 900, followersDelta: -14, repliesWaiting: 12, adapter: 'mock' },
+    { ...base, id: 'linkedin-acme-tea', platform: 'linkedin', handle: 'acme-tea', status: 'live', health: { level: 'ok', reasons: [] }, followers: 1840, followersDelta: 62, engagementRate: 0.041 },
+    { ...base, id: 'youtube-acme-tea', platform: 'youtube', status: 'planned', connected: false, health: { level: 'ok', reasons: [] } },
+  ];
+  const events = [{ id: 'e1', from: 'builder-a', theater: 'social' as const, severity: 'warning' as const, title: 'channel x-acme-tea: 12 replies waiting, oldest 30h', at: hoursAgo(2) }];
+  const r = buildReport(input({ channels, events }), resolve({ level: 'guided' }, 'file'), HUMANS, { days: 1 });
+  assert.equal(r.channels.length, 3);
+  assert.deepEqual(r.trouble.map((t) => t.title), ['channel x-acme-tea: 12 replies waiting, oldest 30h'], 'the event and the channel are one line, not two');
+  assert.ok(r.needsYou.some((n) => n.what.includes('youtube-acme-tea') && n.detail.includes('channels/youtube-acme-tea/launch-kit.md')));
+  const text = renderReport([r]);
+  assert.match(text, /\*\*Channels\*\*/);
+  assert.match(text, /x @acmetea \(x-acme-tea\): TROUBLE: 12 replies waiting.*900 followers \(-14 in 7 days\).*\(mock data\)/);
+  assert.match(text, /linkedin @acme-tea \(linkedin-acme-tea\): ok · 1840 followers \(\+62 in 7 days\), 4\.1% engagement/);
+  assert.match(text, /youtube \(youtube-acme-tea\): planned, waiting for sign-up/);
+  assert.doesNotMatch(renderReport([buildReport(input(), resolve({ level: 'guided' }, 'file'), HUMANS)]), /Channels/, 'no channels, no section');
+});
+
+test('report: human-led items carry due day, days left and owner; overdue items go under "to watch"', () => {
+  const r = buildReport(
+    input({
+      opportunities: [
+        opp('OPP-0002', { agent_mode: 'human-led', status: 'selected', title: 'Sign the terms', due: '2026-12-22', owner: 'counsel' }),
+        opp('OPP-0003', { agent_mode: 'human-led', status: 'selected', title: 'Book the venue' }),
+        opp('OPP-0004', { agent_mode: 'human-led', status: 'selected', title: 'Pick a name', owner: 'human' }),
+        opp('OPP-0006', { status: 'selected', due: '2026-12-12', owner: 'counsel' }),
+        opp('OPP-0007', { status: 'selected', due: '2026-12-13' }),
+        opp('OPP-0008', { status: 'done', due: '2026-12-01', actuals: { effort: 1, completed_at: '2026-12-02' } }),
+        opp('OPP-0009', { due: '2026-12-14' }),
+      ],
+    }),
+    resolve({ level: 'guided' }, 'file'),
+    HUMANS,
+  );
+  assert.deepEqual(r.needsYou, [
+    { what: 'OPP-0002 is yours (human-led)', detail: 'Sign the terms · due 2026-12-22 (in 8 days) · owner counsel' },
+    { what: 'OPP-0003 is yours (human-led)', detail: 'Book the venue · no due date' },
+    { what: 'OPP-0004 is yours (human-led)', detail: 'Pick a name · no due date · owner human' },
+  ]);
+  assert.deepEqual(r.trouble, [
+    { severity: 'warning', title: 'OPP-0006 is 2 days overdue (due 2026-12-12, owner counsel)' },
+    { severity: 'warning', title: 'OPP-0007 is 1 day overdue (due 2026-12-13)' },
+  ]);
+  assert.deepEqual(r.due.map((d) => [d.id, d.state]), [['OPP-0006', 'overdue'], ['OPP-0007', 'overdue'], ['OPP-0009', 'due-soon'], ['OPP-0002', 'on-track']], 'done items are not listed; due today is not overdue');
+  const md = renderReport([r]);
+  assert.match(md, /\*\*Due dates\*\*\n- OPP-0006 Item OPP-0006: due 2026-12-12 \(2 days overdue\), owner counsel\n- OPP-0007 Item OPP-0007: due 2026-12-13 \(1 day overdue\)\n- OPP-0009 Item OPP-0009: due 2026-12-14 \(today\)\n/);
+  assert.match(md, /- warning: OPP-0006 is 2 days overdue/);
+  const none = buildReport(input({ opportunities: [opp('OPP-0001')] }), resolve({ level: 'guided' }, 'file'), HUMANS);
+  assert.deepEqual(none.due, []);
+  assert.ok(!renderReport([none]).includes('Due dates'), 'no section without dated open items');
+});

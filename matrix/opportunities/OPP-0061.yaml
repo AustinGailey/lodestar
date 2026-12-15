@@ -1,0 +1,39 @@
+id: OPP-0061
+title: "LinkedIn adapter: read a company page's followers, engagement and last post"
+type: build
+pillar: golden-path
+theater: social
+status: done
+summary: "The human, in the project chat on 2026-12-15, asked to start real channels for a venture,
+  and chose LinkedIn first among three platforms. Channels (OPP-0056) shipped with only a mock
+  adapter, so a real page reads as not connected. Adds a built-in `linkedin` adapter that reads a
+  company page through LinkedIn's Community Management API: follower count, engagement rate and
+  impressions, and the time of the last post. It only reads. The access token comes from an
+  environment variable a human sets; the adapter never creates anything and never posts."
+source:
+  - chat:2026-12-15
+scores:
+  value: 7
+  time_criticality: 7
+  risk_reduction: 3
+  feasibility: 7
+  effort: 3
+rationale:
+  value: "Turns the first real channel from not connected into numbers in the morning log, for every project that has a LinkedIn page."
+  time_criticality: "The first venture's posts start in early January 2027."
+  risk_reduction: "A quiet or shrinking page is flagged instead of noticed late."
+  feasibility: "Three documented GET endpoints; no live token exists yet, so it is tested against recorded response shapes only."
+  effort: "One adapter module, registration, docs and tests."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "`adapter: { use: linkedin, organization: <id>, token_env: NAME }` in channels.yaml loads a built-in adapter; `lodestar validate` rejects a linkedin adapter with no organization or no token_env"
+  - "`read` returns followers, engagementRate, impressions and lastPostAt from LinkedIn's documented endpoints, sends the versioned headers, and leaves out any number the API did not give"
+  - "A missing token, an expired or refused token and a rate limit each give a plain one-line error that names the variable, never its value; one failed metric does not discard the others"
+  - "The adapter has no publish method and makes only GET requests to api.linkedin.com"
+  - "Tests cover the request shapes, the response parsing and each failure with a fake fetch; docs/channels.md says what a human must set up and that the adapter is untested against the live API until a token exists"
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/20
+  notes: Checked against LinkedIn's documentation only; the first live read happens when a human has created a LinkedIn app and token. Follower statistics no longer return a total, so followers come from networkSizes with no fallback.

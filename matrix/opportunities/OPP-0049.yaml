@@ -1,0 +1,37 @@
+id: OPP-0049
+title: Human decisions count only when GitHub signs them as the human
+type: build
+pillar: governance
+status: scored
+summary: "Bus identities are declared, not proven (decision 0002), so an agent that registers with
+  the human role can turn the automation dial, approve a plan or pass a post. That was acceptable
+  while agents only wrote code behind a review gate; at the higher automation levels it is the
+  weakest point in the system. Add a mode in which a human decision counts only when GitHub attests
+  it came from the human's account: a PR review, a PR or issue comment, or a commit to lodestar.yaml
+  on main by a login listed in the config. Bus records that claim a human role stay readable as
+  messages but stop passing checks in that mode."
+source:
+  - journey-simulation:2026-12-14 G11
+scores:
+  value: 8
+  time_criticality: 6
+  risk_reduction: 9
+  feasibility: 6
+  effort: 8
+rationale:
+  value: Makes "a human approved" mean a human approved, which every higher level relies on.
+  time_criticality: Should land before any project publishes or releases to real users on autopilot.
+  risk_reduction: Removes the one-command path to turning the dial or passing your own work.
+  feasibility: GitHub review and comment APIs are already used; mapping every human action needs design.
+  effort: Config, verification against GitHub, changes to each verdict, a decision record and tests.
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - lodestar.yaml can list the GitHub logins that count as the human and switch verified mode on
+  - In verified mode the plan, merge and publish checks and `autonomy set` accept a human decision
+    only when it is backed by a review, comment or commit from a listed login
+  - A bus identity registered as human with no GitHub evidence passes no check in verified mode, and
+    the refusal says why
+  - With verified mode off, behaviour is unchanged
+  - A decision record supersedes the identity limit stated in decision 0002, and docs/autonomy.md
+    describes both modes

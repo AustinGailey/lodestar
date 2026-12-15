@@ -1,0 +1,22 @@
+id: OPP-0021
+title: "Discovery: company docs connector (Confluence/Notion)"
+type: data-feed
+pillar: existing-systems
+milestone: P1
+status: scored
+summary: Pull existing docs and SOPs into the SoT for grounding and gap analysis.
+source:
+  - notes/p37-discovery
+scores:
+  value: 7
+  time_criticality: 4
+  risk_reduction: 4
+  feasibility: 6
+  effort: 5
+depends_on:
+  - OPP-0015
+  - OPP-0017
+agent_mode: agent+review
+acceptance:
+  - imports a space with provenance links
+  - flags stale or contradictory docs

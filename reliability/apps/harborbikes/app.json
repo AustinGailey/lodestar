@@ -1,0 +1,21 @@
+{
+ "name": "Harbor Bikes",
+ "adapter": "harborbikes",
+ "kind": "sample web app",
+ "url": "http://127.0.0.1:4701",
+ "source": "samples/harborbikes",
+ "slo": 99.0,
+ "owner": "sample",
+ "release": {
+  "critical": [
+   "j.book-a-bike",
+   "j.confirmation-queued",
+   "j.no-double-booking",
+   "site.up"
+  ],
+  "note": "Publish only through `lodestar release harborbikes --who <you> --note <line> -- <deploy command>`: it takes the lock, runs these journeys, and refuses on red."
+ },
+ "paths": {
+  "map": "MAP.md"
+ }
+}

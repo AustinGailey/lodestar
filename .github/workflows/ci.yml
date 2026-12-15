@@ -1,0 +1,40 @@
+name: ci
+
+# Runs `npm run check` (typecheck, tests, matrix validation) and the reliability tests (stdlib Python) on every PR
+# and on pushes to main.
+# Unlike review-gate, this checks out and runs the PR's own code, so it uses `pull_request`
+# (read-only token, no secrets) and never `pull_request_target`.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+
+  reliability:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m unittest discover -s reliability/tests

@@ -1,0 +1,37 @@
+id: OPP-0043
+title: "Release gate for real apps: external registration, command checks, verify and automatic rollback"
+type: build
+pillar: security-stability
+status: done
+summary: "Journey simulation gap G1 (critical): the release gate only knows the two sample apps in
+  reliability/apps, so a project run with Lodestar cannot put its own releases behind it, and the
+  gate stops at 'publish command exited 0' with no health check or rollback afterwards. The human
+  on 2026-12-14, in the project chat, about the gap list: \"fix these\". Lets an app register from
+  its own repository (no adapter code needed for checks that are a command), and teaches
+  `lodestar release` to verify the release after publishing and roll it back automatically when
+  verification fails."
+source:
+  - chat:2026-12-14
+  - journey simulation gap G1
+scores:
+  value: 8
+  time_criticality: 8
+  risk_reduction: 8
+  feasibility: 8
+  effort: 3
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "an app registered in a directory outside reliability/apps (LODESTAR_APPS_PATH) is listed, validated, run and released like a built-in one"
+  - "a registry check with fn `command` runs a command in the app's source directory and passes only on exit 0, with no adapter file"
+  - "`release --verify CMD --rollback CMD` runs verify after a successful publish; on failure it runs rollback, records `rolled-back` (or `rollback-failed`) in the releases table and changelog, and exits non-zero"
+  - "tests cover external registration, the command check, verify pass, verify fail with rollback, and rollback failure"
+  - "reliability/docs/adding-an-app.md and docs/autonomy.md describe the path for a real app without naming any private project"
+actuals:
+  effort: 3
+  completed_at: '2026-12-14'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/11
+  notes: "LODESTAR_APPS_PATH registers apps from their own repo; built-in `command` runner; release
+    --verify/--rollback with exit 0 published, 2 refused, 3 rolled back, 4 rollback failed (still
+    live, shown under Needs you). Decision 0012. Not done, filed as OPP-0057: verify on the
+    GO/--done path, timeouts for publish/verify/rollback commands."

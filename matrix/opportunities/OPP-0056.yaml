@@ -1,0 +1,45 @@
+id: OPP-0056
+title: "Channels: create and monitor social channels for any project"
+type: build
+pillar: golden-path
+theater: social
+status: done
+summary: "The human, in the project chat on 2026-12-14: \"fan agents to build the ability to create
+  and monitor new social media channels\". Lodestar can queue and gate posts, but it has no idea
+  which channels a project has, cannot prepare a new one, and cannot tell whether a channel is
+  healthy. Adds a channel registry per project (platform, handle, purpose, owner, status), a
+  guided `channels new` flow that prepares a launch kit (handle options, bio, branding assets
+  checklist, first-week content plan) and leaves the human one short step (sign up, authorize),
+  and monitoring (followers, engagement, mentions, replies waiting, post health) that feeds
+  `lodestar report` and the War Table. Platforms sit behind one adapter interface, shared with the
+  publishing pipeline (OPP-0042). Agents never create or connect real accounts: everything ships
+  with a mock adapter for demos and tests; a real channel reads as not connected until a human connects it."
+source:
+  - chat:2026-12-14
+scores:
+  value: 8
+  time_criticality: 7
+  risk_reduction: 4
+  feasibility: 8
+  effort: 8
+rationale:
+  value: "Every venture needs channels; today each one is set up and watched by hand, outside Lodestar."
+  time_criticality: "The first public posts are dated early January 2027, and the publishing pipeline lands now."
+  risk_reduction: "A dead or unanswered channel is visible in the morning log instead of being found by a customer."
+  feasibility: "Follows patterns already in the repo: a yaml file on main, immutable records on the bus, adapters like OPP-0042's."
+  effort: "Registry, launch kit, monitoring, adapters, report and War Table wiring, docs, a decision record and tests."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "`channels.yaml` is a validated registry (id, platform, handle, purpose, owner, status planned/ready/live/paused/retired); `lodestar channels list|add|set` read and change it, and `lodestar validate` checks it"
+  - "`lodestar channels new` writes a launch kit for a planned channel: handle options within the platform's rules, bio drafts within its limits, a branding assets checklist, a first-week content plan, and the short list of steps only a human can do"
+  - "`lodestar channels check` reads each live channel through its adapter and records a snapshot on the bus (followers, engagement, mentions, replies waiting, last post); health rules turn snapshots into ok, watch or trouble with a plain reason"
+  - "One adapter interface serves reading and posting: an adapter may implement `read`, `publish` or both; a mock adapter ships for demos and tests, a channel with no adapter reads as not connected (numbers are never made up), and no adapter creates an account or stores a credential"
+  - "`lodestar report` shows a channels section and puts trouble under needs you or to watch; the War Table snapshot carries the channels and their health"
+  - "Nothing in this change creates, connects or posts to a real account; credentials are only ever named as environment variables"
+  - "docs/channels.md, a decision record and tests cover the registry, the kit, the health rules and the adapters"
+actuals:
+  effort: 8
+  completed_at: '2026-12-14'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/13
+  notes: Built by four agents in parallel against one shared contract (src/channels/types.ts). No real adapter ships; each project writes its own module once a human has an account and credentials. Some platform limits are from memory and marked to confirm at sign-up. OPP-0042's posting adapter and this one still need to become one type when both are on main.

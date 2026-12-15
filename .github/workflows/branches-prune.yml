@@ -1,0 +1,43 @@
+name: branches-prune
+
+# Once a week, deletes branches whose pull request has merged: sessions that open a branch often
+# cannot delete it, so they pile up. It never deletes the default branch, the lodestar-bus, a
+# protected branch, a branch with an open PR, one a claim on the bus names, or one that has moved
+# since its PR merged. Runs only main's own code, never PR code.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List what would be deleted, delete nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: branches-prune
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    # workflow_dispatch can pick any branch; only main's code may delete branches.
+    # Opt-in: set the repository variable LODESTAR_AUTOMATION=on (claims are read from the lodestar-bus branch).
+    if: github.ref == 'refs/heads/main' && vars.LODESTAR_AUTOMATION == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Delete merged branches
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx lodestar branches prune ${{ inputs.dry_run && '--dry-run' || '' }}

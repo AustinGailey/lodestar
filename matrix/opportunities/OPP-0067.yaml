@@ -1,0 +1,25 @@
+id: OPP-0067
+title: Fix the flaky quick test in test/quick-prune.test.ts
+type: build
+pillar: golden-path
+status: done
+summary: "One-off ask, registered with `lodestar quick`: Fix the flaky quick
+  test in test/quick-prune.test.ts"
+source:
+  - quick:builder-a6a6
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - Fix the flaky quick test in test/quick-prune.test.ts
+actuals:
+  effort: 1
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/25
+  notes: Not a race. The test read the agent identity in its own process, so it failed every time the suite ran with LODESTAR_AGENT set (as agent sessions do) and passed every time without it. Reproduced 1 of 1 with the variable, 0 of 18 without.

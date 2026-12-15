@@ -1,0 +1,25 @@
+id: OPP-0018
+title: "Discovery: version-control read-only connector (GitHub first)"
+type: data-feed
+pillar: existing-systems
+milestone: P1
+status: scored
+summary: "First Discovery feed: repos, languages, CI, CODEOWNERS, deploy configs into the SoT. GitHub first,
+  behind an interface any version control tool can implement (decision 0004)."
+source:
+  - notes/p37-discovery
+  - docs/decisions/0004
+scores:
+  value: 8
+  time_criticality: 5
+  risk_reduction: 4
+  feasibility: 8
+  effort: 5
+depends_on:
+  - OPP-0015
+  - OPP-0017
+agent_mode: autonomous
+acceptance:
+  - inventories an org read-only
+  - writes Systems and Connections records
+  - GitHub sits behind a version-control interface; adding another tool needs no Discovery changes

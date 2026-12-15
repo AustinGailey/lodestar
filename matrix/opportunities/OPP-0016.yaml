@@ -1,0 +1,23 @@
+id: OPP-0016
+title: Credential vault and audit log
+type: build
+pillar: governance
+milestone: P0
+status: scored
+summary: Discovery starts by asking for user creds and network access. Least-privilege scopes,
+  secret storage and an append-only audit of every agent action must exist first.
+source:
+  - notes/p37-discovery
+  - notes/p35-north-star
+scores:
+  value: 9
+  time_criticality: 6
+  risk_reduction: 9
+  feasibility: 6
+  effort: 8
+depends_on:
+  - OPP-0015
+agent_mode: agent+review
+acceptance:
+  - no plaintext secrets at rest
+  - every connector call is audit-logged with agent id and scope

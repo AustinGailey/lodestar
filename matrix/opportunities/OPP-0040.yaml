@@ -1,0 +1,38 @@
+id: OPP-0040
+title: "Due dates and owners on items, with a countdown and slippage flags (lodestar due)"
+type: build
+pillar: risks-opportunities
+status: done
+summary: "The human, in the project chat on 2026-12-14, about the gaps a simulated walk-through
+  found: \"fix these\". One gap: a project had a public launch date, but the human-led items that
+  must finish before it had no dates and no owner, and agents cannot pick those up, so nothing
+  would ever say they were late. Adds an optional `due` day and `owner` to every item, dated
+  `milestones` in lodestar.yaml, a `lodestar due` countdown, and slippage flags in the report and
+  on the War Table. The dates themselves stay a human's call."
+source:
+  - chat:2026-12-14
+scores:
+  value: 8
+  time_criticality: 9
+  risk_reduction: 8
+  feasibility: 9
+  effort: 3
+rationale:
+  value: "Human-led work is the one kind agents cannot move; a date and an owner is how it gets watched."
+  time_criticality: "The first project on Lodestar launches in three weeks with undated blockers."
+  risk_reduction: "A slipped or undated blocker shows in every morning log instead of being found at launch."
+  effort: "Two optional fields, one pure module, and three read-only surfaces."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "items accept an optional `due` (YYYY-MM-DD, a real date) and `owner`; old files still validate"
+  - "lodestar.yaml accepts `milestones` (name to date); `lodestar validate` rejects a bad one"
+  - "`lodestar due` prints the countdown: milestones, items by due day with owner and days left, overdue and undated human-led items; `--json` emits the same; `--check` exits 1 when anything is overdue or an item is due after its milestone"
+  - "the report lists overdue items and undated human-led items under needs-you or to-watch, and shows due day and owner on human-led items"
+  - "the War Table snapshot carries due and owner on items and raises overdue items in needs-you"
+  - "tests cover day arithmetic, states, milestones, the report and the snapshot; docs explain the fields"
+actuals:
+  effort: 3
+  completed_at: '2026-12-14'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/10
+  notes: "As sized. The pure due module made the three surfaces small; `due --check` had to share the --check flag with `autonomy set`."

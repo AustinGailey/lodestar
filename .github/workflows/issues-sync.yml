@@ -1,0 +1,39 @@
+name: issues-sync
+
+# Mirrors the matrix to GitHub Issues (one-way; the matrix is canonical) whenever it changes on
+# main. Runs only main's own code, never PR code.
+
+on:
+  push:
+    branches: [main]
+    paths: ['matrix/**', 'src/**', 'package*.json', '.github/workflows/issues-sync.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: issues-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    # workflow_dispatch can pick any branch; only main's code may write issues.
+    # Opt-in: set the repository variable LODESTAR_AUTOMATION=on to let this create and close issues.
+    if: github.ref == 'refs/heads/main' && vars.LODESTAR_AUTOMATION == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Sync issues
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx lodestar issues sync

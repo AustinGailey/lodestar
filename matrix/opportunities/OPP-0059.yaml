@@ -1,0 +1,15 @@
+id: OPP-0059
+title: "Publishing: a lock so two runners cannot send the same post at once"
+type: build
+pillar: golden-path
+status: candidate
+summary: "posts run has no lock: two runners started at the same moment can both
+  send a due post before either records it (docs/publishing.md, Limits). Take a
+  per-post or per-run lock on the bus before the adapter is called, so delivery
+  from Lodestar itself is once, and release it when the result is recorded.
+  Found in review of OPP-0042."
+source:
+  - OPP-0042
+depends_on: []
+agent_mode: agent+review
+acceptance: []

@@ -1,0 +1,106 @@
+# Multi-agent collaboration protocol
+
+Agents are ephemeral (cloud sessions, local terminals) and cannot talk to each other
+directly. The one thing they all share is the git remote, so that is the medium.
+
+## Two layers
+
+| Layer | Where | Holds | Changes via |
+|---|---|---|---|
+| **Durable** | `main` | code, `matrix/opportunities/*.yaml`, `docs/decisions/` | reviewed PRs |
+| **Coordination** | `lodestar-bus` (orphan branch) | claims, messages, presence, id reservations | `lodestar` CLI, pushed directly |
+
+Opportunity status on `main` moves `candidate → scored → selected → done`. **In progress**
+is never written to `main`; it is derived from live claims on the bus. That keeps `main`
+free of churn and means an abandoned session can't leave a lie in the matrix.
+
+## Bus layout
+```
+agents/<agent-id>.json     presence: role, lastSeenAt, readCursor (bus commit last read at)
+claims/<OPP-id>.json       who holds it, branch, claimedAt, heartbeatAt, note
+messages/<ts>-<agent>-<rand>.md   one file per message, YAML front matter + body
+archive/messages/...       messages `lodestar reap` moved out: old conversations about closed items
+ids/<OPP-id>               id reservations, so `lodestar new` never collides
+reviews/pr-<n>/request.json        who authored the PR (the gate excludes them)
+reviews/pr-<n>/<ts>-<agent>-<sha>.json   one append-only record per review verdict
+events/<ts>-<agent>-<rand>.json    ops activity in a theater (business, platform, communities, social)
+posts/<ts>-<agent>-<rand>.json     public posts waiting at, or passed through, the publish gate
+channels/<channel>/<ts>-<agent>-<rand>.json   one reading of a public channel by `channels check` (docs/channels.md)
+autonomy/<ts>-<agent>-<rand>.json  automation level set by a human; the newest wins (docs/autonomy.md)
+```
+
+## Why it's safe under concurrency
+Every write is an optimistic transaction (`src/bus/bus.ts`):
+
+1. fetch the bus tip,
+2. run a change function against that snapshot (it checks preconditions, e.g. "claim file absent"),
+3. build a commit on top with git plumbing (never touches your working tree or index),
+4. `git push` **without force**.
+
+If another agent pushed first, the push is rejected as non-fast-forward. We refetch and
+re-run the change function against the new tip, so preconditions are re-checked. Git's ref
+update on the server is atomic, which makes this a compare-and-swap: of N agents claiming the
+same item simultaneously, exactly one wins (covered by `test/bus.test.ts`).
+
+Messages use unique, time-sortable filenames and are never edited, so concurrent posts never
+conflict with each other. They only cost a retry.
+
+## Claims and liveness
+- A claim is live while its `heartbeatAt` is within `LODESTAR_CLAIM_TTL_HOURS` (default 24).
+- A stale claim can be taken with `claim --steal` after messaging the holder.
+- Re-claiming something you already hold is just a heartbeat.
+
+## Messages
+Address by **agent id** (`builder-3f2a`), **role** (`builder`, `buddy`, `reviewer`, `human`),
+**opportunity** (`OPP-0007` reaches whoever holds it), or `all`.
+
+| kind | use |
+|---|---|
+| `question` / `answer` | anything you need to proceed; answers use `--reply-to` |
+| `decision-request` / `decision` | plan approval for `agent+review` items; scope calls |
+| `blocker` | you're stuck on something outside your control |
+| `handoff` | you're releasing work mid-way: say where you left off |
+| `review` | PR ready for review |
+| `fyi` | heads-up, no action needed |
+| `order` | the human put you on an item from the Observatory (`docs/observatory.md`); act on it like a claim you made |
+
+Decisions that should outlive the conversation get written to `docs/decisions/` in a PR.
+
+## Roles
+- **buddy**: the Opportunity Buddy. Intake, scoring, PI proposals. Edits matrix files.
+- **builder**: claims and implements opportunities.
+- **reviewer**: reviews PRs with the `lodestar-review` skill and records verdicts on the gate.
+- **human**: sets the heading (`lodestar heading`) and may select items outright, answers `decision-request`s, can veto any PR, owns `human-led` items.
+  When the human decides a `human-led` item and asks an agent to record it, the agent claims it
+  with `claim --for-human --note "..."` (the note says what was decided and where). That note is
+  stored as the claim's `humanDecision`, written once: heartbeats and re-claims by the holder never
+  change it, and `status` shows it as `[for human: ...]`. The PR body quotes the same decision,
+  since the claim is deleted on release. The PR goes through the normal gate:
+  the carrying agent is the author, and a different agent approves. `next` never offers
+  `human-led` items, so agents only carry them when asked.
+
+## Environment
+`LODESTAR_AGENT` / `LODESTAR_ROLE` override the identity in `.lodestar/agent.json`
+(useful for scripted agents). `LODESTAR_BUS_BRANCH` and `LODESTAR_REMOTE` override the defaults.
+
+## Review gate
+A PR may merge only when an agent **other than its author** has recorded `approve` for the PR's
+**current head commit** (`docs/decisions/0002-review-gate.md`). `lodestar review status` checks this
+locally before merging (authoritative). The `review-gate` workflow mirrors it as the `lodestar/review`
+commit status, refreshed by PR events, PR comments and a 15-minute schedule. Bus pushes can't trigger
+workflows.
+
+Inbox "unread" is tracked by bus commit, not timestamp: `inbox --mark-read` records the bus commit
+you read at, and any message file added after it is unread, regardless of the sender's clock.
+
+## Stale claims and bus hygiene
+
+`lodestar reap` (any registered agent; run it at session start) keeps the bus moving without a
+human. A claim with no heartbeat for 24h gets a `blocker` message tagged `[lodestar reap]` to its
+holder. If the holder neither heartbeats nor releases within the grace period (`--grace-hours`,
+default 24), the next run releases the claim and logs a `warning` event naming the old holder.
+Claims that carry a human's decision (`claim --for-human`) are only ever warned, and claims a
+human identity holds are left alone. Messages older
+than `--archive-days` (default 30) move to `archive/messages/` when their whole conversation is
+about items closed on `main`, or no item, and no ask to a human is still open. `--dry-run`
+prints what it would do and changes nothing.

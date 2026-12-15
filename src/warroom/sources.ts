@@ -1,0 +1,237 @@
+/** Reads the real world: the matrix on this checkout, the bus, open PRs and the reliability platform. */
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { promisify } from 'node:util';
+import { git } from '../git.ts';
+import { fetchBus, type BusView } from '../bus/bus.ts';
+import type { Agent, AgentRecord } from '../bus/agents.ts';
+import type { Claim } from '../bus/claims.ts';
+import { parseMessage, type Message } from '../bus/messages.ts';
+import { listEvents } from '../bus/events.ts';
+import { listPosts } from '../bus/posts.ts';
+import { channelViews, listSnapshots } from '../channels/monitor.ts';
+import { loadChannels } from '../channels/registry.ts';
+import { loadMatrix } from '../matrix/load.ts';
+import { listReviews, readRequest } from '../review/review.ts';
+import { openPulls } from '../review/github.ts';
+import { loadPortfolio, loadProjectConfig } from './project.ts';
+import type { AppStatus, PrState, WarInput } from './types.ts';
+
+const run = promisify(execFile);
+
+/** owner/name of the origin remote, if it is on GitHub. */
+export function githubSlug(repo: string): string | null {
+  if (process.env.GITHUB_REPOSITORY) return process.env.GITHUB_REPOSITORY;
+  try {
+    const url = git(repo, ['remote', 'get-url', process.env.LODESTAR_REMOTE ?? 'origin']);
+    const m = /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url);
+    return m ? m[1]! : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read every file under `dir`, keeping the records `ok` accepts. A file that doesn't parse or has
+ * the wrong shape is skipped with a warning: one hand-edited bus file must not blind the Observatory.
+ */
+function tolerant<T>(view: BusView, dir: string, parse: (path: string, text: string) => T, ok: (x: T) => boolean, warnings: string[]): T[] {
+  const out: T[] = [];
+  let bad = 0;
+  for (const path of view.list(dir)) {
+    try {
+      const x = parse(path, view.read(path) ?? '');
+      if (x && ok(x)) out.push(x);
+      else bad++;
+    } catch {
+      bad++;
+    }
+  }
+  if (bad) warnings.push(`${bad} malformed record(s) under ${dir}/ skipped`);
+  return out;
+}
+
+const json = <T>(_: string, text: string) => JSON.parse(text) as T;
+const str = (x: unknown) => typeof x === 'string';
+
+function safeMessages(view: BusView, warnings: string[]): Message[] {
+  return tolerant(view, 'messages', parseMessage, (m) => str(m.from) && str(m.at) && str(m.body) && str(m.kind) && Array.isArray(m.to) && m.to.every(str), warnings).sort(
+    (a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id),
+  );
+}
+
+/** Head commit of every refs/pull/N/head on the remote, in one call. */
+function pullHeads(repo: string): Map<number, string> {
+  const out = new Map<number, string>();
+  try {
+    const text = git(repo, ['ls-remote', process.env.LODESTAR_REMOTE ?? 'origin', 'refs/pull/*/head']);
+    for (const line of text.split('\n')) {
+      const m = /^([0-9a-f]{40})\trefs\/pull\/(\d+)\/head$/.exec(line);
+      if (m) out.set(Number(m[2]), m[1]!);
+    }
+  } catch {
+    // offline: heads stay unknown and the gate shows "pending"
+  }
+  return out;
+}
+
+async function readPrs(repo: string, view: BusView, doneOpps: Set<string>, warnings: string[]): Promise<PrState[]> {
+  const numbers = [...new Set(view.list('reviews').map((p) => Number(/^reviews\/pr-(\d+)\//.exec(p)?.[1])).filter(Number.isInteger))];
+  if (!numbers.length) return [];
+  const heads = pullHeads(repo);
+  // With a token we know exactly which PRs are open; without one, drop PRs whose item is done.
+  let open: Set<number> | null = null;
+  const token = process.env.GITHUB_TOKEN;
+  const slug = githubSlug(repo);
+  if (token && slug) {
+    try {
+      open = new Set((await openPulls(token, slug)).map((p) => p.number));
+    } catch (e) {
+      warnings.push(`could not list open PRs: ${(e as Error).message.slice(0, 120)}`);
+    }
+  }
+  const out: PrState[] = [];
+  for (const pr of numbers.sort((a, b) => a - b)) {
+    try {
+      const request = readRequest(view, pr);
+      if (!request) continue;
+      if (open ? !open.has(pr) : request.opp && doneOpps.has(request.opp)) continue;
+      const reviews = listReviews(view, pr).filter((r) => r && str(r.sha) && str(r.reviewer) && str(r.verdict) && str(r.at));
+      out.push({ request, reviews, head: heads.get(pr) ?? null });
+    } catch {
+      warnings.push(`review records for PR #${pr} are malformed; skipped`);
+    }
+  }
+  return out;
+}
+
+interface AppJson {
+  name?: string;
+  release?: { critical?: string[]; command?: string[] };
+}
+
+export const reliabilityDir = (repo: string) => join(repo, 'reliability');
+
+export function appConfig(repo: string, app: string): AppJson | null {
+  const file = join(reliabilityDir(repo), 'apps', app, 'app.json');
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(app) || !existsSync(file)) return null;
+  return JSON.parse(readFileSync(file, 'utf8')) as AppJson;
+}
+
+let appsCache: { at: number; apps: AppStatus[] } | null = null;
+
+/** Reliability apps via the platform's own CLI (Python). Cached briefly: it starts a process. */
+export async function readApps(repo: string, warnings: string[], { maxAgeMs = 20_000 } = {}): Promise<AppStatus[]> {
+  if (appsCache && Date.now() - appsCache.at < maxAgeMs) return appsCache.apps;
+  const dir = reliabilityDir(repo);
+  const cli = join(dir, 'bin', 'lodestar');
+  if (!existsSync(cli)) return [];
+  type Health = {
+    app: string;
+    name: string;
+    counts: AppStatus['counts'];
+    slo: { all?: number; target?: number } | null;
+    journeys: { id: string; title: string; status: string; missing: string[]; failures: { summary?: string }[] }[];
+  };
+  let health: Health[];
+  try {
+    const { stdout } = await run('python3', [cli, 'health', 'all', '--json'], { cwd: dir, maxBuffer: 64 * 1024 * 1024, timeout: 30_000 });
+    health = JSON.parse(stdout) as Health[];
+  } catch (e) {
+    warnings.push(`reliability platform unavailable: ${(e as Error).message.split('\n')[0]}`);
+    return [];
+  }
+  const apps: AppStatus[] = [];
+  for (const h of health) {
+    const cfg = appConfig(repo, h.app) ?? {};
+    const critical = new Set(cfg.release?.critical ?? []);
+    let status: { last?: { at: string; verdict: string; version?: string; who?: string } | null; lockedBy?: string } = {};
+    try {
+      const { stdout } = await run('python3', [cli, 'release', h.app, '--status'], { cwd: dir, timeout: 15_000 });
+      status = JSON.parse(stdout);
+    } catch {
+      // no release history is fine
+    }
+    apps.push({
+      app: h.app,
+      name: h.name,
+      slo: h.slo?.all ?? null,
+      target: h.slo?.target ?? null,
+      counts: h.counts,
+      blocking: h.journeys
+        .filter((j) => critical.has(j.id) && (j.status === 'red' || j.status === 'grey'))
+        .map((j) => ({
+          id: j.id,
+          title: j.title,
+          status: j.status,
+          why: j.failures[0]?.summary ?? (j.missing.length ? `never ran: ${j.missing.join(', ')}` : 'not green'),
+        })),
+      lastRelease: status.last ? { at: status.last.at, verdict: status.last.verdict, version: status.last.version ?? null, who: status.last.who ?? null } : null,
+      lockedBy: status.lockedBy ?? null,
+      canShip: Array.isArray(cfg.release?.command) && cfg.release!.command!.length > 0,
+    });
+  }
+  appsCache = { at: Date.now(), apps };
+  return apps;
+}
+
+export function invalidateApps() {
+  appsCache = null;
+}
+
+export async function readLive(repo: string, me: Agent | null, { reliability = true, portfolio }: { reliability?: boolean; portfolio?: string } = {}): Promise<WarInput> {
+  const warnings: string[] = [];
+  const project = loadProjectConfig(repo, warnings);
+  const slug = githubSlug(repo);
+  const { opportunities, errors } = loadMatrix(repo);
+  if (errors.length) warnings.push(`matrix has ${errors.length} invalid file(s); run \`lodestar validate\``);
+  let view: BusView | null = null;
+  try {
+    view = fetchBus(repo);
+  } catch (e) {
+    warnings.push(`bus unreachable: ${(e as Error).message.split('\n')[0]}`);
+  }
+  const registry = loadChannels(repo);
+  for (const e of registry.errors) warnings.push(e);
+  const now = Date.now();
+  const done = new Set(opportunities.filter((o) => o.status === 'done' || o.status === 'rejected').map((o) => o.id));
+  return {
+    mode: 'live',
+    source: slug ?? basename(repo),
+    project,
+    projectName: slug?.split('/')[1] ?? basename(repo),
+    portfolio: loadPortfolio(portfolio ?? process.env.LODESTAR_PORTFOLIO, warnings),
+    now,
+    me,
+    opportunities,
+    agents: view ? tolerant(view, 'agents', json<AgentRecord>, (a) => str(a.id) && str(a.role) && str(a.lastSeenAt), warnings) : [],
+    claims: view ? tolerant(view, 'claims', json<Claim>, (c) => str(c.opp) && str(c.agent) && str(c.heartbeatAt) && str(c.claimedAt), warnings) : [],
+    messages: view ? safeMessages(view, warnings) : [],
+    events: view ? listEvents(view) : [],
+    posts: view ? listPosts(view) : [],
+    channels: channelViews(registry.channels, view ? listSnapshots(view) : [], now),
+    prs: view ? await readPrs(repo, view, done, warnings) : [],
+    apps: reliability ? await readApps(repo, warnings) : [],
+    warnings,
+  };
+}
+
+/** Cheap change detector for polling: the bus tip plus the matrix files' names and sizes. */
+export function fingerprint(repo: string): string {
+  let tip = '';
+  try {
+    tip = fetchBus(repo).commit ?? '';
+  } catch {
+    // keep polling
+  }
+  const dir = join(repo, 'matrix', 'opportunities');
+  const files = existsSync(dir) ? readdirSync(dir).map((f) => `${f}:${readFileSync(join(dir, f)).length}`).join(',') : '';
+  let head = '';
+  try {
+    head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
+  } catch {
+    // not fatal
+  }
+  return `${tip}|${head}|${files}`;
+}

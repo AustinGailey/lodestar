@@ -1,0 +1,15 @@
+id: OPP-0055
+title: "lodestar due --check: fail a milestone that has passed with open or
+  undated items"
+type: build
+pillar: risks-opportunities
+status: candidate
+summary: Review of OPP-0040 found that a dated milestone whose day has passed
+  does not fail lodestar due --check when its open items have no due date. The
+  countdown prints it as overdue but exits 0. A passed milestone with any open
+  item should be a date problem.
+source:
+  - OPP-0040
+depends_on: []
+agent_mode: autonomous
+acceptance: []

@@ -1,0 +1,14 @@
+id: OPP-0030
+title: Project plan before touching infrastructure
+type: build
+pillar: governance
+status: candidate
+summary: "The human, in chat 2026-10-03: \"We are a bit away from AWS just yet.  We need a robust
+  project plan before we start touching infrastructure.\" (Agent's bookkeeping: OPP-0019
+  depends on this item; see docs/decisions/0004.)"
+source:
+  - chat:2026-10-03
+depends_on:
+  - OPP-0029
+agent_mode: agent+review
+acceptance: []

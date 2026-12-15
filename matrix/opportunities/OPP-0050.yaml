@@ -1,0 +1,37 @@
+id: OPP-0050
+title: Spend line per project in the report and a weekly cap that pauses pickup
+type: build
+pillar: governance
+status: scored
+summary: Nothing shows what the agents cost. The report has no spend line and no agent run respects
+  a budget, so a project on autopilot can spend without limit and the human cannot compare cost with
+  what shipped. Add `lodestar spend record` so a session, or the dispatcher, logs what a run cost to
+  the bus; show a spend line per project in the morning log and the weekly report, with cost per
+  shipped item; and add an optional weekly cap in lodestar.yaml. When the cap is reached `next` and
+  `claim` stop offering new work and say why, work in progress is left alone, and a human can lift
+  the pause.
+source:
+  - journey-simulation:2026-12-14 G12
+scores:
+  value: 7
+  time_criticality: 6
+  risk_reduction: 7
+  feasibility: 6
+  effort: 5
+rationale:
+  value: Puts cost beside output, which the owner needs to steer several projects.
+  time_criticality: Autopilot runs are already scheduled and unmetered.
+  risk_reduction: A cap is the only brake on a runaway loop of agent runs.
+  feasibility: Recording and the cap are simple; sessions must report their own cost, which is on trust.
+  effort: Bus record, report line, cap check in next and claim, docs and tests.
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "`lodestar spend record --amount N --unit <usd|tokens> [--opp OPP-XXXX]` writes a spend record
+    to the bus"
+  - "`lodestar report` shows spend for the period per project and cost per shipped item"
+  - lodestar.yaml accepts an optional weekly cap; when the week's spend reaches it, `next` prints
+    that pickup is paused and `claim` refuses new self-claims
+  - Claims already held, reviews and merges continue while paused
+  - Only a human identity can raise the cap or lift the pause, and the report says when a project is
+    paused

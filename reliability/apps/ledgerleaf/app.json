@@ -1,0 +1,20 @@
+{
+ "name": "Ledgerleaf",
+ "adapter": "ledgerleaf",
+ "kind": "sample web app",
+ "url": "http://127.0.0.1:4702",
+ "source": "samples/ledgerleaf",
+ "slo": 99.0,
+ "owner": "sample",
+ "release": {
+  "critical": [
+   "j.invoice-total",
+   "j.send-invoice",
+   "site.up"
+  ],
+  "note": "The export journeys are daily, not release-critical: a stalled worker shows red on the dashboard and in Needs you, and does not block a publish."
+ },
+ "paths": {
+  "map": "MAP.md"
+ }
+}

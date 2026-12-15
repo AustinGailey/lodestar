@@ -1,0 +1,36 @@
+id: OPP-0032
+title: "Reliability platform v1: prove every app's journeys work on the real path"
+type: build
+pillar: security-stability
+status: done
+summary: A registry of journeys (trigger, expected chain, where the result shows) for each app it watches,
+  checked three ways (static wiring, real-path journeys, synthetic probes), with a results store, health
+  dashboard, report-broken intake and a release gate. Lives in reliability/ (decision 0006). This public
+  copy watches two fictional sample apps in reliability/samples/.
+source:
+  - chat:2026-10-21
+scores:
+  value: 8
+  time_criticality: 8
+  risk_reduction: 9
+  feasibility: 9
+  effort: 13
+rationale:
+  value: "the human found 'a bunch of functions that don't fully work'; this is the shared definition of working"
+  time_criticality: "the apps are in daily use and several agent sessions publish the same app at once"
+  risk_reduction: "the release gate refuses a publish that turns a critical journey red; the lane stops two publishers colliding"
+  feasibility: "stdlib Python; no services"
+  effort: "registry, three check kinds, adapters, dashboard, gate, first audit and fixes"
+depends_on: []
+agent_mode: human-led
+acceptance:
+  - reliability/ holds the registry format, the core (store, health, gate, intake) and one adapter per app
+  - real-path journeys run the app's real server code on a staging data dir, with no fake of the server
+  - red/green per journey is reported (reliability/bin/lodestar report <app>)
+  - reliability/tests pass (python3 -m unittest discover -s reliability/tests)
+actuals:
+  effort: 13
+  completed_at: 2026-10-21
+  notes: "Built in a Claude Code session on the human's machine, then moved here at his request. Python is an
+    exception to decision 0005; see 0006. The adapters and registries for the private apps it was first
+    built for are not in this copy; the sample apps and their adapters replace them."

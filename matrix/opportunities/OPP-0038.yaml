@@ -1,0 +1,28 @@
+id: OPP-0038
+title: "Run the Lodestar repo itself on autopilot"
+type: build
+pillar: governance
+status: done
+summary: "Decision by the human on 2026-12-14, in the project chat on a decision card: \"Approve,
+  and autopilot Lodestar\" (\"I build it now, and move the Lodestar repo to autopilot so future
+  plans are approved by a reviewer agent instead of waiting for you\"). This repo had no
+  lodestar.yaml, so it ran at the default level, guided. Adds lodestar.yaml at autopilot: agents
+  pick work, a reviewer agent approves plans, reviewed PRs merge, releases go through the release
+  gate, and posts wait out a hold window a human can use to stop them."
+source:
+  - chat:2026-12-14
+scores:
+  value: 6
+  time_criticality: 7
+  risk_reduction: 2
+  feasibility: 10
+  effort: 1
+depends_on: []
+agent_mode: human-led
+acceptance:
+  - "lodestar.yaml sets autopilot; `lodestar autonomy` reports it"
+actuals:
+  effort: 1
+  completed_at: '2026-12-14'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/6
+  notes: Recorded for the human with --for-human; the decision is quoted in the PR.

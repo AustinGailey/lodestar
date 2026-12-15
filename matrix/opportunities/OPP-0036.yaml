@@ -1,0 +1,37 @@
+id: OPP-0036
+title: "The log: morning and weekly reports across one or more repos (lodestar report)"
+type: build
+pillar: governance
+status: done
+summary: "The human, in chat 2026-12-14: steer like a ship, where he can \"check in, get reports and
+  give direction as I see fit\"; then \"continue with the next features\". The portfolio plan's
+  log is a 7:00 morning log and a Friday weekly report. `lodestar report` builds it from what the
+  repo already records: shipped items and posts, open asks to a human, held posts, human-led
+  items, claims (stale ones flagged), incidents, open PR review state and the next ready items,
+  for one repo or several in one report."
+source:
+  - chat:2026-12-14
+scores:
+  value: 8
+  time_criticality: 7
+  risk_reduction: 5
+  feasibility: 9
+  effort: 2
+rationale:
+  value: "The human's main way to see the whole operation without opening each repo."
+  time_criticality: "His first product is already on full autopilot; the human needs to see what it does."
+  risk_reduction: "Stale claims, incidents and held posts surface daily instead of being found by chance."
+  effort: "Read-only: reuses the War Table's input loader and ask logic."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "`lodestar report` prints markdown: needs you, shipped, in progress, open PRs, to watch, next up"
+  - "--days sets the window (1 = morning log, 7 = weekly report); several repo paths give one report"
+  - "--json emits the same data; --out writes a file"
+  - "needs-you respects the automation level (a queued post under publish auto needs nobody)"
+  - "tests cover the window, needs-you, stale claims and multi-repo rendering"
+actuals:
+  effort: 2
+  completed_at: '2026-12-14'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/4
+  notes: Reuses readLive and openAsks from the War Table; read-only.

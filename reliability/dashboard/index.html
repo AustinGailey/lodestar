@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lodestar Health</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#16181d;--mute:#6b6f78;--line:#e4e2dc;--green:#1f8a4c;--amber:#b7791f;--red:#c2352b;--grey:#9aa0a8;--accent:#2f4bd8;
+ --font:ui-sans-serif,-apple-system,"Inter",system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111317;--card:#1a1d23;--ink:#eceef2;--mute:#9aa0aa;--line:#2b2f37;--green:#3fbf74;--amber:#e0a040;--red:#ef5a4f;--grey:#6e7480;--accent:#7d93ff}}
+:root[data-theme="dark"]{--bg:#111317;--card:#1a1d23;--ink:#eceef2;--mute:#9aa0aa;--line:#2b2f37;--green:#3fbf74;--amber:#e0a040;--red:#ef5a4f;--grey:#6e7480;--accent:#7d93ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--font)}
+.wrap{max-width:1180px;margin:0 auto;padding:24px 16px 64px}
+header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+h1{font-size:20px;margin:0;letter-spacing:-.01em}h1 b{color:var(--accent)}
+.mute{color:var(--mute)}.mono{font-family:var(--mono);font-size:12px}
+.sp{flex:1}
+.apps{align-items:start;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.app h2{margin:0 0 2px;font-size:15px;display:flex;align-items:center;gap:8px}
+.slo{font-size:30px;font-weight:650;letter-spacing:-.02em;margin:6px 0 0}
+.slo small{font-size:13px;font-weight:500;color:var(--mute);margin-left:6px}
+.pills{display:flex;gap:6px;margin:8px 0;flex-wrap:wrap}
+.pill{font-size:12px;border-radius:99px;padding:2px 9px;border:1px solid var(--line)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+.green{background:var(--green)}.amber{background:var(--amber)}.red{background:var(--red)}.grey{background:var(--grey)}
+svg.trend{width:100%;height:34px;display:block}
+button{font:inherit;font-size:12px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:6px;padding:4px 10px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+.needs{border-left:3px solid var(--red)}
+.needs h3,.sec h3{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+.row{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.row .t{flex:1;min-width:0}.row .t b{font-weight:600}
+.why{color:var(--mute);font-size:13px;overflow-wrap:anywhere}
+.tabs{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap}
+.tabs button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+details{border-top:1px solid var(--line)}details:first-of-type{border-top:0}
+summary{list-style:none;cursor:pointer;display:flex;gap:10px;align-items:center;padding:8px 0}
+summary::-webkit-details-marker{display:none}
+summary .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crit{font-size:11px;color:var(--mute);border:1px solid var(--line);border-radius:4px;padding:0 5px}
+.detail{padding:0 0 12px 19px;font-size:13px}
+.detail pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;font:11px/1.4 var(--mono);max-height:260px;overflow:auto}
+.chain{margin:6px 0;padding-left:16px}
+.fail{margin:6px 0}
+.top{display:flex;gap:6px;margin:0 0 14px}
+.top button[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+.map h2{font-size:16px;margin:18px 0 8px;letter-spacing:-.01em}
+.map h3{font-size:14px;margin:14px 0 6px}
+.map table{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0 10px;display:block;overflow-x:auto}
+.map th,.map td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
+.map th{background:var(--bg);font-weight:600}
+.map pre{white-space:pre;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;font:11.5px/1.45 var(--mono)}
+.map code{font-family:var(--mono);font-size:12px;background:var(--bg);padding:0 4px;border-radius:3px}
+.map ul{padding-left:20px;margin:4px 0}.map li{margin:2px 0}
+.map .small{font-size:11.5px;color:var(--mute)}
+.strip{display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:13px}
+.strip .pill{display:inline-flex;align-items:center;gap:6px}
+.sb tr.cap{cursor:pointer}.sb tr.cap:hover td{background:var(--bg)}
+.sb .js{padding:4px 8px 8px 24px;font-size:12.5px}
+.plan .met{color:var(--green)}.plan .unmet{color:var(--red)}
+.box{display:inline-block;width:14px;height:14px;border:1.5px solid var(--mute);border-radius:3px;vertical-align:-2px;margin-right:6px;text-align:center;font-size:11px;line-height:12px}
+.box.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.jid{font-family:var(--mono);font-size:11.5px;border-radius:4px;padding:0 5px;border:1px solid var(--line);white-space:nowrap}
+.jid.green,.jid.red,.jid.amber,.jid.grey{background:transparent}.jid.green{border-color:var(--green);color:var(--green)}.jid.red{border-color:var(--red);color:var(--red)}.jid.amber{border-color:var(--amber);color:var(--amber)}
+.mapgrid{display:grid;grid-template-columns:1fr;gap:14px}
+@media (min-width:980px){.mapgrid.two{grid-template-columns:1fr 1fr}}
+@media (max-width:600px){.slo{font-size:24px}summary .crit{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <header><h1><b>Lodestar</b> · health</h1><span class="mute" id="at">loading…</span><span class="sp"></span>
+  <button id="theme" title="Theme">Theme</button></header>
+ <div class="top" role="tablist"><button data-view="health" aria-pressed="true">Health</button><button data-view="map" aria-pressed="false">Map</button></div>
+ <div id="healthView">
+ <div class="apps" id="apps"></div>
+ <div class="card needs" id="needs" hidden><h3>Needs you</h3><div id="needsList"></div></div>
+ <div style="height:14px"></div>
+ <div class="card sec"><h3 id="jt">Journeys</h3><div class="tabs" id="tabs"></div><div id="journeys"></div></div>
+ <div style="height:14px"></div>
+ <div class="card sec" id="incBox" hidden><h3>Reported broken</h3><div id="inc"></div></div>
+ </div>
+ <div id="mapView" class="map" hidden></div>
+</div>
+<script>
+const $=s=>document.querySelector(s), esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+let H=[], sel=null, filt='problems', open=new Set(), view='health', M=null, mapApp=null, capOpen=new Set();
+try{const t=localStorage.getItem('lodestar-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}
+$('#theme').onclick=()=>{const c=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=c;try{localStorage.setItem('lodestar-theme',c)}catch(e){}};
+const ago=s=>{if(!s)return'never';const m=(Date.now()-Date.parse(s))/6e4;return m<1?'just now':m<60?Math.round(m)+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' d ago'};
+function trend(t){if(!t||t.length<2)return'';const W=280,Hh=34,p=t.map((x,i)=>[i*(W/(t.length-1)),Hh-3-(x.slo||0)/100*(Hh-6)]);
+ return `<svg class="trend" viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" aria-label="SLO trend"><polyline fill="none" stroke="var(--accent)" stroke-width="1.6" points="${p.map(q=>q.join(',')).join(' ')}"/>${t.map((x,i)=>x.red?`<circle cx="${p[i][0]}" cy="${p[i][1]}" r="2" fill="var(--red)"/>`:'').join('')}</svg>`}
+function apps(){$('#apps').innerHTML=H.map(h=>h.error?`<div class="card"><b>${esc(h.app)}</b><div class="why">${esc(h.error)}</div></div>`:`
+ <div class="card app"><h2><span class="dot ${h.counts.red?'red':h.counts.amber?'amber':'green'}"></span>${esc(h.name)}<span class="sp"></span>
+  <button data-run="${esc(h.app)}" ${h.running?'disabled':''}>${h.running?'Running…':'Run now'}</button></h2>
+  <div class="mute mono">${esc(h.app)} · last run ${ago((h.runs[0]||{}).finished||(h.runs[0]||{}).started)}</div>
+  <div class="slo">${h.slo.intent??h.slo.all??'–'}%<small>${h.slo.intent!=null?`intent journeys green (${h.slo.intentCount}) · all ${h.slo.all??'–'}%`:'journeys green'} · daily-use ${h.slo.key??'–'}% · target ${h.slo.target}%</small></div>
+  <div class="pills"><span class="pill"><span class="dot green"></span> ${h.counts.green}</span><span class="pill"><span class="dot amber"></span> ${h.counts.amber}</span><span class="pill"><span class="dot red"></span> ${h.counts.red}</span><span class="pill"><span class="dot grey"></span> ${h.counts.grey} not run</span>
+  <span class="sp"></span><button data-sel="${esc(h.app)}" ${sel===h.app?'class="primary"':''}>Journeys</button></div>${trend(h.trend)}</div>`).join('')}
+function journeys(){const h=H.find(x=>x.app===sel)||[...H].filter(x=>!x.error).sort((a,b)=>b.counts.red-a.counts.red)[0];if(!h||h.error)return;sel=h.app;$('#jt').textContent=h.name+' · journeys';
+ const ord={red:0,amber:1,grey:2,green:3},cr={critical:0,daily:1,weekly:2,rare:3};
+ const F={problems:j=>j.status==='red'||j.status==='amber',red:j=>j.status==='red',all:()=>true,critical:j=>j.criticality==='critical'};
+ $('#tabs').innerHTML=Object.keys(F).map(k=>`<button data-f="${k}" aria-pressed="${filt===k}">${k}</button>`).join('');
+ const js=h.journeys.filter(F[filt]).sort((a,b)=>ord[a.status]-ord[b.status]||cr[a.criticality]-cr[b.criticality]);
+ $('#journeys').innerHTML=js.length?js.map(j=>{const f=j.failures[0];return `<details data-j="${esc(j.id)}" ${open.has(j.id)?'open':''}><summary><span class="dot ${j.status}"></span><span class="t"><b>${esc(j.title)}</b> <span class="why">${esc(f?f.summary:j.missing.length?'not run: '+j.missing.join(', '):'')}</span></span><span class="crit">${j.criticality}</span></summary>
+  <div class="detail"><div class="mono mute">${esc(j.id)} · ${esc(j.owner||'')} · last ${ago(j.lastRun)}</div>
+  <div><b>Trigger</b> ${esc(j.trigger&&[j.trigger.route,j.trigger.element,j.trigger.action].filter(Boolean).join(' · '))}</div>
+  <ol class="chain">${(j.chain||[]).map(c=>`<li>${esc(c.step)} <span class="mute">(${esc(c.actor)} → ${esc(c.consumer)})</span></li>`).join('')}</ol>
+  <div><b>Result shows</b> ${esc(j.result&&j.result.where)}</div>
+  ${j.failures.map(x=>`<div class="fail"><span class="dot ${x.status==='warn'?'amber':'red'}"></span> <b>${esc(x.subject||x.check)}</b>: ${esc(x.summary)}<pre>${esc(JSON.stringify(x.detail,null,1).slice(0,2500))}</pre></div>`).join('')}</div></details>`}).join(''):'<div class="mute">Nothing here.</div>'}
+async function load(){try{const [h,n,i]=await Promise.all(['/api/health','/api/needs-you','/api/incidents'].map(u=>fetch(u).then(r=>r.json())));H=h;
+ const m=location.hash.match(/^#\/([\w-]+)(?:\/(.+))?/);if(m&&!sel){sel=m[1];if(m[2]){open.add(decodeURIComponent(m[2]));filt='all'}}
+ apps();journeys();$('#at').textContent='updated '+new Date().toLocaleTimeString();
+ $('#needs').hidden=!n.items.length;$('#needsList').innerHTML=n.items.slice(0,12).map(x=>`<div class="row"><span class="dot red" style="margin-top:6px"></span><div class="t"><b>${esc(x.title)}</b> <span class="crit">${x.criticality}</span><div class="why">${esc(x.why)}</div></div>${x.journey==='release'?`<a href="#/map/${esc(x.app)}" onclick="mapApp=this.hash.split('/')[2];setView('map')">Open</a>`:`<a href="#/${esc(x.app)}/${esc(x.journey)}" data-go="${esc(x.app)}|${esc(x.journey)}">Open</a>`}</div>`).join('')+(n.items.length>12?`<div class="mute">+${n.items.length-12} more</div>`:'');
+ $('#incBox').hidden=!i.length;$('#inc').innerHTML=i.map(x=>`<div class="row"><div class="t"><b>${esc(x.note||x.route)}</b><div class="why mono">${esc(x.app)} · ${esc(x.route)} · ${esc((x.element||{}).selector||'')} · ${ago(x.at)} · draft ${esc(x.draft_check.id)}</div></div></div>`).join('');
+}catch(e){$('#at').textContent='dashboard server unreachable: '+e.message}}
+document.addEventListener('click',async e=>{const r=e.target.closest('[data-run]'),s=e.target.closest('[data-sel]'),f=e.target.closest('[data-f]'),g=e.target.closest('[data-go]');
+ if(r){r.disabled=true;r.textContent='Running…';await fetch('/api/run/'+r.dataset.run,{method:'POST',body:'{}'});setTimeout(load,1500)}
+ if(s){sel=s.dataset.sel;apps();journeys()} if(f){filt=f.dataset.f;journeys()}
+ if(g){e.preventDefault();const[a,j]=g.dataset.go.split('|');sel=a;filt='all';open.add(j);history.replaceState(null,'','#/'+a+'/'+j);apps();journeys();document.querySelector(`[data-j="${CSS.escape(j)}"]`)?.scrollIntoView({block:'center'})}});
+document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.j){d.open?open.add(d.dataset.j):open.delete(d.dataset.j)}},true);
+
+/* ---------------- Map tab ---------------- */
+function inline(t){t=esc(t).replace(/`([^`]+)`/g,(m,c)=>{const j=M&&M.journeys.find(x=>x.id===c);return j?`<span class="jid ${j.status}" title="${esc(j.title)}">${c}</span>`:'<code>'+c+'</code>'});
+ return t.replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/&lt;(\/?)(br|span|b|i|em|strong|small|sup|sub)(\s[^&]*?)?&gt;/g,'<$1$2$3>').replace(/class=&quot;?small&quot;?/g,'class="small"')}
+function md(src){if(!src)return'';const L=src.split('\n'),out=[];let i=0;
+ while(i<L.length){const ln=L[i];
+  if(/^```/.test(ln)){const lang=ln.slice(3).trim();const buf=[];i++;while(i<L.length&&!/^```/.test(L[i]))buf.push(L[i++]);i++;
+   out.push(lang==='mermaid'?`<pre class="mermaid">${esc(buf.join('\n'))}</pre>`:`<pre>${esc(buf.join('\n'))}</pre>`);continue}
+  if(/^<!--/.test(ln.trim())){i++;continue}
+  if(/^###\s/.test(ln)){out.push('<h3>'+inline(ln.replace(/^###\s+/,''))+'</h3>');i++;continue}
+  if(/^####\s/.test(ln)){out.push('<h4>'+inline(ln.replace(/^####\s+/,''))+'</h4>');i++;continue}
+  if(/^\|/.test(ln.trim())){const rows=[];while(i<L.length&&/^\|/.test(L[i].trim()))rows.push(L[i++]);const cells=r=>r.trim().replace(/^\||\|$/g,'').split('|').map(c=>c.trim());
+   const head=cells(rows[0]),body=rows.slice(1).filter(r=>!/^\|?\s*:?-{2,}/.test(r.trim()));
+   out.push('<table><thead><tr>'+head.map(c=>'<th>'+inline(c)+'</th>').join('')+'</tr></thead><tbody>'+body.map(r=>'<tr>'+cells(r).map(c=>'<td>'+inline(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table>');continue}
+  if(/^\s*[-*]\s/.test(ln)){const items=[];while(i<L.length&&/^\s*[-*]\s/.test(L[i]))items.push(L[i++]);
+   out.push('<ul>'+items.map(x=>{const m=x.match(/^\s*[-*]\s+\[([ xX])\]\s*(.*)$/);return m?`<li><span class="box ${m[1]!==' '?'on':''}">${m[1]!==' '?'✓':''}</span>${inline(m[2])}</li>`:'<li>'+inline(x.replace(/^\s*[-*]\s+/,''))+'</li>'}).join('')+'</ul>');continue}
+  if(!ln.trim()){i++;continue}
+  const para=[];while(i<L.length&&L[i].trim()&&!/^(```|###|\||\s*[-*]\s|<!--)/.test(L[i]))para.push(L[i++]);
+  if(!para.length){i++;continue}
+  out.push('<p>'+inline(para.join(' '))+'</p>')}
+ return out.join('')}
+function scoreboard(m){const dot=b=>b==='yes'?'green':b==='partly'?'amber':'red';
+ return `<table class="sb"><thead><tr><th>Capability</th><th>Intended</th><th>Built</th><th>Proven</th><th>Owner</th></tr></thead><tbody>${m.scoreboard.map(r=>`
+ <tr class="cap" data-cap="${esc(r.capability)}"><td><b>${esc(r.capability)}</b></td><td>${r.intended} journey${r.intended===1?'':'s'}${r.status?` <span class="crit">${esc(r.status)}</span>`:''}</td>
+ <td><span class="dot ${r.grey===r.intended?'grey':dot(r.built)}"></span> ${r.grey===r.intended?'not run':r.built==='yes'?'green':r.built==='partly'?`${r.green}/${r.intended} green`:'no'}${r.red?` · ${r.red} red`:''}</td>
+ <td>${r.proven?`<b>${esc(r.proven.project)}</b> <span class="mute">${esc(String(r.proven.at).slice(0,10))} · ${esc(r.proven.run)}</span>`:'<span class="mute">–</span>'}</td><td class="mute">${esc(r.owner||'')}</td></tr>
+ ${capOpen.has(r.capability)?`<tr><td colspan="5" class="js">${r.journeys.map(id=>{const j=m.journeys.find(x=>x.id===id)||{};const f=(j.failures||[])[0];return `<div class="row"><span class="dot ${j.status}" style="margin-top:6px"></span><div class="t"><a href="#/${esc(m.app)}/${esc(id)}" data-go="${esc(m.app)}|${esc(id)}"><b>${esc(j.title||id)}</b></a> <span class="jid">${esc(id)}</span> <span class="crit">${esc(j.criticality||'')}</span>${j.run?` <span class="crit">${esc(j.run)}</span>`:''}<div class="why">${esc(j.intent||'')}</div>${f?`<div class="why">↳ ${esc(f.summary)}</div>`:''}</div></div>`}).join('')}</td></tr>`:''}`).join('')}</tbody></table>`}
+function lanesStrip(m){const lv=m.lanes.live,d=m.lanes.declared||{};
+ return `<div class="strip"><span class="pill">Feature in flight: <b>${lv.inFlight.length?esc(lv.inFlight.join(', ')):'none'}</b> (${lv.inFlight.length} of ${lv.wipCap})</span><span class="pill">Parking lot: <b>${lv.parked.length}</b></span><span class="pill">Queued: <b>${lv.queued.length}</b></span><span class="pill">Done: <b>${lv.done.length}</b></span><span class="pill">Owner: <b>${esc(lv.lockHolder||'none')}</b></span><span class="pill">Release lock: <b>${esc(lv.releaseLock||'free')}</b></span></div>
+ ${d.line?`<div class="mute" style="margin-top:6px">MAP.md says: ${inline(d.line)}</div>`:''}`}
+function planView(m){if(!m.plan.length)return'<div class="mute">No plan in MAP.md yet.</div>';
+ return m.plan.map(ph=>`<h3>${inline(ph.title)}</h3><ul>${ph.items.map(it=>`<li><span class="box ${it.checked?'on':''}">${it.checked?'✓':''}</span>${inline(it.text)}${it.journeys.length?` <span class="${it.met?'met':'unmet'}">${it.met?'· met':'· not yet'}</span>`:''}</li>`).join('')}</ul>`).join('')}
+function renderMap(){const v=$('#mapView');if(!M){v.innerHTML='<div class="card mute">loading the map…</div>';return}if(M.error){v.innerHTML=`<div class="card"><b>Map unavailable</b><div class="why">${esc(M.error)}</div></div>`;return}
+ const s=M.slo;
+ v.innerHTML=`<div class="card"><h2 style="margin-top:0">${esc(M.name)} · the Map <span class="mute" style="font-weight:400;font-size:13px">${M.version?'v'+esc(M.version)+' · ':''}${M.mapMissing?'<b>MAP.md missing</b> ('+esc(M.mapPath)+')':'MAP.md '+ago(M.mapAt)}</span></h2>
+  <div class="slo">${s.intent??'–'}%<small>intent journeys green (${s.intentCount}) · all ${s.all??'–'}% · target ${s.target}% · ${M.counts.red} red · ${M.counts.grey} not run</small></div>
+  <div style="height:8px"></div>${lanesStrip(M)}</div>
+ <div style="height:14px"></div>
+ <div class="card"><h2 style="margin-top:0">Scoreboard</h2><div class="small">One row per capability. Built = every journey green on staging · Proven = ran for real on a live project (\`lodestar proof\`). Click a row for its journeys.</div>${scoreboard(M)}${M.scoreboardNote?md(M.scoreboardNote):''}</div>
+ <div style="height:14px"></div>
+ <div class="mapgrid two"><div class="card"><h2 style="margin-top:0">Goal</h2>${M.strips.goal?md(M.strips.goal):'<div class="mute">MAP.md has no Goal strip.</div>'}</div>
+ <div class="card"><h2 style="margin-top:0">System</h2>${M.strips.system?md(M.strips.system):'<div class="mute">MAP.md has no System strip.</div>'}</div></div>
+ <div style="height:14px"></div>
+ <div class="mapgrid two"><div class="card plan"><h2 style="margin-top:0">Plan</h2>${planView(M)}</div>
+ <div><div class="card"><h2 style="margin-top:0">Parking lot</h2>${M.strips['parking lot']?md(M.strips['parking lot']):'<div class="mute">Empty.</div>'}
+  ${M.parking.onlyInRegistry.length?`<div class="why">Parked in curated.json, not in MAP.md: ${M.parking.onlyInRegistry.map(esc).join(', ')}</div>`:''}${M.parking.onlyInMap.length?`<div class="why">In MAP.md, not parked in curated.json: ${M.parking.onlyInMap.map(esc).join(', ')}</div>`:''}</div>
+  <div style="height:14px"></div><div class="card"><h2 style="margin-top:0">Changelog · last 10</h2>${M.changelog.length?'<ul>'+M.changelog.map(l=>'<li class="mono" style="font-size:11.5px'+(/ · (rollback-failed|verify-failed) · /.test(l)?';color:var(--red)':/ · (rolled-back|publish-failed|refused) · /.test(l)?';color:var(--amber)':'')+'">'+esc(l.replace(/^- /,''))+'</li>').join('')+'</ul>':'<div class="mute">No releases yet.</div>'}</div>
+  ${M.strips.log?`<div style="height:14px"></div><div class="card"><h2 style="margin-top:0">Owner log</h2>${md(M.strips.log.split('\n').slice(0,14).join('\n'))}</div>`:''}</div></div>`;
+ if(v.querySelector('pre.mermaid')&&!window.mermaid){const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/mermaid/11.4.1/mermaid.min.js';sc.onload=()=>{try{mermaid.initialize({startOnLoad:false,theme:document.documentElement.dataset.theme==='dark'?'dark':'default'});mermaid.run({nodes:v.querySelectorAll('pre.mermaid')})}catch(e){}};document.head.appendChild(sc)}
+ else if(window.mermaid){try{mermaid.run({nodes:v.querySelectorAll('pre.mermaid')})}catch(e){}}}
+async function loadMap(){const app=mapApp||sel||(H[0]||{}).app;if(!app){M={error:'no apps registered'};return renderMap()}try{M=await fetch('/api/map/'+app).then(r=>r.json())}catch(e){M={error:e.message}}renderMap()}
+function setView(w){view=w;document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===w)));$('#healthView').hidden=w==='map';$('#mapView').hidden=w!=='map';if(w==='map')loadMap();try{localStorage.setItem('lodestar-view',w)}catch(e){}}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-view]');if(t)setView(t.dataset.view);const c=e.target.closest('tr.cap');if(c){const k=c.dataset.cap;capOpen.has(k)?capOpen.delete(k):capOpen.add(k);renderMap()}
+ const g=e.target.closest('#mapView [data-go]');if(g){setView('health')}});
+try{const v0=localStorage.getItem('lodestar-view');if(v0==='map'||location.hash==='#/map')setView('map')}catch(e){}
+if(location.hash.startsWith('#/map/')){mapApp=location.hash.split('/')[2];setView('map')}
+load();setInterval(()=>{load();if(view==='map')loadMap()},30000);
+</script>
+</body>
+</html>

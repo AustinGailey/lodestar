@@ -1,0 +1,22 @@
+id: OPP-0010
+title: Sprint files and burndown from git history
+type: build
+pillar: risks-opportunities
+milestone: M3
+status: scored
+summary: "Scrum-style sprints (page 39): sprint scope files plus a burndown computed from merge
+  history of done items."
+source:
+  - notes/p39-opportunity-matrix
+scores:
+  value: 7
+  time_criticality: 5
+  risk_reduction: 3
+  feasibility: 8
+  effort: 5
+depends_on:
+  - OPP-0009
+agent_mode: autonomous
+acceptance:
+  - "`lodestar sprint burndown` renders points remaining per day"
+  - computed purely from git history, no manual tallies

@@ -1,0 +1,98 @@
+name: privacy
+
+# Fails when the name of a private project, client, partner or private repository lands in this
+# public repo (docs/privacy.md). The list of names is the repository secret
+# LODESTAR_PRIVATE_NAMES; without it the check says so and passes.
+#
+# Pull requests: `pull_request_target` runs this file and the checker from `main`, so the secret
+# is never handed to a pull request's code. The pull request's head is checked out into `pr/` as
+# data only: nothing in it is installed, built or executed, the checker runs from `tool/` (never
+# with `pr/` as its working directory, where a tsconfig.json or package.json could redirect its
+# imports) and reads `pr/` through `--repo`, and the token is read-only and not kept in the
+# checkout. Checked: its files and paths, its commit messages, and its title and description
+# (they become the squash commit). A pull request from a fork is told how many places hold a
+# name, not where, so the log cannot be used to test guesses against the list one by one.
+#
+# Pushes to main: the files on main and the messages of the pushed commits.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to a pull request replaces the older run. On main every push gets its own
+  # group, so no push's commit messages go unread.
+  group: privacy-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+
+jobs:
+  pull-request:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out main (the checker)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: tool
+          persist-credentials: false
+      - name: Check out the pull request (data only, never executed)
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the checker
+        working-directory: tool
+        run: npm ci --ignore-scripts
+      - name: Private names check
+        working-directory: tool
+        env:
+          LODESTAR_PRIVATE_NAMES: ${{ secrets.LODESTAR_PRIVATE_NAMES }}
+          # tsx must read the checker's own tsconfig, whatever the working directory.
+          TSX_TSCONFIG_PATH: ${{ github.workspace }}/tool/tsconfig.json
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          places=""
+          if [ "$FROM_FORK" = "true" ]; then places="--count-only"; fi
+          printf '%s\n\n%s\n' "$PR_TITLE" "$PR_BODY" \
+            | node bin/lodestar.mjs privacy check --repo "$GITHUB_WORKSPACE/pr" --commits "$BASE_SHA..HEAD" --stdin "pull request title and description" $places
+
+  main:
+    if: github.event_name != 'pull_request_target' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Private names check
+        env:
+          LODESTAR_PRIVATE_NAMES: ${{ secrets.LODESTAR_PRIVATE_NAMES }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            npx lodestar privacy check --commits "$BEFORE..HEAD"
+          else
+            npx lodestar privacy check
+          fi

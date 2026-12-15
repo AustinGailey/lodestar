@@ -1,0 +1,29 @@
+id: OPP-0004
+title: "CI: typecheck, tests and matrix validation on every PR"
+type: build
+pillar: security-stability
+milestone: M1
+status: done
+summary: With several agents pushing in parallel, a red main is the most expensive failure. Gate
+  every PR on `npm run check`.
+source:
+  - chat:2026-09-30
+scores:
+  value: 8
+  time_criticality: 9
+  risk_reduction: 8
+  feasibility: 9
+  effort: 2
+depends_on:
+  - OPP-0001
+agent_mode: autonomous
+acceptance:
+  - GitHub Actions workflow runs `npm ci && npm run check` on pull requests and pushes to main
+  - an invalid opportunity file fails the check
+actuals:
+  effort: 1
+  completed_at: 2026-10-03
+  pr: "#1 (private development repo)"
+  notes: "ci.yml runs `npm ci && npm run check` on pull_request and push to main (pull_request, not
+    _target, since it executes PR code). New test runs `lodestar validate` against an invalid file
+    and asserts exit 1. Suite also verified with no git identity configured, as on a bare runner."

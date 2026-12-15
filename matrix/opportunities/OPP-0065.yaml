@@ -1,0 +1,43 @@
+id: OPP-0065
+title: Meta read adapter (Instagram, Facebook Page) and a LinkedIn posting adapter
+type: build
+pillar: golden-path
+theater: social
+status: done
+summary: "The human, in the project chat on 2026-12-15, asked to keep building while away ('get
+  everything unblocked and keep cooking'). Channels can read a LinkedIn page (OPP-0061) but an
+  Instagram account or a Facebook Page still reads as not connected, and the publishing pipeline
+  (OPP-0042) has only dry-run, webhook and module adapters. Adds built-in read-only `instagram` and
+  `facebook` channel adapters over Meta's Graph API, and a built-in `linkedin` posting adapter that
+  implements the PostingAdapter of src/publish/adapters.ts. Tokens come from environment variables
+  a human sets; nothing is connected or sent until a human does that and names the adapter in the
+  project's config. Also fixes two findings left from the OPP-0061 review."
+source:
+  - OPP-0061
+  - chat:2026-12-15
+scores:
+  value: 7
+  time_criticality: 6
+  risk_reduction: 3
+  feasibility: 6
+  effort: 5
+rationale:
+  value: "Three platforms read as numbers instead of one, and an approved post can reach LinkedIn without a hand-built webhook."
+  time_criticality: "The first venture's posts start in early January 2027."
+  risk_reduction: "Quiet or shrinking accounts are flagged on all three platforms."
+  feasibility: "Documented endpoints; no live tokens exist, so everything is tested against documented shapes with a fake fetch."
+  effort: "Two adapter modules, registration in two loaders, docs and tests."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "`adapter: { use: instagram, account: <id>, token_env: NAME }` and `adapter: { use: facebook, page: <id>, token_env: NAME }` in channels.yaml load built-in adapters; `lodestar validate` rejects one with a missing id or token_env"
+  - "Each Meta adapter makes only GET requests to graph.facebook.com, has no publish method, returns only numbers the API gave, and keeps the other metrics when one fails"
+  - "`publish.adapters.<channel>: { use: linkedin, organization: <id>, token_env: NAME }` in lodestar.yaml loads a built-in PostingAdapter that creates one text post as the page through LinkedIn's Posts API and returns its link; the config loader rejects a missing organization or token_env"
+  - "The LinkedIn posting adapter sends nothing unless `posts run` hands it an approved post; a missing, refused or expired token, a missing scope and a rate limit each give a plain one-line error that names the variable, never its value"
+  - "linkedin read adapter: `token_env: __proto__` (or any name not set in the environment) gives the plain 'not set' error, and a publishedAt far in the future is ignored"
+  - "Tests cover request shapes, parsing and each failure with a fake fetch; docs/channels.md and docs/publishing.md say what a human must set up and that the adapters are untested against the live APIs until tokens exist"
+actuals:
+  effort: 5
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/24
+  notes: Checked against Meta's and LinkedIn's documentation only; no live call has been made because no token exists. A send whose outcome is unknown (timeout, network error, 5xx) is now held by `posts run` instead of retried (a field on the bus record plus a local marker). If the bus was unreachable at that moment only the local marker holds it, so it must be settled before another machine runs.

@@ -1,0 +1,35 @@
+id: OPP-0063
+title: "Privacy guard: keep private names out of the public repo"
+type: build
+pillar: governance
+status: done
+summary: "The human, in chat 2026-12-14: Lodestar should be adoptable by the public, and private
+  details stay private. A private project name sits in a few files on main. Replace it with
+  generic wording and add `lodestar privacy check`, which fails when a name from a private list
+  (kept outside the repo) appears in tracked files or commit messages, and run it in CI."
+source:
+  - chat:2026-12-14
+scores:
+  value: 7
+  time_criticality: 8
+  risk_reduction: 8
+  feasibility: 9
+  effort: 2
+rationale:
+  value: "A public, adoptable repo must not name the owner's private projects, clients or partners."
+  time_criticality: "A private name is already on main and every merged PR can add more."
+  risk_reduction: "A check in CI catches a name before it merges instead of after it is in history."
+  effort: "A small scanner, CLI wiring, a CI step, tests and a doc."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "no tracked file on main names a private project, client, partner or private repository; examples use generic wording"
+  - "`lodestar privacy check [--commits RANGE] [--bus]` exits 1 when a listed name appears in a tracked file, a tracked path, a commit message in RANGE, or (with --bus) a file on the bus branch; exits 0 when clean"
+  - "the name list is read from outside the repo: the LODESTAR_PRIVATE_NAMES environment variable or the file LODESTAR_PRIVATE_NAMES_FILE points to (default ~/.lodestar/private-names); no list, hash of a list or name lives in the repo"
+  - "findings print the file and line but never the name or the line's text; with no list configured the command says so and exits 0, or exits 2 with --require"
+  - "CI runs the check on pull requests and on pushes to main from a repository secret; tests cover a hit, a clean run, masking, word boundaries, commit messages and a missing list; docs/privacy.md explains setup"
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/21
+  notes: The tracked files were quick. Most of the thought went into keeping the list and the matched text out of the repo and out of CI logs, and into checking pull requests without handing the secret to their code.

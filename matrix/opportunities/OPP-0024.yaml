@@ -1,0 +1,30 @@
+id: OPP-0024
+title: Review gate and lodestar-review skill
+type: skill
+pillar: governance
+milestone: M1
+status: done
+summary: Agents perform all gitops, so every merge must pass an independent review. A review skill
+  plus an append-only, sha-pinned verdict record on the bus, enforced locally (`lodestar review
+  status`) and on GitHub (`lodestar/review` status check).
+source:
+  - chat:2026-10-02
+scores:
+  value: 9
+  time_criticality: 10
+  risk_reduction: 9
+  feasibility: 9
+  effort: 3
+depends_on:
+  - OPP-0002
+agent_mode: autonomous
+acceptance:
+  - self-approval and approvals of an outdated head never pass the gate
+  - request-changes blocks until that reviewer approves the same head
+  - review-gate workflow publishes lodestar/review without executing PR code
+  - CLAUDE.md merge procedure requires the gate
+actuals:
+  effort: 5
+  completed_at: "2026-10-03"
+  notes: First independent review requested changes (status never refreshed from bus pushes;
+    timestamp read cursor lost messages; missing tests). Fixed before merge.

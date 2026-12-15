@@ -1,0 +1,43 @@
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { git } from '../src/git.ts';
+
+const ident = {
+  GIT_AUTHOR_NAME: 'test',
+  GIT_AUTHOR_EMAIL: 'test@example.invalid',
+  GIT_COMMITTER_NAME: 'test',
+  GIT_COMMITTER_EMAIL: 'test@example.invalid',
+};
+
+export const OPP_YAML = `id: OPP-0001
+title: Example opportunity
+type: build
+pillar: risks-opportunities
+status: selected
+summary: An example.
+source: [test]
+scores: { value: 5, time_criticality: 5, risk_reduction: 5, feasibility: 8, effort: 3 }
+agent_mode: autonomous
+acceptance: [it works]
+`;
+
+/** A bare "origin" with one commit on main, plus `n` independent clones of it. */
+export function makeRemote(n: number): { origin: string; clones: string[] } {
+  const root = mkdtempSync(join(tmpdir(), 'lodestar-test-'));
+  const origin = join(root, 'origin.git');
+  git(root, ['init', '--quiet', '--bare', '-b', 'main', origin]);
+  const seed = join(root, 'seed');
+  git(root, ['clone', '--quiet', origin, seed]);
+  mkdirSync(join(seed, 'matrix', 'opportunities'), { recursive: true });
+  writeFileSync(join(seed, 'matrix', 'opportunities', 'OPP-0001.yaml'), OPP_YAML);
+  git(seed, ['add', '.']);
+  git(seed, ['commit', '--quiet', '-m', 'seed'], { env: ident });
+  git(seed, ['push', '--quiet', 'origin', 'HEAD:main']);
+  const clones = Array.from({ length: n }, (_, i) => {
+    const dir = join(root, `agent-${i}`);
+    git(root, ['clone', '--quiet', origin, dir]);
+    return dir;
+  });
+  return { origin, clones };
+}

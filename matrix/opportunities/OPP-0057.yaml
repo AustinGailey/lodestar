@@ -1,0 +1,23 @@
+id: OPP-0057
+title: "Release gate: verify on the GO/--done path, and timeouts for publish,
+  verify and rollback"
+type: build
+pillar: security-stability
+status: candidate
+summary: "Two gaps left open by OPP-0043 (decision 0012, 'Not done here'). First, when the publish
+  happens outside the process (`lodestar release <app>` prints `GO <token>` and the caller finishes
+  with `--done <token>`), the verify and rollback commands are not run: the gate only warns, and
+  `--done` records `published` unchecked. Second, the publish, verify and rollback commands have no
+  timeout, so a command that hangs holds the release lane until the caller's CI limit kills the
+  job, and a job killed that way (SIGTERM) can end without a recorded verdict. Review of PR 11
+  asked for both to be tracked."
+source:
+  - OPP-0043
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "`lodestar release <app> --done <token>` runs the verify command (flag, else app.json release.verify) before it records a verdict; a failing verify runs the rollback command and records `rolled-back`, `rollback-failed` or `verify-failed` with the same exit codes (0, 3, 4) and Needs-you item as the in-process path"
+  - "the publish, verify and rollback commands each take a timeout (a flag and an app.json release setting, with a documented default); a command that exceeds it is killed with its process group and counts as failed: `publish-failed` for the publish, a failed attempt for verify, `rollback-failed` for the rollback"
+  - "a gate process that receives SIGTERM after the publish exited 0 records a verdict and frees the lock before it exits"
+  - "tests cover verify pass, verify fail with rollback and rollback failure on the --done path, and a timeout of each of the three commands"
+  - "decision 0012 (or a new decision record), reliability/docs/adding-an-app.md and reliability/ARCHITECTURE.md describe the new behaviour, and the GO-path warning is removed or reworded"

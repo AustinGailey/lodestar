@@ -1,0 +1,26 @@
+id: OPP-0001
+title: Opportunity schema, validation and seed backlog
+type: build
+pillar: risks-opportunities
+milestone: M0
+status: done
+summary: Typed (zod) opportunity record, cross-file checks (unknown deps, cycles, done-before-deps),
+  and the seed backlog transcribed from the planning notes.
+source:
+  - notes/p39-opportunity-matrix
+  - chat:2026-09-30
+scores:
+  value: 9
+  time_criticality: 9
+  risk_reduction: 6
+  feasibility: 9
+  effort: 3
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "`lodestar validate` fails on schema errors, unknown deps and cycles"
+  - seed backlog covers M0–M5 and Phase 0–1
+actuals:
+  effort: 3
+  completed_at: 2026-09-30
+  notes: Built in the bootstrap session.

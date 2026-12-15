@@ -1,0 +1,36 @@
+id: OPP-0042
+title: "Publishing pipeline: post kinds, a legal gate, per-post holds, scheduled queue and posting adapters"
+type: build
+pillar: golden-path
+theater: social
+status: done
+summary: "The publish gate can queue and approve a post, but nothing can send one: no agent has a
+  posting tool, there is no schedule, and a project cannot say 'the first post of each kind needs a
+  human'. The human asked on 2026-12-14 (project chat: 'fix these') for the full pipeline: draft,
+  second-agent approval, an optional hold window that stays a per-action toggle, a scheduled queue,
+  and a posting adapter interface. Real accounts are connected by the human, never by an agent."
+source:
+  - chat:2026-12-14
+scores:
+  value: 8
+  time_criticality: 8
+  risk_reduction: 6
+  feasibility: 8
+  effort: 5
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "lodestar.yaml takes a `publish:` section: `legal` (gate off, agent or human, with an optional checklist, command and human_kinds), `hold_hours` per kind or channel, and `adapters` per channel"
+  - "A post carries a `kind`; with the legal gate on, an agent cannot approve a post and nothing can send it until it has a legal pass, and kinds listed in `human_kinds` need that pass from a human"
+  - "A dedicated legal gate: a post needs a legal pass from a party that is neither its author nor its approver before it can go out; `gate: human` switches on counsel review"
+  - "A per-kind or per-channel hold window delays agent approval even when the publish check is auto; 0 turns it off"
+  - "`lodestar posts due` lists approved posts whose time has come; `lodestar posts run` sends them through the channel's adapter and marks them published, and is a dry run unless an adapter is configured"
+  - "Adapters: a documented interface, a built-in dry-run adapter, a webhook adapter that reads its URL from an environment variable, and loading a project's own adapter module; no credentials in the repo or on the bus"
+  - "The author of a post can never approve it, and `posts run` refuses anything not approved"
+  - "docs/publishing.md explains the pipeline with a diagram; docs/autonomy.md points to it; a decision record covers the design"
+  - "`npm run check` passes with tests for every rule above"
+actuals:
+  effort: 5
+  completed_at: '2026-12-14'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/12
+  notes: "The human asked in chat for a dedicated legal gate, with counsel review to come later, so the legal gate replaced the first-of-kind sign-off (decision 0011). Dry run by default; a send that cannot be recorded leaves a local marker so it is not repeated. Review fixes: the sender re-reads each post just before sending and the legal check runs inside the bus transaction; the author never approves whatever role it declares, and the human role counts only for a registered human identity; hold windows take the longer of kind and channel and human_kinds matches either; delivery is at least once. Not done, now candidates: a lock against two runners at once (OPP-0059), and showing the legal gate and post kinds on the War Table (OPP-0060)."

@@ -1,0 +1,356 @@
+{
+ "journeys": [
+  {
+   "id": "j.invoice-total",
+   "title": "The invoice total equals its lines, to the cent",
+   "criticality": "critical",
+   "owner": "invoices (server.py total_cents)",
+   "surface": "page+server",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=create]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "POST /api/invoices with the lines",
+     "actor": "page (actions.create)",
+     "consumer": "server"
+    },
+    {
+     "step": "total computed in integer cents",
+     "actor": "server",
+     "consumer": "ledger.json"
+    },
+    {
+     "step": "total shown",
+     "actor": "server",
+     "consumer": "page (#invBody)"
+    }
+   ],
+   "result": {
+    "where": "the bold Total line on the invoice"
+   },
+   "checks": [
+    "journey.total"
+   ],
+   "capability": "Invoicing",
+   "intent": "The total on an invoice is exactly the sum of its lines.",
+   "touches": {
+    "model": [
+     "ledger.json"
+    ],
+    "modules": [
+     "server.py"
+    ]
+   },
+   "status": "done",
+   "run": "staging",
+   "proof": null
+  },
+  {
+   "id": "j.send-invoice",
+   "title": "Send emails the customer the right total",
+   "criticality": "critical",
+   "owner": "invoices + mailer (server.py)",
+   "surface": "page+server",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=send]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "POST /api/invoices/{id}/send",
+     "actor": "page (actions.send)",
+     "consumer": "server"
+    },
+    {
+     "step": "status set to sent",
+     "actor": "server",
+     "consumer": "ledger.json"
+    },
+    {
+     "step": "one email with the total",
+     "actor": "server",
+     "consumer": "outbox/ (stands in for the email provider)"
+    }
+   ],
+   "result": {
+    "where": "the invoice heading says sent, and the customer gets one email"
+   },
+   "checks": [
+    "journey.send"
+   ],
+   "capability": "Invoicing",
+   "intent": "When I press Send, the customer gets one email with the right amount.",
+   "touches": {
+    "model": [
+     "ledger.json",
+     "outbox/"
+    ],
+    "modules": [
+     "app.js",
+     "server.py"
+    ]
+   },
+   "status": "done",
+   "run": "staging",
+   "proof": null
+  },
+  {
+   "id": "j.export-csv",
+   "title": "Export produces the CSV within a few seconds",
+   "criticality": "daily",
+   "owner": "export worker (server.py worker)",
+   "surface": "page+server",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=export]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "POST /api/invoices/{id}/export files a job",
+     "actor": "page (actions.export)",
+     "consumer": "server"
+    },
+    {
+     "step": "job picked up",
+     "actor": "queue",
+     "consumer": "worker thread"
+    },
+    {
+     "step": "CSV written, job marked done",
+     "actor": "worker",
+     "consumer": "exports/ + ledger.json"
+    },
+    {
+     "step": "page polls the job and shows the link",
+     "actor": "page",
+     "consumer": "GET /api/jobs/{id}"
+    }
+   ],
+   "result": {
+    "where": "a Download link next to the Export button"
+   },
+   "checks": [
+    "journey.export"
+   ],
+   "capability": "Export",
+   "intent": "I press Export and a few seconds later I can download the invoice as a CSV.",
+   "touches": {
+    "model": [
+     "ledger.json",
+     "exports/"
+    ],
+    "modules": [
+     "app.js",
+     "server.py"
+    ]
+   },
+   "status": "done",
+   "run": "staging",
+   "proof": null
+  },
+  {
+   "id": "backend.queue-drains",
+   "title": "The export queue drains",
+   "criticality": "daily",
+   "owner": "export worker (server.py worker)",
+   "surface": "server",
+   "trigger": {
+    "route": "/healthz",
+    "element": "queue",
+    "action": "poll"
+   },
+   "chain": [
+    {
+     "step": "job filed",
+     "actor": "server",
+     "consumer": "queue"
+    },
+    {
+     "step": "queue depth returns to 0, worker heartbeat stays fresh",
+     "actor": "worker",
+     "consumer": "/healthz"
+    }
+   ],
+   "result": {
+    "where": "/healthz: queued 0, worker_beat_age_s under 2"
+   },
+   "checks": [
+    "probe.queue"
+   ],
+   "capability": "Export",
+   "intent": "Exports don't pile up behind a worker that stopped.",
+   "touches": {
+    "modules": [
+     "server.py"
+    ]
+   },
+   "status": "done",
+   "run": "staging",
+   "proof": null
+  },
+  {
+   "id": "j.csv-opens",
+   "title": "The CSV opens cleanly in a spreadsheet",
+   "criticality": "weekly",
+   "owner": "export worker",
+   "surface": "page+server",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=export]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "CSV downloaded",
+     "actor": "page",
+     "consumer": "the user's spreadsheet app"
+    }
+   ],
+   "result": {
+    "where": "the spreadsheet shows one row per line and the total"
+   },
+   "checks": [
+    "proof.csv-opens"
+   ],
+   "capability": "Export",
+   "intent": "The file opens in my spreadsheet without fixing it up.",
+   "touches": {
+    "modules": [
+     "server.py"
+    ]
+   },
+   "status": "queued",
+   "run": "real",
+   "proof": null
+  },
+  {
+   "id": "j.recurring-invoices",
+   "title": "Recurring invoices",
+   "criticality": "rare",
+   "owner": "unassigned",
+   "surface": "page+server",
+   "trigger": {
+    "route": "/",
+    "element": "[data-a=create]",
+    "action": "click"
+   },
+   "chain": [
+    {
+     "step": "invoice re-created monthly",
+     "actor": "scheduler",
+     "consumer": "server"
+    }
+   ],
+   "result": {
+    "where": "a new draft each month"
+   },
+   "checks": [
+    "todo.recurring"
+   ],
+   "capability": "Invoicing",
+   "intent": "A monthly invoice creates itself.",
+   "touches": {
+    "modules": [
+     "server.py"
+    ]
+   },
+   "status": "parked",
+   "run": "staging",
+   "proof": null,
+   "askedOn": "2026-10-20",
+   "unblocksWhen": "there is a scheduler to run it"
+  },
+  {
+   "id": "site.up",
+   "title": "The site answers",
+   "criticality": "critical",
+   "owner": "server.py",
+   "surface": "site",
+   "trigger": {
+    "route": "/",
+    "element": "page",
+    "action": "GET"
+   },
+   "chain": [
+    {
+     "step": "GET /",
+     "actor": "visitor",
+     "consumer": "server"
+    },
+    {
+     "step": "GET /healthz",
+     "actor": "probe",
+     "consumer": "server"
+    }
+   ],
+   "result": {
+    "where": "the home page with the create control, inside 800 ms"
+   },
+   "checks": [
+    "probe.home",
+    "probe.health"
+   ]
+  }
+ ],
+ "checks": [
+  {
+   "id": "journey.total",
+   "kind": "journey",
+   "run": "total",
+   "journey": "j.invoice-total"
+  },
+  {
+   "id": "journey.send",
+   "kind": "journey",
+   "run": "send",
+   "journey": "j.send-invoice"
+  },
+  {
+   "id": "journey.export",
+   "kind": "journey",
+   "run": "export",
+   "journey": "j.export-csv",
+   "args": {
+    "within_s": 5
+   }
+  },
+  {
+   "id": "probe.queue",
+   "kind": "probe",
+   "run": "queue",
+   "journey": "backend.queue-drains"
+  },
+  {
+   "id": "proof.csv-opens",
+   "kind": "journey",
+   "run": "proof",
+   "journey": "j.csv-opens"
+  },
+  {
+   "id": "todo.recurring",
+   "kind": "static",
+   "run": "not_built",
+   "journey": "j.recurring-invoices"
+  },
+  {
+   "id": "probe.home",
+   "kind": "probe",
+   "run": "home",
+   "journey": "site.up",
+   "args": {
+    "max_ms": 800
+   }
+  },
+  {
+   "id": "probe.health",
+   "kind": "probe",
+   "run": "health",
+   "journey": "site.up"
+  }
+ ]
+}

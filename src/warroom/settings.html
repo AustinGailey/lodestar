@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="__CSP__">
+<title>Lodestar · Course</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0a0d12;--surface:#11161e;--surface-2:#161c26;--line:#232b38;--line-2:#2f3a4a;
+  --ink:#e8ecf2;--mute:#97a1b0;--faint:#5f6a7a;--gold:#d9b45a;--oracle:#9887ef;
+  --t-business:#e76624;--t-platform:#338ced;--t-communities:#00a888;--t-social:#e24d8b;
+  --good:#0aac23;--warning:#fbb315;--serious:#f18a59;--critical:#dc3c3d;
+  --font:ui-sans-serif,-apple-system,"Inter","Segoe UI",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--font)}
+header{display:flex;align-items:center;gap:14px;padding:10px 18px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#0f141c,#0a0d12)}
+.brand{font-family:var(--serif);font-size:19px;letter-spacing:.14em;text-transform:uppercase;white-space:nowrap}
+.brand b{color:var(--gold);font-weight:600}
+header a{margin-left:auto;color:var(--mute);text-decoration:none;font-size:12.5px;border:1px solid var(--line-2);border-radius:7px;padding:5px 11px;background:var(--surface-2)}
+header a:hover,header a:focus-visible{border-color:var(--gold);color:var(--ink);outline:none}
+main{max-width:1160px;margin:0 auto;padding:22px 18px 48px}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>Lodestar</b> · Course</div>
+  <a href="/">← Observatory</a>
+</header>
+<main>
+  <lodestar-course inline></lodestar-course>
+</main>
+<script nonce="__NONCE__">/*__BOOT__*/</script>
+<script nonce="__NONCE__" src="/settings/panel.js"></script>
+</body>
+</html>

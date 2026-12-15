@@ -1,0 +1,295 @@
+/**
+ * The log: a plain-language report of what happened in a repo and what needs a human.
+ * `lodestar report` renders it for the morning log (last day) or the weekly report (last week).
+ * It only reads: the matrix on this checkout, the bus, and open review requests.
+ */
+import { isStale } from '../bus/claims.ts';
+import type { Policy } from '../autonomy/policy.ts';
+import { daysUntil, describeDays, dueItems, type DueItem } from '../matrix/due.ts';
+import { nextReady } from '../matrix/next.ts';
+import { CONFIG_FILE, describeHeading, fits, pinned, type CurrentHeading } from '../matrix/heading.ts';
+import { evaluate } from '../review/review.ts';
+import { openAsks } from '../warroom/model.ts';
+import type { WarInput } from '../warroom/types.ts';
+import type { ChannelView } from '../channels/types.ts';
+import { kitPath } from '../channels/kit.ts';
+
+export interface RepoReport {
+  source: string;
+  since: string;
+  until: string;
+  level: string;
+  publish: string;
+  /** Who selects work (`human` or `auto`), and the heading line when the heading selects. */
+  select: string;
+  heading?: string;
+  /** Progress against the heading: the heading itself, what shipped on and off it, what it picks next. */
+  course: Course;
+  shipped: { id: string; title: string; pr?: string }[];
+  published: { id: string; channel: string; url?: string }[];
+  wins: { title: string; link?: string }[];
+  needsYou: { what: string; detail: string }[];
+  inProgress: { opp: string; title: string; agent: string; heartbeatHoursAgo: number; stale: boolean }[];
+  openPrs: { pr: number; opp?: string; state: string }[];
+  trouble: { severity: string; title: string; link?: string }[];
+  /** Open items with a due date, soonest first. */
+  due: DueItem[];
+  nextUp: { id: string; title: string; wsjf: number | null; selected: boolean; via: string }[];
+  /** The project's public channels with their latest readings and health (docs/channels.md). */
+  channels: ChannelView[];
+  warnings: string[];
+}
+
+type Shipped = RepoReport['shipped'][number];
+
+export interface Course {
+  /** False when no heading is set anywhere (open water): nothing below is split then. */
+  set: boolean;
+  /** The heading as written, with where it came from and when it was set. */
+  line: string;
+  note?: string;
+  source: CurrentHeading['source'];
+  setBy?: string;
+  setAt?: string;
+  /** Is the heading picking work here (the `select` check is auto), or does a human select? */
+  selects: boolean;
+  /** Shipped in the period, split by whether the heading covers the item (it fits or is pinned). */
+  onHeading: Shipped[];
+  offHeading: Shipped[];
+  onCount: number;
+  offCount: number;
+  /** What the heading picks next, from the function `lodestar next` uses. Empty where a human selects. */
+  next: { id: string; title: string; wsjf: number | null; via: string }[];
+  /** With no heading: how to set one. */
+  hint?: string;
+}
+
+export const HEADING_HINT = `set one with \`lodestar heading set --note "..." --pillar ...\` or a \`heading:\` key in ${CONFIG_FILE}`;
+
+const hoursBetween = (from: string, now: number) => Math.max(0, (now - Date.parse(from)) / 3600_000);
+
+/**
+ * Timestamps must fall inside the window. A date-only value (completed_at '2026-12-14') counts when
+ * the end of that UTC day falls inside it, so with a daily log each item appears exactly once: in
+ * the first log after its day ends.
+ */
+function withinWindow(at: string | undefined, since: number, until: number): boolean {
+  if (!at) return false;
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(at) ? Date.parse(`${at}T23:59:59.999Z`) : Date.parse(at);
+  return Number.isFinite(t) && t >= since && t <= until;
+}
+
+export function buildReport(input: WarInput, policy: Policy, humans: Set<string>, { days = 1, heading = { heading: {}, source: 'none' } as CurrentHeading } = {}): RepoReport {
+  const now = input.now;
+  const since = now - days * 24 * 3600_000;
+  const opps = new Map(input.opportunities.map((o) => [o.id, o]));
+  const closed = new Set(input.opportunities.filter((o) => o.status === 'done' || o.status === 'rejected').map((o) => o.id));
+
+  const shipped = input.opportunities
+    .filter((o) => o.status === 'done' && withinWindow(o.actuals?.completed_at, since, now))
+    .map((o) => ({ id: o.id, title: o.title, ...(o.actuals?.pr ? { pr: o.actuals.pr } : {}) }));
+
+  // Against the heading: a shipped item is on heading when the heading covers it, the same test
+  // (`fits` or `pinned`) that makes an item pickable.
+  const hasHeading = heading.source !== 'none';
+  const onHeading = hasHeading ? shipped.filter((s) => pinned(heading.heading, s.id) || fits(heading.heading, opps.get(s.id)!)) : [];
+  const offHeading = hasHeading ? shipped.filter((s) => !onHeading.includes(s)) : [];
+
+  const published = input.posts
+    .filter((p) => p.state === 'published' && withinWindow(p.publishedAt, since, now))
+    .map((p) => ({ id: p.id, channel: p.channel, ...(p.url ? { url: p.url } : {}) }));
+
+  const inWindow = input.events.filter((e) => Date.parse(e.at) >= since);
+  const wins = inWindow.filter((e) => e.severity === 'win').map((e) => ({ title: e.title, ...(e.link ? { link: e.link } : {}) }));
+  const trouble = inWindow
+    .filter((e) => e.severity === 'warning' || e.severity === 'incident')
+    .map((e) => ({ severity: e.severity, title: e.title, ...(e.link ? { link: e.link } : {}) }));
+
+  const needsYou: RepoReport['needsYou'] = [];
+  for (const m of openAsks(input.messages, closed, humans)) {
+    const firstLine = m.body.split('\n').find((l) => l.trim()) ?? '';
+    needsYou.push({ what: `${m.kind}${m.opp ? ` on ${m.opp}` : ''} from ${m.from}`, detail: firstLine.slice(0, 160) });
+  }
+  for (const p of input.posts.filter((p) => p.state === 'queued')) {
+    if (policy.checks.publish === 'auto') continue;
+    const mode = policy.checks.publish === 'hold' ? `goes out after the ${policy.hold.publish}h hold unless you stop it` : 'waiting for your approval';
+    needsYou.push({ what: `post ${p.id} to ${p.channel}`, detail: mode });
+  }
+  for (const o of input.opportunities.filter((o) => o.agent_mode === 'human-led' && o.status === 'selected')) {
+    const when = o.due ? `due ${o.due} (${describeDays(daysUntil(o.due, now))})` : 'no due date';
+    needsYou.push({ what: `${o.id} is yours (human-led)`, detail: [o.title, when, ...(o.owner ? [`owner ${o.owner}`] : [])].join(' · ') });
+  }
+
+  // Past its day and still open, whoever it belongs to: a human-led one is also in needs-you above.
+  const due = dueItems(input.opportunities, now);
+  for (const d of due.filter((d) => d.state === 'overdue')) {
+    trouble.push({ severity: 'warning', title: `${d.id} is ${describeDays(d.daysLeft)} (due ${d.due}${d.owner ? `, owner ${d.owner}` : ''})` });
+  }
+
+  // Channels: a planned one waits on the human's sign-up, a troubled one is something to watch.
+  // The warning event `channels check` logged when a channel turned is dropped while the channel
+  // itself is listed, so the same trouble is not shown twice.
+  const channels = input.channels ?? [];
+  for (const c of channels.filter((c) => c.status === 'planned')) {
+    needsYou.push({ what: `channel ${c.id} is prepared (${c.platform})`, detail: `sign up and authorize, then mark it ready. Steps: ${kitPath(c.id)} (\`lodestar channels kit ${c.id}\` writes it)` });
+  }
+  const troubled = channels.filter((c) => c.health.level === 'trouble');
+  for (const c of troubled) {
+    const prefix = `channel ${c.id}:`;
+    for (let i = trouble.length - 1; i >= 0; i--) if (trouble[i]!.severity === 'warning' && trouble[i]!.title.startsWith(prefix)) trouble.splice(i, 1);
+    trouble.push({ severity: 'warning', title: `${prefix} ${c.health.reasons.join('; ')}`, ...(c.url ? { link: c.url } : {}) });
+  }
+
+  const inProgress = input.claims.map((c) => ({
+    opp: c.opp,
+    title: opps.get(c.opp)?.title ?? '',
+    agent: c.agent,
+    heartbeatHoursAgo: Math.round(hoursBetween(c.heartbeatAt, now) * 10) / 10,
+    stale: isStale(c, now),
+  }));
+  for (const c of inProgress.filter((c) => c.stale)) trouble.push({ severity: 'warning', title: `claim on ${c.opp} by ${c.agent} is stale (no heartbeat for ${c.heartbeatHoursAgo}h)` });
+
+  // Same rule as the review gate and the Observatory: only the current head's reviews by someone
+  // other than the author or the claim holder count, and any request-changes blocks.
+  const holder = new Map(input.claims.map((c) => [c.opp, c.agent]));
+  const openPrs = input.prs.map((p) => {
+    const authors = [p.request.author, ...(p.request.opp && holder.get(p.request.opp) ? [holder.get(p.request.opp)!] : [])];
+    const gate = p.head ? evaluate(p.request, p.reviews, p.head, authors) : null;
+    const state = !gate ? 'head unknown' : gate.state === 'success' ? 'approved, ready to merge' : gate.state === 'failure' ? 'changes requested' : 'waiting for review';
+    return { pr: p.request.pr, ...(p.request.opp ? { opp: p.request.opp } : {}), state };
+  });
+
+  // What `lodestar next` offers. Where a human selects and nothing selected is ready, the best
+  // scored ones instead, so a human can see what to select.
+  const selectAuto = policy.checks.select === 'auto';
+  const offered = nextReady(input.opportunities, input.claims, { limit: 3, now, selectAuto, heading: heading.heading });
+  const ready = offered.length || selectAuto ? offered : nextReady(input.opportunities, input.claims, { limit: 3, now, any: true });
+  const nextUp = ready.map((r) => ({ id: r.opp.id, title: r.opp.title, wsjf: r.wsjf, selected: r.opp.status === 'selected', via: r.via }));
+  // The heading's own picks, in `lodestar next` order, past any items a human selected outright.
+  const headingNext = selectAuto
+    ? nextReady(input.opportunities, input.claims, { limit: Infinity, now, selectAuto, heading: heading.heading })
+        .filter((r) => r.via === 'pinned' || r.via === 'heading')
+        .slice(0, 3)
+        .map((r) => ({ id: r.opp.id, title: r.opp.title, wsjf: r.wsjf, via: r.via }))
+    : [];
+  const course: Course = {
+    set: hasHeading,
+    line: describeHeading(heading).replace(/^heading: /, ''),
+    ...(heading.heading.note ? { note: heading.heading.note } : {}),
+    source: heading.source,
+    ...(heading.setBy ? { setBy: heading.setBy } : {}),
+    ...(heading.setAt ? { setAt: heading.setAt } : {}),
+    selects: selectAuto,
+    onHeading,
+    offHeading,
+    onCount: onHeading.length,
+    offCount: offHeading.length,
+    next: headingNext,
+    ...(hasHeading ? {} : { hint: HEADING_HINT }),
+  };
+
+  return {
+    source: input.source,
+    since: new Date(since).toISOString(),
+    until: new Date(now).toISOString(),
+    level: policy.level,
+    publish: policy.checks.publish,
+    select: policy.checks.select,
+    ...(selectAuto ? { heading: describeHeading(heading) } : {}),
+    course,
+    shipped,
+    published,
+    wins,
+    needsYou,
+    inProgress,
+    openPrs,
+    trouble,
+    due,
+    nextUp,
+    channels,
+    warnings: input.warnings.map((w) => w.split('\n')[0]!.trim()),
+  };
+}
+
+const HEALTH_MARK: Record<string, string> = { ok: 'ok', watch: 'watch', trouble: 'TROUBLE', unknown: 'not read' };
+
+/** One line per channel: who it is, how it is doing, the numbers we have, and why when it is not ok. */
+function channelLine(c: ChannelView): string {
+  const who = `${c.platform}${c.handle ? ` @${c.handle}` : ''} (${c.id})`;
+  if (c.status === 'planned') return `${who}: planned, waiting for sign-up`;
+  if (c.status === 'paused') return `${who}: paused`;
+  const delta = c.followersDelta === undefined ? '' : ` (${c.followersDelta > 0 ? '+' : ''}${c.followersDelta} in 7 days)`;
+  const numbers = [
+    c.followers !== undefined ? `${c.followers} followers${delta}` : '',
+    c.engagementRate !== undefined ? `${(c.engagementRate * 100).toFixed(1)}% engagement` : '',
+    c.mentions !== undefined ? `${c.mentions} mentions` : '',
+    c.repliesWaiting !== undefined ? `${c.repliesWaiting} replies waiting` : '',
+  ].filter(Boolean);
+  const why = c.health.reasons.length ? `: ${c.health.reasons.join('; ')}` : '';
+  return `${who}: ${HEALTH_MARK[c.health.level] ?? c.health.level}${why}${numbers.length ? ` · ${numbers.join(', ')}${c.adapter === 'mock' ? ' (mock data)' : ''}` : ''}`;
+}
+
+const ids = (items: { id: string; title: string }[]) => items.map((i) => `${i.id} ${i.title}`).join('; ');
+
+/** The heading section: the heading, what shipped on and off it, and what it picks next. One line when none is set. */
+function courseLines(c: Course, level: string): string[] {
+  if (!c.set) return [`- No heading is set, so every ready item fits: ${c.hint ?? HEADING_HINT}`];
+  const picks = !c.selects
+    ? `a human selects work at level ${level}, so the heading does not pick yet`
+    : c.next.length
+      ? c.next.map((n) => `${n.id} ${n.title}${n.wsjf !== null ? ` (WSJF ${n.wsjf.toFixed(1)})` : ''}`).join('; ')
+      : 'nothing ready fits it';
+  return [
+    `- Course: ${c.line}`,
+    `- Shipped: ${c.onCount} on heading, ${c.offCount} off heading`,
+    ...(c.onCount ? [`- On heading: ${ids(c.onHeading)}`] : []),
+    ...(c.offCount ? [`- Off heading: ${ids(c.offHeading)}`] : []),
+    `- Picks next: ${picks}`,
+  ];
+}
+
+const list = <T>(items: T[], line: (t: T) => string, empty: string) => (items.length ? items.map((i) => `- ${line(i)}`).join('\n') : `- ${empty}`);
+
+/** Markdown, written to be read on a phone: what shipped, what needs you, then the rest. */
+export function renderReport(reports: RepoReport[], { days = 1 } = {}): string {
+  const title = days >= 7 ? `Weekly report (last ${days} days)` : days === 1 ? 'Morning log (last 24 hours)' : `Report (last ${days} days)`;
+  const totals = {
+    shipped: reports.reduce((n, r) => n + r.shipped.length, 0),
+    needs: reports.reduce((n, r) => n + r.needsYou.length, 0),
+    trouble: reports.reduce((n, r) => n + r.trouble.length, 0),
+  };
+  const head = [
+    `# ${title}`,
+    '',
+    `${totals.shipped} shipped · ${totals.needs} need you · ${totals.trouble} to watch · ${reports.length} project${reports.length === 1 ? '' : 's'}`,
+  ];
+  const body = reports.map((r) =>
+    [
+      `## ${r.source}`,
+      `Automation level: ${r.level} (publish: ${r.publish})`,
+      '',
+      '**Heading**',
+      ...courseLines(r.course, r.level),
+      '',
+      '**Needs you**',
+      list(r.needsYou, (n) => `${n.what}: ${n.detail}`, 'nothing'),
+      ...(r.due.length ? ['', '**Due dates**', list(r.due, (d) => `${d.id} ${d.title}: due ${d.due} (${describeDays(d.daysLeft)})${d.owner ? `, owner ${d.owner}` : ''}`, '')] : []),
+      '',
+      '**Shipped**',
+      list([...r.shipped.map((s) => `${s.id} ${s.title}${s.pr ? ` (${s.pr})` : ''}`), ...r.published.map((p) => `post ${p.id} on ${p.channel}${p.url ? ` (${p.url})` : ''}`), ...r.wins.map((w) => w.title + (w.link ? ` (${w.link})` : ''))], (s) => s, 'nothing yet'),
+      '',
+      '**In progress**',
+      list(r.inProgress, (c) => `${c.opp} ${c.title}: ${c.agent}, heartbeat ${c.heartbeatHoursAgo}h ago${c.stale ? ' (stale)' : ''}`, 'no active claims'),
+      ...(r.openPrs.length ? ['', '**Open PRs**', list(r.openPrs, (p) => `#${p.pr}${p.opp ? ` (${p.opp})` : ''}: ${p.state}`, '')] : []),
+      ...(r.channels.length ? ['', '**Channels**', list(r.channels, channelLine, '')] : []),
+      '',
+      '**To watch**',
+      list(r.trouble, (t) => `${t.severity}: ${t.title}${t.link ? ` (${t.link})` : ''}`, 'nothing'),
+      '',
+      '**Next up**',
+      list(r.nextUp, (n) => `${n.id} ${n.title}${n.wsjf !== null ? ` (WSJF ${n.wsjf.toFixed(1)})` : ''}${n.via === 'any' ? ' (not selected yet)' : ''}`, r.heading ? 'nothing ready fits the heading' : 'nothing is ready'),
+      ...(r.warnings.length ? ['', `_Warnings: ${r.warnings.join('; ')}_`] : []),
+    ].join('\n'),
+  );
+  return [...head, '', ...body.flatMap((b) => [b, ''])].join('\n').trimEnd() + '\n';
+}

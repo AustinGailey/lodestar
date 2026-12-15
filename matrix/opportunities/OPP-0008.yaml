@@ -1,0 +1,22 @@
+id: OPP-0008
+title: "Opportunity Buddy: scoring rationale and dig-deeper"
+type: skill
+pillar: risks-opportunities
+milestone: M2
+status: scored
+summary: Buddy scores candidates with a written rationale per dimension, and investigates (reads
+  code, asks via the bus) when feasibility or effort is uncertain.
+source:
+  - notes/p39-opportunity-matrix
+scores:
+  value: 9
+  time_criticality: 7
+  risk_reduction: 6
+  feasibility: 7
+  effort: 5
+depends_on:
+  - OPP-0007
+agent_mode: agent+review
+acceptance:
+  - every scored item has rationale for each score
+  - low-confidence scores produce a `question` message instead of a guess

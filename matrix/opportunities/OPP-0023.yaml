@@ -1,0 +1,26 @@
+id: OPP-0023
+title: Decide the deployment model
+type: build
+pillar: governance
+milestone: P0
+status: done
+summary: "Open questions from planning: hosted control plane + in-network runner vs self-hosted; first
+  connector stacks; Oracle autonomy default."
+source:
+  - chat:2026-09-30
+scores:
+  value: 8
+  time_criticality: 8
+  risk_reduction: 7
+  feasibility: 9
+  effort: 1
+depends_on: []
+agent_mode: human-led
+acceptance:
+  - decision recorded in docs/decisions/
+actuals:
+  effort: 1
+  completed_at: 2026-10-03
+  pr: "#2 (private development repo)"
+  notes: "Hosted control plane + in-network runner (docs/decisions/0003).
+    Connector stacks and Oracle autonomy default deferred to OPP-0026."

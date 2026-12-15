@@ -1,0 +1,36 @@
+id: OPP-0052
+title: "Reply-to-steer: a short reply to the morning log becomes the human's decision on the bus"
+type: automation
+pillar: agility-accessibility
+status: scored
+summary: "The human can steer from a workstation with the CLI or the dashboard, and from anywhere
+  else only by asking a session to act for them. Let a short reply to the morning log do it: the log
+  ends with the few commands that apply today (hold a post, pause a project, approve or stop a plan,
+  change the heading), and a reply posted from the human's verified account is parsed and carried to
+  the bus as their decision. It needs proven identity first (OPP-0049), because a reply that can
+  turn the dial must really come from the human."
+source:
+  - journey-simulation:2026-12-14 G17
+scores:
+  value: 6
+  time_criticality: 3
+  risk_reduction: 3
+  feasibility: 5
+  effort: 5
+rationale:
+  value: Five-minute steering from a phone, which is how the daily check-in actually happens.
+  time_criticality: A convenience until several projects need steering each morning.
+  risk_reduction: "Small: a faster way to hold a post or pause a project when away from a desk."
+  feasibility: Blocked on OPP-0049, and the reply channel has to be chosen.
+  effort: A small command grammar, a reply reader, bus writes and tests.
+depends_on:
+  - OPP-0049
+agent_mode: agent+review
+acceptance:
+  - The morning log ends with the reply commands that apply that day, each a single short line
+  - A reply from a verified human account is turned into the matching bus decision or override, and
+    the next log confirms it
+  - A reply from anyone else, or one that cannot be parsed, changes nothing and gets an answer
+    saying so
+  - Hold a post, pause pickup for a project, approve or stop a plan and set the heading are covered
+  - Every carried decision records the reply it came from

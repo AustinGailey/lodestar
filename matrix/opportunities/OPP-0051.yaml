@@ -1,0 +1,48 @@
+id: OPP-0051
+title: Quick claims for one-off asks and a weekly cleanup of merged branches
+type: automation
+pillar: golden-path
+status: done
+summary: Sessions asked for a quick one-off change often skip the bus, because creating an item and
+  claiming it feels heavier than the change. Their work is then missing from status, the dashboard
+  and the reports, and two sessions can edit the same files unaware of each other. Separately,
+  merged branches pile up because the sessions that open them often cannot delete them. Add
+  `lodestar quick "<what>"`, which registers the session if needed, reserves an id, writes a minimal
+  item and claims it in one step; and `lodestar branches prune`, with a weekly workflow, which
+  deletes remote branches whose PR has merged and never touches the bus or branches with open PRs.
+source:
+  - journey-simulation:2026-12-14 G16
+scores:
+  value: 5
+  time_criticality: 4
+  risk_reduction: 4
+  feasibility: 8
+  effort: 3
+  toil_hours_per_week: 1
+rationale:
+  value: "Makes the picture complete: every change shows up where the human looks."
+  time_criticality: A steady nuisance rather than a deadline.
+  risk_reduction: Fewer silent collisions between sessions working in the same repo.
+  feasibility: Built from hello, new and claim, plus the GitHub branch API already in use.
+  effort: Two small commands, a workflow file, an operating manual line and tests.
+  toil_hours_per_week: About an hour a week of reconciling unclaimed work and stale branches.
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - '`lodestar quick "<what>"` registers if needed, reserves an id, writes a valid item file and
+    claims it, in one command'
+  - A quick item finishes through the same PR, review gate and release as any other item
+  - "`lodestar branches prune --dry-run` lists branches whose PR merged; without the flag it deletes
+    them"
+  - Prune never deletes the default branch, the bus branch, or a branch with an open PR or a live
+    claim
+  - A weekly workflow runs the prune, and the operating manual tells sessions to use `quick` for
+    one-off asks
+actuals:
+  effort: 3
+  completed_at: "2026-12-15"
+  pr: "https://github.com/AustinGailey/lodestar-archive/pull/19"
+  notes: Built as scoped. Beyond the criteria, prune also keeps a protected branch and a branch that
+    has moved since its PR merged (deleting it would lose commits), and it refuses to run when the
+    bus cannot be read, since claims would be invisible. After review, `quick` runs the same work check as
+    `claim` before it writes anything, so it refuses where a human assigns work. The CLAUDE.md block that `lodestar init` writes into other repos was left alone.

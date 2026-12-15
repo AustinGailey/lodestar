@@ -1,0 +1,41 @@
+id: OPP-0054
+title: Fix the two flaky reliability subtests (ledgerleaf worker-stalled and send-no-email)
+type: build
+pillar: security-stability
+status: done
+summary: The `reliability` CI job fails at random now and then in the fault-injection subtests for
+  the ledgerleaf sample app (worker-stalled and send-no-email), and a rerun has passed each time. An
+  agent has to know to rerun it, and a merge on autopilot stalls until one does. Find the race in
+  each subtest, most likely a fixed wait or a port or process not ready, and fix the cause rather
+  than adding a retry.
+source:
+  - journey-simulation:2026-12-14 G20
+scores:
+  value: 5
+  time_criticality: 5
+  risk_reduction: 6
+  feasibility: 8
+  effort: 2
+  toil_hours_per_week: 1
+rationale:
+  value: A CI result agents can trust without knowing the folklore.
+  time_criticality: Bites more often as merge volume on autopilot rises.
+  risk_reduction: A check that fails at random teaches agents to rerun red checks, which hides real failures.
+  feasibility: Both subtests are known and run locally in a loop.
+  effort: Reproduce, find two races, fix and prove with repeated runs.
+  toil_hours_per_week: Roughly an hour a week of reruns and waiting across sessions.
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - The cause of each flaky subtest is named in the PR
+  - The reliability test suite passes 30 runs in a row locally, and the PR shows the command and the
+    result
+  - No test is skipped, quarantined or wrapped in a blanket retry
+actuals:
+  effort: 2
+  completed_at: 2026-12-15
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/18
+  notes: One cause for both subtests, and it was not a wait or a port. store.latest() chose the latest
+    run with max(run), and a run id's suffix (low 16 bits of the millisecond clock) wraps every 65.5 s,
+    so two runs started in one second could sort backwards and health read the run before. Fixed by
+    reading the run written last (rowid); a regression test forces the wrap with a fake clock.

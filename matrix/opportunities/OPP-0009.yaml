@@ -1,0 +1,22 @@
+id: OPP-0009
+title: PI objective proposals (`lodestar pi propose`)
+type: build
+pillar: risks-opportunities
+milestone: M3
+status: scored
+summary: '"Offers calculated objectives to select for PIs." Propose a PI from ranked, ready work
+  within measured capacity; the human selects, which flips items to `selected`.'
+source:
+  - notes/p39-opportunity-matrix
+scores:
+  value: 8
+  time_criticality: 6
+  risk_reduction: 4
+  feasibility: 7
+  effort: 5
+depends_on:
+  - OPP-0008
+agent_mode: agent+review
+acceptance:
+  - matrix/pis/PI-NN.yaml proposal with objectives, items and capacity
+  - selection is a human decision recorded in the PI file

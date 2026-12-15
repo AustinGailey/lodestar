@@ -1,0 +1,35 @@
+id: OPP-0037
+title: "lodestar init: put any repo on Lodestar in one command"
+type: build
+pillar: governance
+status: done
+summary: "The human, in chat 2026-12-14: all projects come on Lodestar and are worked concurrently;
+  \"continue with the next features\". The first product was onboarded by hand (backlog folder,
+  automation level, CLI wrapper, agent manual section, review skill). `lodestar init` does that in
+  any repo: it writes only files that are missing (or its own marked CLAUDE.md block), pins the
+  Lodestar version the wrapper runs, and prints the next steps."
+source:
+  - chat:2026-12-14
+scores:
+  value: 8
+  time_criticality: 7
+  risk_reduction: 4
+  feasibility: 9
+  effort: 2
+rationale:
+  value: "Every other project in the portfolio comes on through this."
+  time_criticality: "Phase 3 of the rollout onboards about a dozen repos."
+  risk_reduction: "A pinned wrapper and the same agent rules everywhere instead of hand-copied files."
+  effort: "File templates, an idempotent writer, CLI wiring and tests."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "`lodestar init [--level L] [--dry-run]` run in a repo writes matrix/README.md, matrix/opportunities/, lodestar.yaml, scripts/lodestar, the lodestar-review skill, a Lodestar block in CLAUDE.md and `.lodestar/` in .gitignore"
+  - "existing files are never overwritten; the CLAUDE.md block is replaced in place between its markers"
+  - "scripts/lodestar pins the Lodestar commit init ran from (LODESTAR_REF) and can be overridden"
+  - "running it twice changes nothing; tests cover a fresh repo, a repo with an existing CLAUDE.md and a rerun"
+actuals:
+  effort: 2
+  completed_at: '2026-12-14'
+  pr: https://github.com/AustinGailey/lodestar-archive/pull/5
+  notes: Checked the generated wrapper end to end (fresh clone at the pinned commit, `autonomy` runs).

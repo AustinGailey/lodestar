@@ -1,0 +1,1026 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { join, resolve as resolvePath } from 'node:path';
+import { parseArgs } from 'node:util';
+import YAML from 'yaml';
+import { git, repoRoot } from './git.ts';
+import { BUS_BRANCH, BusConflict, fetchBus, type BusView } from './bus/bus.ts';
+import { ensureRegistered, hello, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
+import { branchFor, claim, claimRefusal, heartbeat, isStale, listClaims, release, type Claim } from './bus/claims.ts';
+import { inbox, markRead, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
+import { reserveId } from './bus/ids.ts';
+import { loadMatrix, MATRIX_DIR } from './matrix/load.ts';
+import { quickItem } from './matrix/quick.ts';
+import { githubBranches, prune } from './branches/prune.ts';
+import { rank } from './matrix/score.ts';
+import { renderGraph } from './matrix/graph.ts';
+import { buildCountdown, checkCountdown, renderCountdown } from './matrix/countdown.ts';
+import { DEFAULT_SOON_DAYS } from './matrix/due.ts';
+import { loadMilestones } from './matrix/milestones.ts';
+import { DEFAULT_WEEKS, buildVelocity, calibrate, calibrationLine, renderVelocity } from './matrix/velocity.ts';
+import { nextReady, pickVerdict } from './matrix/next.ts';
+import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
+import { closedOnMain, statusOnMain } from './matrix/durable.ts';
+import { authorsOf, evaluate, listReviews, prHead, readRequest, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
+import { openPulls, setStatus } from './review/github.ts';
+import { githubIssues } from './sync/github-issues.ts';
+import { applySync, duplicates, planSync } from './sync/tracker.ts';
+import { AGENT_MODES, PILLARS, THEATERS, TYPES, type Theater } from './matrix/schema.ts';
+import { logEvent, SEVERITIES, type Severity } from './bus/events.ts';
+import { decidePost, DuplicateRef, kindOf, listPosts, markPublished, queuePost, recordLegal, type QueuedPost } from './bus/posts.ts';
+import { adapterFor, loadPublishConfig } from './publish/config.ts';
+import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, legalRecordVerdict, legalState, scheduleProblem, stuckPosts } from './publish/rules.ts';
+import { describeResult, runDue } from './publish/run.ts';
+import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
+import { readLive } from './warroom/sources.ts';
+import { buildReport, renderReport } from './report/report.ts';
+import { init, pinWarning } from './init/init.ts';
+import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
+import { loadChannels } from './channels/registry.ts';
+import { PRIVACY_HELP, privacyCommand } from './privacy/cli.ts';
+import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS } from './bus/reaper.ts';
+import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, planVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
+
+const HELP = `lodestar — Opportunity Matrix + agent coordination
+
+Matrix (reads matrix/opportunities on your current checkout)
+  validate                         Schema + dependency checks (CI runs this)
+  rank [--all]                     Open opportunities by WSJF, with readiness and claims
+  graph [--all]                    The dependency map as a Mermaid flowchart: filled by pillar, bordered by status,
+                                   claimed items and blocking edges marked (--all: finished items too)
+  next [--any] [--limit N]         Ready, unclaimed, agent-workable items: selected ones, plus scored ones that fit
+                                   the heading where the select check is auto (--any: every ready item)
+  due [--soon N] [--json] [--check]   The countdown: dated milestones (lodestar.yaml), open items by due day with
+                                   owner and days left, human-led items with no date. --check exits 1 when
+                                   anything is overdue or due after its milestone
+  velocity [--weeks N] [--json] [--estimate E [--type T] [--pillar P]]
+                                   Points finished per week and estimate error (actual vs estimated effort) by type
+                                   and pillar. --estimate corrects a raw effort guess by that history: scoring reads it
+  new --title T --type T --pillar P [--summary S] [--source S] [--mode M]
+                                   Reserve an id on the bus and write a candidate file
+  quick WHAT... [--type T] [--pillar P]   A one-off ask in one step: register this session if needed, reserve
+                                   an id, write a minimal valid item and claim it. Finish it like any other item
+                                   Passes the same work check as claim: refused where a human assigns work
+
+Coordination (reads/writes the ${'`lodestar-bus`'} branch)
+  hello --role R [--id ID] [--note N]   Register this session (roles: ${ROLES.join(', ')})
+  whoami
+  status                           Agents, claims (with staleness) and your unread count
+  claim OPP [--steal] [--note N]   Take an opportunity (atomic; fails if someone holds it)
+        [--for-human --note N]     Carry a decision the human made on a human-led item
+  heartbeat [OPP] [--note N]       Keep your claims alive (do this at least daily)
+  release OPP [--force]            Give an opportunity back
+  post --to A,B --kind K [--opp OPP] [--reply-to ID] BODY...   (BODY "-" reads stdin)
+                                   Kinds: ${KINDS.join(', ')}
+  inbox [--all] [--mark-read]      Messages for you, your role, "all", or opps you hold
+  thread OPP                       Full conversation about an opportunity
+
+Observatory (the live 3D star chart of agents, gates and comms; \`warroom\` is an alias)
+  observatory [--port N] [--demo] [--as ID] [--no-reliability] [--2d] [--portfolio FILE]
+                                   Serve it on 127.0.0.1 (commands are given as a human)
+  observatory --out FILE [--demo]  Write a static, read-only snapshot page (2D, works on a phone)
+  observatory --entry [--demo]     Print this project's entry for a portfolio file (JSON)
+  reap [--grace-hours N] [--archive-days N] [--dry-run]   Warn stale claims, release them after the grace
+                                   period (default 24h), archive old messages about finished items (default 30 days)
+  init [--level LEVEL] [--dry-run]   Put this repo on Lodestar: backlog folder, lodestar.yaml, scripts/lodestar,
+                                   review skill, a CLAUDE.md section. Writes only what is missing.
+  report [PATH...] [--days N] [--json] [--out FILE]   The log: what shipped, what needs a human, what's next
+                                   (--days 1 = morning log, 7 = weekly report; PATHs: several repos in one report)
+
+${CHANNELS_HELP}
+
+  event --theater T --title TEXT [--severity S] [--opp OPP] [--link URL] [DETAIL...]
+                                   Report ops activity (theaters: ${THEATERS.join(', ')}; severities: ${SEVERITIES.join(', ')})
+
+Publishing (docs/publishing.md): queue, legal gate, approval, hold, schedule, send
+  posts queue --channel C [--kind K] [--at ISO] [--ref R] [--theater T] [--opp OPP] BODY...   (BODY "-" reads stdin)
+                                   Queue a public post. --ref is your own id: queueing it twice is a no-op
+  posts list [--all] [--json]      Posts waiting at the gate, with kind, legal state and schedule (--all: history too)
+  posts legal ID --pass|--fail [--note N]   The legal gate: someone other than the author records the verdict
+  posts approve|reject ID [--reason R]   Pass or stop a post (agents may approve only when the automation level allows)
+  posts due [--json]               Approved posts whose time has come
+  posts run [--dry-run] [--limit N]   Send every due post through its channel's adapter and mark it published
+  posts published ID [--link URL]  Record that an approved post went out by hand
+
+Automation level (docs/autonomy.md): who passes each check, from human-in-the-loop to fully agentic
+  autonomy [show]                  The effective level and what it means for each check
+  autonomy set LEVEL [--check C=MODE,...] [--hold-hours N | C=N,...]   Human only. Levels: ${LEVELS.join(', ')}
+                                   Checks: ${CHECKS.join(', ')}; modes: ${MODES.join(', ')}
+  autonomy check work|select|plan|merge|release|publish [--opp OPP] [--pr N] [--post ID]
+                                   Exits 0 only when that step may go ahead now
+
+Heading (docs/autonomy.md): the direction a human sets; where select is auto, agents pick scored items that fit it
+  heading [show]                   The effective heading and what it makes pickable
+  heading set [--note TEXT] [--pillar A,B] [--theater A,B] [--type A,B] [--milestone A,B]
+              [--include OPP,OPP] [--exclude OPP,OPP] [--max-effort N]   Human only. Replaces the heading
+  heading clear                    Human only. Back to lodestar.yaml's heading (or none)
+
+${PRIVACY_HELP}
+
+Issues sync (one-way: the matrix is canonical; needs GITHUB_TOKEN, GITHUB_REPOSITORY)
+  issues sync [--dry-run]          Mirror scored/selected items to GitHub Issues; close done/rejected ones
+
+Branches (needs GITHUB_TOKEN, GITHUB_REPOSITORY)
+  branches prune [--dry-run]       Delete remote branches whose PR merged. Never the default branch, the bus,
+                                   a protected branch, one with an open PR or a claim, or one that moved since
+
+Review gate (a PR merges only when another agent approved its current head)
+  review request --pr N [--opp OPP] [--url URL]          Claim holder: ask for review (opp from branch if omitted)
+  review submit --pr N --sha SHA --verdict V [--blocking N] BODY...   (BODY "-" reads stdin)
+                                   Reviewer. Verdicts: ${VERDICTS.join(', ')}
+  review status --pr N [--sha SHA] Gate verdict for the PR's current head; exits 0 only when approved
+  review gate-all                  CI: publish the gate as a commit status on every open PR
+`;
+
+function fail(message: string): never {
+  console.error(`error: ${message}`);
+  process.exit(1);
+}
+
+const ago = (iso: string) => {
+  const mins = Math.round((Date.now() - Date.parse(iso)) / 60_000);
+  return mins < 60 ? `${mins}m ago` : mins < 2880 ? `${Math.round(mins / 60)}h ago` : `${Math.round(mins / 1440)}d ago`;
+};
+
+function table(rows: string[][]): string {
+  const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => (r[i] ?? '').length)));
+  return rows.map((r) => r.map((c, i) => c.padEnd(widths[i]!)).join('  ').trimEnd()).join('\n');
+}
+
+function matrixOrDie(repo: string) {
+  const { opportunities, errors } = loadMatrix(repo);
+  if (errors.length) fail(`matrix is invalid (run \`lodestar validate\`):\n  ${errors.join('\n  ')}`);
+  return opportunities;
+}
+
+function publishConfigOrDie(repo: string) {
+  try {
+    return loadPublishConfig(repo);
+  } catch (e) {
+    fail((e as Error).message);
+  }
+}
+
+function tryBus(repo: string): BusView | null {
+  try {
+    return fetchBus(repo);
+  } catch (e) {
+    console.error(`warning: could not reach the bus (${(e as Error).message.split('\n')[0]})`);
+    return null;
+  }
+}
+
+function printMessage(m: Message) {
+  const meta = [m.kind, m.opp, m.replyTo ? `re ${m.replyTo}` : ''].filter(Boolean).join(' · ');
+  console.log(`── ${m.id}\n   from ${m.from} → ${m.to.join(', ')}  [${meta}]  ${ago(m.at)}\n`);
+  console.log(m.body.replace(/^/gm, '   ') + '\n');
+}
+
+function readBody(positionals: string[]): string {
+  return positionals.join(' ') === '-' ? readFileSync(0, 'utf8') : positionals.join(' ');
+}
+
+async function review(repo: string, sub: string | undefined, positionals: string[], flags: Record<string, string | boolean | undefined>) {
+  const pr = flags.pr ? Number(flags.pr) : NaN;
+  if (sub !== 'gate-all' && !Number.isInteger(pr)) fail('review requires --pr <number>');
+  switch (sub) {
+    case 'request': {
+      const branch = (flags.branch as string) ?? git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']);
+      const opp = (flags.opp as string) ?? /^opp\/(OPP-\d{4})-/.exec(branch)?.[1];
+      if (!opp) fail('review request needs --opp OPP-XXXX (or run it from an opp/OPP-XXXX-* branch)');
+      const r = requestReview(repo, requireAgent(repo), { pr, branch, opp, url: flags.url as string });
+      return console.log(`review requested for PR #${r.pr} (author ${r.author}); reviewers notified`);
+    }
+    case 'submit': {
+      const sha = (flags.sha as string) ?? fail('submit requires --sha: the exact head commit you reviewed');
+      const head = prHead(repo, pr);
+      if (head !== sha) fail(`PR #${pr} head is now ${head.slice(0, 7)}, not ${sha.slice(0, 7)}. Review the new head.`);
+      const r = submitReview(repo, requireAgent(repo), {
+        pr,
+        sha,
+        verdict: flags.verdict as Verdict,
+        blocking: Number(flags.blocking ?? 0),
+        body: readBody(positionals),
+      });
+      return console.log(`recorded ${r.verdict} on PR #${pr} @ ${sha.slice(0, 7)}`);
+    }
+    case 'status': {
+      const sha = prHead(repo, pr);
+      if (flags.sha && flags.sha !== sha) fail(`PR #${pr} head is ${sha.slice(0, 7)}, not ${String(flags.sha).slice(0, 7)}: the gate only judges the current head`);
+      const view = fetchBus(repo);
+      const reviews = listReviews(view, pr);
+      const request = readRequest(view, pr);
+      const gate = evaluate(request, reviews, sha, authorsOf(view, request));
+      for (const r of reviews) {
+        console.log(`  ${r.at}  ${r.reviewer.padEnd(16)} ${r.verdict.padEnd(16)} @ ${r.sha.slice(0, 7)}${r.sha === sha ? '' : ' (outdated)'}`);
+      }
+      console.log(`${gate.state.toUpperCase()}: ${gate.description}`);
+      if (gate.state !== 'success') process.exit(1);
+      return;
+    }
+    case 'gate-all': {
+      const token = process.env.GITHUB_TOKEN ?? fail('GITHUB_TOKEN is required');
+      const slug = process.env.GITHUB_REPOSITORY ?? fail('GITHUB_REPOSITORY is required');
+      const view = fetchBus(repo);
+      for (const p of await openPulls(token, slug)) {
+        const request = readRequest(view, p.number);
+        const gate = evaluate(request, listReviews(view, p.number), p.sha, authorsOf(view, request));
+        await setStatus(token, slug, p.sha, gate, `https://github.com/${slug}/tree/${BUS_BRANCH}/reviews/pr-${p.number}`);
+        console.log(`#${p.number} @ ${p.sha.slice(0, 7)}: ${gate.state} (${gate.description})`);
+      }
+      return;
+    }
+    default:
+      fail('review subcommands: request, submit, status, gate-all');
+  }
+}
+
+/** Identities that count as human: every registered human-role agent, plus "human". */
+/** `--hold-hours 2` (every holdable check) or `--hold-hours publish=8,merge=1` (per check). */
+function parseHoldHours(raw: string): number | Partial<Record<HoldableCheck, number>> {
+  const positive = (v: string) => {
+    const n = Number(v);
+    if (!(n > 0) || n > 24 * 14) fail('--hold-hours takes hours between 0 and 336');
+    return n;
+  };
+  if (!raw.includes('=')) return positive(raw);
+  const out: Partial<Record<HoldableCheck, number>> = {};
+  for (const pair of raw.split(',').map((s) => s.trim()).filter(Boolean)) {
+    const [c, v] = pair.split('=');
+    if (!(HOLDABLE_CHECKS as readonly string[]).includes(c!)) fail(`--hold-hours checks: ${HOLDABLE_CHECKS.join(', ')}`);
+    out[c as HoldableCheck] = positive(v ?? '');
+  }
+  return out;
+}
+
+function humansOf(view: BusView | null): Set<string> {
+  const agents = view ? listAgents(view) : [];
+  const out = new Set(agents.filter((a) => a.role === 'human').map((a) => a.id));
+  // The bare id "human" counts too, unless something registered under it with another role.
+  if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.add('human');
+  return out;
+}
+
+function reviewersOf(view: BusView): Set<string> {
+  return new Set(listAgents(view).filter((a) => a.role === 'reviewer').map((a) => a.id));
+}
+
+function policyOf(repo: string, view: BusView | null): Policy {
+  return currentPolicy(repo, view, humansOf(view));
+}
+
+async function autonomy(repo: string, sub: string | undefined, positionals: string[], flags: Record<string, string | boolean | undefined>) {
+  switch (sub ?? 'show') {
+    case 'show':
+      return console.log(describe(policyOf(repo, tryBus(repo))));
+    case 'set': {
+      const level = positionals[0];
+      if (!level || !(LEVELS as readonly string[]).includes(level)) fail(`autonomy set needs a level: ${LEVELS.join(', ')}`);
+      const checks: Partial<Record<Check, Mode>> = {};
+      for (const pair of String(flags.check ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
+        const [c, m] = pair.split('=');
+        if (!(CHECKS as readonly string[]).includes(c!) || !(MODES as readonly string[]).includes(m!)) fail(`--check takes CHECK=MODE pairs (checks: ${CHECKS.join(', ')}; modes: ${MODES.join(', ')})`);
+        checks[c as Check] = m as Mode;
+      }
+      const hold = flags['hold-hours'] === undefined ? undefined : parseHoldHours(String(flags['hold-hours']));
+      setLevel(repo, requireAgent(repo), {
+        level: level as Policy['level'],
+        ...(Object.keys(checks).length ? { checks } : {}),
+        ...(hold !== undefined ? { hold_hours: hold } : {}),
+      });
+      return console.log(describe(policyOf(repo, fetchBus(repo))));
+    }
+    case 'check': {
+      const check = positionals[0] as Check;
+      if (!(CHECKS as readonly string[]).includes(check)) fail(`autonomy check needs one of: ${CHECKS.join(', ')}`);
+      const agent = requireAgent(repo);
+      const view = fetchBus(repo);
+      const humans = humansOf(view);
+      const policy = currentPolicy(repo, view, humans);
+      let v: { ok: boolean; reason: string };
+      switch (check) {
+        case 'work':
+          v = workVerdict(policy, agent, { opp: flags.opp as string | undefined, messages: flags.opp ? thread(view, flags.opp as string) : [], humans });
+          break;
+        case 'select': {
+          v = selectVerdict(policy);
+          const id = flags.opp as string | undefined;
+          if (id) {
+            const opps = matrixOrDie(repo);
+            const opp = opps.find((o) => o.id === id) ?? fail(`${id} is not in the matrix on this checkout`);
+            v = pickVerdict(opp, opps, { selectAuto: v.ok, heading: currentHeading(repo, view, humans).heading });
+          }
+          break;
+        }
+        case 'plan': {
+          const opp = (flags.opp as string) ?? fail('autonomy check plan needs --opp');
+          v = planVerdict(policy, thread(view, opp), opp, agent.id, humans, Date.now(), reviewersOf(view));
+          break;
+        }
+        case 'merge': {
+          const pr = Number(flags.pr);
+          if (!Number.isInteger(pr)) fail('autonomy check merge needs --pr');
+          const sha = prHead(repo, pr);
+          const request = readRequest(view, pr);
+          const reviews = listReviews(view, pr).filter((r) => r.sha === sha && r.verdict !== 'comment');
+          const gate = evaluate(request, listReviews(view, pr), sha, authorsOf(view, request));
+          // Each human's newest verdict on this head counts; a later approval lifts their own objection.
+          const humanLatest = new Map(reviews.filter((r) => humans.has(r.reviewer)).map((r) => [r.reviewer, r.verdict]));
+          v = mergeVerdict(policy, {
+            gate: gate.state,
+            approvedAt: reviews.filter((r) => r.verdict === 'approve').at(-1)?.at,
+            humanApproved: [...humanLatest.values()].includes('approve'),
+            humanObjected: [...humanLatest.values()].includes('request-changes'),
+          });
+          break;
+        }
+        case 'release':
+          v = releaseVerdict(policy, agent);
+          break;
+        case 'publish': {
+          const id = (flags.post as string) ?? fail('autonomy check publish needs --post ID');
+          const p = listPosts(view).find((x) => x.id === id) ?? fail(`no post ${id}`);
+          v = approveVerdict(policy, publishConfigOrDie(repo), agent, p, Date.now(), humans);
+          break;
+        }
+      }
+      console.log(`${v.ok ? 'GO' : 'WAIT'} (${check}: ${policy.checks[check]}, level ${policy.level}): ${v.reason}`);
+      if (!v.ok) process.exit(1);
+      return;
+    }
+    default:
+      fail('autonomy subcommands: show, set, check');
+  }
+}
+
+const csv = (v: string | boolean | undefined) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : []);
+
+async function heading(repo: string, sub: string | undefined, flags: Record<string, string | boolean | undefined>) {
+  const show = (view: BusView | null) => {
+    const humans = humansOf(view);
+    const current = currentHeading(repo, view, humans);
+    const policy = currentPolicy(repo, view, humans);
+    console.log(describeHeading(current));
+    console.log(
+      policy.checks.select === 'auto'
+        ? `  select is auto (level ${policy.level}): agents pick selected items first, then scored items that fit this heading`
+        : `  select is human (level ${policy.level}): agents pick only items a human marked selected; the heading takes over at autopilot or with \`--check select=auto\``,
+    );
+    const unknown = unknownIds(current.heading, loadMatrix(repo).opportunities.map((o) => o.id));
+    if (unknown.length) console.log(`  warning: not in the matrix on this checkout: ${unknown.join(', ')}`);
+  };
+  switch (sub ?? 'show') {
+    case 'show':
+      return show(tryBus(repo));
+    case 'set': {
+      const raw = {
+        ...(typeof flags.note === 'string' ? { note: flags.note } : {}),
+        ...(flags.pillar ? { pillars: csv(flags.pillar) } : {}),
+        ...(flags.theater ? { theaters: csv(flags.theater) } : {}),
+        ...(flags.type ? { types: csv(flags.type) } : {}),
+        ...(flags.milestone ? { milestones: csv(flags.milestone) } : {}),
+        ...(flags.include ? { include: csv(flags.include) } : {}),
+        ...(flags.exclude ? { exclude: csv(flags.exclude) } : {}),
+        ...(flags['max-effort'] !== undefined ? { max_effort: Number(flags['max-effort']) } : {}),
+      };
+      if (!Object.keys(raw).length) fail('heading set needs at least one of --note, --pillar, --theater, --type, --milestone, --include, --exclude, --max-effort');
+      const parsed = Heading.safeParse(raw);
+      if (!parsed.success) fail(`heading is invalid: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}`);
+      setHeading(repo, requireAgent(repo), parsed.data);
+      return show(fetchBus(repo));
+    }
+    case 'clear':
+      setHeading(repo, requireAgent(repo), null);
+      return show(fetchBus(repo));
+    default:
+      fail('heading subcommands: show, set, clear');
+  }
+}
+
+async function main(argv: string[]) {
+  const [command, ...rest] = argv;
+  if (!command || command === 'help' || command === '--help') return console.log(HELP);
+  const repo = repoRoot();
+  // `due --check` takes no value, but `--check` is `autonomy set`'s CHECK=MODE flag; lift it out first.
+  const dueCheck = command === 'due' && rest.includes('--check');
+  const { values: flags, positionals } = parseArgs({
+    args: dueCheck ? rest.filter((a) => a !== '--check') : rest,
+    allowPositionals: true,
+    options: {
+      all: { type: 'boolean' },
+      any: { type: 'boolean' },
+      limit: { type: 'string' },
+      role: { type: 'string' },
+      id: { type: 'string' },
+      note: { type: 'string' },
+      steal: { type: 'boolean' },
+      'for-human': { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
+      force: { type: 'boolean' },
+      to: { type: 'string' },
+      kind: { type: 'string' },
+      opp: { type: 'string' },
+      'reply-to': { type: 'string' },
+      'mark-read': { type: 'boolean' },
+      title: { type: 'string' },
+      type: { type: 'string' },
+      pillar: { type: 'string' },
+      summary: { type: 'string' },
+      source: { type: 'string' },
+      mode: { type: 'string' },
+      pr: { type: 'string' },
+      sha: { type: 'string' },
+      verdict: { type: 'string' },
+      blocking: { type: 'string' },
+      url: { type: 'string' },
+      branch: { type: 'string' },
+      port: { type: 'string' },
+      demo: { type: 'boolean' },
+      out: { type: 'string' },
+      as: { type: 'string' },
+      'no-reliability': { type: 'boolean' },
+      '2d': { type: 'boolean' },
+      portfolio: { type: 'string' },
+      entry: { type: 'boolean' },
+      theater: { type: 'string' },
+      severity: { type: 'string' },
+      channel: { type: 'string' },
+      at: { type: 'string' },
+      ref: { type: 'string' },
+      pass: { type: 'boolean' },
+      fail: { type: 'boolean' },
+      link: { type: 'string' },
+      reason: { type: 'string' },
+      check: { type: 'string' },
+      'hold-hours': { type: 'string' },
+      post: { type: 'string' },
+      days: { type: 'string' },
+      level: { type: 'string' },
+      'grace-hours': { type: 'string' },
+      'archive-days': { type: 'string' },
+      json: { type: 'boolean' },
+      soon: { type: 'string' },
+      milestone: { type: 'string' },
+      include: { type: 'string' },
+      exclude: { type: 'string' },
+      'max-effort': { type: 'string' },
+      platform: { type: 'string' },
+      name: { type: 'string' },
+      purpose: { type: 'string' },
+      owner: { type: 'string' },
+      handle: { type: 'string' },
+      status: { type: 'string' },
+      adapter: { type: 'string' },
+      'token-env': { type: 'string' },
+      tagline: { type: 'string' },
+      audience: { type: 'string' },
+      voice: { type: 'string' },
+      topics: { type: 'string' },
+      start: { type: 'string' },
+      commits: { type: 'string' },
+      bus: { type: 'boolean' },
+      stdin: { type: 'string' },
+      require: { type: 'boolean' },
+      repo: { type: 'string' },
+      'count-only': { type: 'boolean' },
+      weeks: { type: 'string' },
+      estimate: { type: 'string' },
+    },
+  });
+
+  switch (command) {
+    case 'validate': {
+      const { opportunities, errors } = loadMatrix(repo);
+      errors.push(...loadMilestones(repo).errors);
+      try {
+        const h = fileHeading(repo);
+        if (h) for (const id of unknownIds(h, opportunities.map((o) => o.id))) errors.push(`lodestar.yaml: heading names ${id}, which is not in the matrix`);
+      } catch (e) {
+        errors.push((e as Error).message);
+      }
+      errors.push(...loadChannels(repo).errors);
+      if (errors.length) fail(`${errors.length} problem(s):\n  ${errors.join('\n  ')}`);
+      return console.log(`ok: ${opportunities.length} opportunities valid`);
+    }
+
+    case 'due': {
+      // Only the bare `--check` is lifted out above; `--check=1` would land here and skip the check silently.
+      if (flags.check !== undefined) fail('`due --check` takes no value');
+      const soonDays = flags.soon === undefined ? DEFAULT_SOON_DAYS : flags.soon.trim() === '' ? NaN : Number(flags.soon);
+      if (!(Number.isInteger(soonDays) && soonDays >= 0 && soonDays <= 365)) fail('--soon takes a whole number of days between 0 and 365');
+      const { milestones, errors } = loadMilestones(repo);
+      if (errors.length) fail(`${errors.join('\n  ')}\n  (run \`lodestar validate\`)`);
+      const countdown = buildCountdown(matrixOrDie(repo), milestones, Date.now(), { soonDays });
+      process.stdout.write(flags.json ? JSON.stringify(countdown, null, 2) + '\n' : renderCountdown(countdown));
+      if (dueCheck) {
+        const problems = checkCountdown(countdown);
+        if (problems.length) fail(`${problems.length} date problem(s):\n  ${problems.join('\n  ')}`);
+      }
+      return;
+    }
+
+    case 'velocity': {
+      const weeks = flags.weeks === undefined ? DEFAULT_WEEKS : flags.weeks.trim() === '' ? NaN : Number(flags.weeks);
+      if (!(Number.isInteger(weeks) && weeks >= 1 && weeks <= 104)) fail('--weeks takes a whole number of weeks between 1 and 104');
+      if (flags.type && !(TYPES as readonly string[]).includes(flags.type)) fail(`--type must be one of: ${TYPES.join(', ')}`);
+      if (flags.pillar && !(PILLARS as readonly string[]).includes(flags.pillar)) fail(`--pillar must be one of: ${PILLARS.join(', ')}`);
+      const velocity = buildVelocity(matrixOrDie(repo), Date.now(), { weeks });
+      let calibration;
+      if (flags.estimate !== undefined) {
+        const effort = flags.estimate.trim() === '' ? NaN : Number(flags.estimate);
+        if (!(Number.isFinite(effort) && effort > 0)) fail('--estimate takes a positive number of points');
+        calibration = calibrate(velocity, effort, { type: flags.type, pillar: flags.pillar });
+      } else if (flags.type || flags.pillar) {
+        fail('--type and --pillar go with --estimate');
+      }
+      if (flags.json) return console.log(JSON.stringify(calibration ? { ...velocity, calibration } : velocity, null, 2));
+      process.stdout.write(renderVelocity(velocity));
+      if (calibration) console.log(`\nCALIBRATION\n  ${calibrationLine(calibration)}`);
+      return;
+    }
+
+    case 'rank': {
+      const ranked = rank(matrixOrDie(repo), { includeClosed: flags.all });
+      const view = tryBus(repo);
+      const claims = new Map((view ? listClaims(view) : []).map((c) => [c.opp, c]));
+      const rows = [['ID', 'WSJF', 'STATUS', 'READY', 'MODE', 'CLAIM', 'TITLE']];
+      for (const r of ranked) {
+        const c = claims.get(r.opp.id);
+        const ready = r.readiness.ready ? 'yes' : r.readiness.blockedBy.length ? `blocked:${r.readiness.blockedBy.join(',')}` : `no:${r.readiness.reason}`;
+        rows.push([r.opp.id, r.wsjf?.toFixed(2) ?? '-', r.opp.status, ready, r.opp.agent_mode, c ? `${c.agent}${isStale(c) ? ' (stale)' : ''}` : '', r.opp.title]);
+      }
+      return console.log(table(rows));
+    }
+
+    case 'graph': {
+      const view = tryBus(repo);
+      return process.stdout.write(renderGraph(matrixOrDie(repo), view ? listClaims(view) : [], { includeClosed: flags.all }));
+    }
+
+    case 'next': {
+      const view = fetchBus(repo);
+      const humans = humansOf(view);
+      const policy = currentPolicy(repo, view, humans);
+      const selectAuto = policy.checks.select === 'auto';
+      const current = currentHeading(repo, view, humans);
+      const ready = nextReady(matrixOrDie(repo), listClaims(view), { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading });
+      if (selectAuto) console.log(describeHeading(current));
+      if (!ready.length) {
+        if (flags.any) return console.log('Nothing ready and unclaimed.');
+        return console.log(
+          selectAuto
+            ? 'Nothing ready and unclaimed fits the heading. (Try --any to see what is off course, or ask the human to change the heading.)'
+            : `Nothing selected is ready and unclaimed. A human selects work at automation level ${policy.level}: ask them to select items, or to let the heading select (autopilot, or \`lodestar autonomy set ${policy.level} --check select=auto\`). --any shows what is ready.`,
+        );
+      }
+      const rows = [['ID', 'WSJF', 'STATUS', 'VIA', 'MODE', 'BRANCH']];
+      for (const r of ready) rows.push([r.opp.id, r.wsjf!.toFixed(2), r.opp.status, r.via === 'any' ? 'any (not selected)' : r.via, r.opp.agent_mode, branchFor(r.opp.id, r.opp.title)]);
+      return console.log(table(rows));
+    }
+
+    case 'new': {
+      const agent = requireAgent(repo);
+      const { title, type, pillar } = flags;
+      if (!title || !type || !pillar) fail('new requires --title, --type and --pillar');
+      if (!(TYPES as readonly string[]).includes(type)) fail(`--type must be one of: ${TYPES.join(', ')}`);
+      if (!(PILLARS as readonly string[]).includes(pillar)) fail(`--pillar must be one of: ${PILLARS.join(', ')}`);
+      const mode = flags.mode ?? 'agent+review';
+      if (!(AGENT_MODES as readonly string[]).includes(mode)) fail(`--mode must be one of: ${AGENT_MODES.join(', ')}`);
+      const known = loadMatrix(repo).opportunities.map((o) => o.id);
+      const id = reserveId(repo, agent, known, title);
+      const opp = {
+        id,
+        title,
+        type,
+        pillar,
+        status: 'candidate',
+        summary: flags.summary ?? 'TODO: describe the opportunity and the evidence for it.',
+        source: [flags.source ?? `agent:${agent.id}`],
+        depends_on: [],
+        agent_mode: mode,
+        acceptance: [],
+      };
+      const file = join(repo, MATRIX_DIR, `${id}.yaml`);
+      writeFileSync(file, YAML.stringify(opp));
+      return console.log(`reserved ${id}; wrote ${join(MATRIX_DIR, `${id}.yaml`)} (commit it in your PR)`);
+    }
+
+    case 'quick': {
+      const what = positionals.join(' ').trim();
+      if (what.length < 3) fail('quick requires what you are doing: lodestar quick "<what>"');
+      const { type, pillar } = flags;
+      if (type && !(TYPES as readonly string[]).includes(type)) fail(`--type must be one of: ${TYPES.join(', ')}`);
+      if (pillar && !(PILLARS as readonly string[]).includes(pillar)) fail(`--pillar must be one of: ${PILLARS.join(', ')}`);
+      const known = matrixOrDie(repo).map((o) => o.id);
+      const view = fetchBus(repo);
+      // The same work check as `claim`, before anything is written. A quick item is new, so no human
+      // `order` can name it yet: where a human assigns work, the human creates the item and orders it.
+      const humans = humansOf(view);
+      const work = workVerdict(currentPolicy(repo, view, humans), currentAgent(repo) ?? { id: 'unregistered', role: 'builder' }, { humans });
+      if (!work.ok) fail(`${work.reason} \`quick\` cannot take work on its own here: ask the human to create the item and send you an \`order\` for it, then \`lodestar claim\` it.`);
+      const { agent, registered } = ensureRegistered(repo, view);
+      if (registered) console.log(`registered ${agent.id} (${agent.role})`);
+      const id = reserveId(repo, agent, known, what.split('\n')[0]!);
+      const opp = quickItem(id, what, agent.id, { type: type as (typeof TYPES)[number] | undefined, pillar: pillar as (typeof PILLARS)[number] | undefined });
+      writeFileSync(join(repo, MATRIX_DIR, `${id}.yaml`), YAML.stringify(opp));
+      const c = claim(repo, agent, id, branchFor(id, opp.title), { note: `quick: ${opp.title}` });
+      console.log(`claimed ${c.opp}; wrote ${join(MATRIX_DIR, `${id}.yaml`)}. Work on branch: ${c.branch}`);
+      console.log('Finish it like any other item: commit the file in your PR with `status: done` and `actuals`, review gate, merge, `lodestar release`.');
+      return;
+    }
+
+    case 'branches': {
+      if (positionals[0] !== 'prune') fail('usage: lodestar branches prune [--dry-run]');
+      const token = process.env.GITHUB_TOKEN || fail('GITHUB_TOKEN is required (locally: GITHUB_TOKEN=$(gh auth token))');
+      const slug = process.env.GITHUB_REPOSITORY || fail('GITHUB_REPOSITORY is required (owner/repo)');
+      const dryRun = flags['dry-run'] ?? false;
+      // No tryBus here: without the bus we cannot see claims, so nothing may be deleted.
+      const claimed = listClaims(fetchBus(repo)).map((c) => c.branch);
+      const result = await prune(githubBranches(token, slug), { busBranch: BUS_BRANCH, claimed, dryRun });
+      for (const k of result.keep) console.log(`keep    ${k.branch} (PR #${k.pr} merged, but ${k.reason})`);
+      for (const d of result.delete) console.log(`${dryRun ? 'would delete' : 'deleted'}  ${d.branch} (PR #${d.pr} merged)`);
+      for (const f of result.failed) console.error(`failed  ${f.branch}: ${f.error}`);
+      if (!result.delete.length && !result.failed.length) console.log('No merged branches to delete.');
+      if (dryRun && result.delete.length) console.log(`dry run: ${result.delete.length} branch(es) not deleted`);
+      if (result.failed.length) process.exit(1);
+      return;
+    }
+
+    case 'hello': {
+      if (!flags.role) fail(`hello requires --role (${ROLES.join(', ')})`);
+      const record = hello(repo, flags.role as Role, flags.id, flags.note);
+      console.log(`hello ${record.id} (${record.role}). Identity saved to .lodestar/agent.json.`);
+      console.log('Next: `lodestar inbox`, then `lodestar next`.');
+      return;
+    }
+
+    case 'whoami': {
+      const agent = currentAgent(repo);
+      return console.log(agent ? `${agent.id} (${agent.role})` : 'unregistered — run `lodestar hello --role <role>`');
+    }
+
+    case 'status': {
+      const view = fetchBus(repo);
+      const me = currentAgent(repo);
+      const agents = listAgents(view).sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
+      console.log(`AGENTS\n${agents.length ? table([['ID', 'ROLE', 'LAST SEEN', 'NOTE'], ...agents.map((a) => [a.id + (a.id === me?.id ? ' *' : ''), a.role, ago(a.lastSeenAt), a.note ?? ''])]) : '(none)'}\n`);
+      const claims = listClaims(view);
+      console.log(`CLAIMS\n${claims.length ? table([['OPP', 'AGENT', 'HEARTBEAT', 'BRANCH', 'NOTE'], ...claims.map((c: Claim) => [c.opp, c.agent, ago(c.heartbeatAt) + (isStale(c) ? ' STALE' : ''), c.branch, (c.humanDecision ? `[for human: ${c.humanDecision}] ` : '') + (c.note ?? '')])]) : '(none)'}\n`);
+      if (me) console.log(`UNREAD for ${me.id}: ${inbox(view, me).length}`);
+      return;
+    }
+
+    case 'claim': {
+      const agent = requireAgent(repo);
+      const oppId = positionals[0] ?? fail('claim requires an opportunity id');
+      const opp = matrixOrDie(repo).find((o) => o.id === oppId) ?? fail(`${oppId} is not in the matrix on this checkout`);
+      const durable = statusOnMain(repo, oppId);
+      if (durable === 'done' || durable === 'rejected') fail(`${oppId} is ${durable} on main`);
+      const forHuman = flags['for-human'] ?? false;
+      const refusal = claimRefusal(oppId, opp.agent_mode, agent, { forHuman, note: flags.note });
+      if (refusal) fail(refusal);
+      const view = tryBus(repo);
+      const humans = humansOf(view);
+      const policy = currentPolicy(repo, view, humans);
+      const work = workVerdict(policy, agent, { opp: oppId, messages: view ? thread(view, oppId) : [], humans });
+      if (!work.ok && !forHuman) fail(work.reason);
+      const planMode = policy.checks.plan;
+      const c = claim(repo, agent, oppId, branchFor(oppId, opp.title), { steal: flags.steal, note: flags.note, forHuman });
+      console.log(`claimed ${c.opp}. Work on branch: ${c.branch}`);
+      if (opp.agent_mode === 'agent+review') {
+        console.log(
+          planMode === 'human'
+            ? 'This item is agent+review: post a plan (`--kind decision-request --to human`) and wait for a `decision` reply before implementing.'
+            : `This item is agent+review and the plan check is ${planMode}: post a plan (\`--kind decision-request --to reviewer,human\`), then go ahead once \`lodestar autonomy check plan --opp ${oppId}\` says GO.`,
+        );
+      }
+      return;
+    }
+
+    case 'heartbeat': {
+      const touched = heartbeat(repo, requireAgent(repo), positionals[0], flags.note);
+      return console.log(touched.length ? `heartbeat: ${touched.map((c) => c.opp).join(', ')}` : 'no claims held');
+    }
+
+    case 'release': {
+      const oppId = positionals[0] ?? fail('release requires an opportunity id');
+      release(repo, requireAgent(repo), oppId, { force: flags.force });
+      return console.log(`released ${oppId}`);
+    }
+
+    case 'post': {
+      const agent = requireAgent(repo);
+      if (!flags.to || !flags.kind) fail('post requires --to and --kind');
+      const body = readBody(positionals);
+      if (!body.trim()) fail('post requires a message body');
+      const m = post(repo, agent, {
+        to: flags.to.split(',').map((s) => s.trim()).filter(Boolean),
+        kind: flags.kind as Kind,
+        body,
+        opp: flags.opp,
+        replyTo: flags['reply-to'],
+      });
+      return console.log(`posted ${m.id}`);
+    }
+
+    case 'inbox': {
+      const agent = requireAgent(repo);
+      const view = fetchBus(repo);
+      const messages = inbox(view, agent, { unreadOnly: !flags.all });
+      if (!messages.length) console.log(flags.all ? 'No messages.' : 'No unread messages.');
+      messages.forEach(printMessage);
+      // Only write when there's something to mark: the old cursor stays correct otherwise.
+      if (flags['mark-read'] && view.commit && messages.length) {
+        markRead(repo, agent, view.commit);
+        console.log(`marked ${messages.length} read`);
+      }
+      return;
+    }
+
+    case 'thread': {
+      const oppId = positionals[0] ?? fail('thread requires an opportunity id');
+      const messages = thread(fetchBus(repo), oppId);
+      if (!messages.length) console.log(`No messages about ${oppId}.`);
+      messages.forEach(printMessage);
+      return;
+    }
+
+    case 'review':
+      return review(repo, positionals[0], positionals.slice(1), flags);
+
+    case 'reap': {
+      const agent = requireAgent(repo);
+      const num = (flag: string | undefined, name: string, dflt: number) => {
+        if (flag === undefined) return dflt;
+        const n = Number(flag);
+        if (!(n > 0 && n <= 24 * 365)) fail(`--${name} takes a positive number`);
+        return n;
+      };
+      const graceHours = num(flags['grace-hours'], 'grace-hours', DEFAULT_GRACE_HOURS);
+      const archiveDays = num(flags['archive-days'], 'archive-days', DEFAULT_ARCHIVE_DAYS);
+      const dryRun = flags['dry-run'] ?? false;
+      const humans = humansOf(tryBus(repo));
+      const plan = reap(repo, agent, { graceHours, archiveDays, dryRun, closed: closedOnMain(repo), humans });
+      const verb = dryRun ? 'would ' : '';
+      for (const c of plan.warn) console.log(`${verb}warn ${c.agent}: claim on ${c.opp} is stale (heartbeat ${ago(c.heartbeatAt)})`);
+      for (const r of plan.release) console.log(`${verb}release ${r.claim.opp} from ${r.claim.agent} (warned ${ago(r.warnedAt)})`);
+      for (const c of plan.keptForHuman) console.log(`kept ${c.opp} (${c.agent}): it carries a human decision`);
+      console.log(`${verb}archive ${plan.archive.length} old message(s)`);
+      return;
+    }
+
+    case 'init': {
+      const level = flags.level ?? 'guided';
+      if (!(LEVELS as readonly string[]).includes(level)) fail(`--level takes one of: ${LEVELS.join(', ')}`);
+      const dryRun = flags['dry-run'] ?? false;
+      let results;
+      try {
+        results = init(repo, { level: level as Policy['level'], dryRun });
+      } catch (e) {
+        fail((e as Error).message);
+      }
+      const warn = pinWarning();
+      if (warn) console.warn(`warning: ${warn}`);
+      for (const r of results) console.log(`${dryRun && r.action !== 'kept' ? `would be ${r.action}` : r.action}  ${r.path}`);
+      if (!dryRun) {
+        console.log(`\nNext: commit these in a PR, then \`scripts/lodestar hello --role builder\` (creates the bus branch) and add work with \`scripts/lodestar new --title "..."\`.`);
+        console.log(`Automation level: ${level}. Change it in lodestar.yaml, or as a human with \`scripts/lodestar autonomy set\`.`);
+      }
+      return;
+    }
+
+    case 'report': {
+      const days = flags.days === undefined ? 1 : Number(flags.days);
+      if (!(Number.isInteger(days) && days >= 1 && days <= 90)) fail('--days takes a whole number of days between 1 and 90');
+      const paths = positionals.length ? positionals.map((p) => resolvePath(p)) : [repo];
+      const reports = [];
+      for (const path of paths) {
+        if (!existsSync(join(path, MATRIX_DIR))) fail(`${path} has no ${MATRIX_DIR}: is it a Lodestar repo?`);
+        const view = tryBus(path);
+        const humans = humansOf(view);
+        const input = await readLive(path, null, { reliability: false });
+        const heading = currentHeading(path, view, humans);
+        // A file heading carries no date of its own: the last commit to lodestar.yaml is the nearest thing.
+        if (heading.source === 'file') {
+          try {
+            const at = git(path, ['log', '-1', '--format=%cI', '--', CONFIG_FILE]);
+            if (at) heading.setAt = new Date(at).toISOString();
+          } catch {
+            // not a git checkout, or the file is not committed yet: the report says where, not when
+          }
+        }
+        reports.push(buildReport(input, currentPolicy(path, view, humans), humans, { days, heading }));
+      }
+      const text = flags.json ? JSON.stringify(reports, null, 2) + '\n' : renderReport(reports, { days });
+      if (flags.out) {
+        writeFileSync(flags.out, text);
+        return console.log(`wrote ${flags.out}`);
+      }
+      return process.stdout.write(text);
+    }
+
+    case 'observatory':
+    case 'warroom': {
+      // Commands are a human's: use --as, else this checkout's identity if it is a human, else "human".
+      const current = currentAgent(repo);
+      if (!flags.as && !flags.demo && !flags.out && current && current.role !== 'human') {
+        fail(`this checkout's identity is ${current.id} (${current.role}). The Observatory gives commands as a human: pass --as <your-id>, or use --demo / --out.`);
+      }
+      if (flags.as && !/^[a-z0-9][a-z0-9-]{1,40}$/.test(flags.as)) fail(`--as must be an agent id (lowercase letters, digits, dashes)`);
+      const me = flags.as ? { id: flags.as, role: 'human' as const } : current?.role === 'human' ? current : { id: 'human', role: 'human' as const };
+      const opts = { repo, demo: flags.demo ?? false, me, reliability: !flags['no-reliability'], portfolio: flags.portfolio };
+      if (flags.entry) {
+        // One project's line in a portfolio file: a headquarters repo collects these (docs/observatory.md).
+        const snap = await snapshotOnce(opts);
+        const { current: _current, ...mine } = snap.sky.ventures.flatMap((v) => v.projects).find((p) => p.current)!;
+        return console.log(JSON.stringify({ venture: snap.project.venture, project: mine }, null, 2));
+      }
+      if (flags.out) {
+        writeSnapshot(flags.out, await snapshotOnce(opts));
+        return console.log(`wrote ${flags.out} (read-only snapshot${opts.demo ? ', demo data' : ''})`);
+      }
+      const { url } = await serve({ ...opts, port: Number(flags.port ?? 4680), three: !flags['2d'] });
+      console.log(`Observatory ${opts.demo ? '(DEMO, fictional data) ' : ''}at ${url}  commands given as ${me.id}. Ctrl-C to stop.`);
+      return new Promise<void>(() => {});
+    }
+
+    case 'event': {
+      const agent = requireAgent(repo);
+      if (!flags.theater || !flags.title) fail('event requires --theater and --title');
+      const e = logEvent(repo, agent, {
+        theater: flags.theater as Theater,
+        title: flags.title,
+        severity: (flags.severity ?? 'info') as Severity,
+        detail: positionals.length ? readBody(positionals) : undefined,
+        opp: flags.opp,
+        link: flags.link,
+      });
+      return console.log(`logged ${e.severity} in ${e.theater}: ${e.id}`);
+    }
+
+    case 'posts': {
+      const agent = requireAgent(repo);
+      const [sub, id] = positionals;
+      const config = publishConfigOrDie(repo);
+      const legalOf = (p: QueuedPost) => {
+        const state = legalState(config, p);
+        return state === 'off' ? '' : ` · legal: ${state}`;
+      };
+      const show = (p: QueuedPost) =>
+        console.log(
+          `${p.id}  [${p.state}] ${kindOf(p)} → ${p.channel} (${p.theater}) by ${p.author}${p.opp ? ` · ${p.opp}` : ''}${p.ref ? ` · ref ${p.ref}` : ''}${legalOf(p)}${p.scheduledFor ? ` · at ${p.scheduledFor}` : ''}${p.sendHeld ? ' · HELD: a send may have gone out, check the channel' : ''}${p.attempts?.length ? ` · last send failed: ${p.attempts.at(-1)!.error}` : ''}\n   ${p.body.replace(/\n/g, '\n   ')}\n`,
+        );
+      const withLegal = (p: QueuedPost) => ({ ...p, kind: kindOf(p), legalState: legalState(config, p) });
+      switch (sub) {
+        case 'queue': {
+          if (!flags.channel) fail('posts queue requires --channel');
+          let p: QueuedPost;
+          try {
+            p = queuePost(repo, agent, { channel: flags.channel, body: readBody(positionals.slice(1)), theater: flags.theater as QueuedPost['theater'] | undefined, opp: flags.opp, kind: flags.kind, scheduledFor: flags.at, ref: flags.ref });
+          } catch (e) {
+            // The same ref again is a job that ran twice, not an error: say which post it is and exit 0.
+            if (e instanceof DuplicateRef) return console.log(`already queued ${e.existing.id} (ref ${flags.ref}, ${e.existing.state}, by ${e.existing.author})`);
+            if (e instanceof BusConflict) throw e;
+            fail((e as Error).message.split('\n')[0]!);
+          }
+          const mode = policyOf(repo, tryBus(repo)).checks.publish;
+          const gate = legalGateFor(config, p);
+          const legal = gate === 'off' ? '' : ` It needs a legal pass first, from ${gate === 'human' ? 'a human' : 'an agent other than you'} (\`lodestar posts legal ${p.id} --pass\`).`;
+          return console.log(`queued ${p.id} at the publish gate; ${mode === 'human' ? 'a human must approve it before it goes out' : mode === 'hold' ? 'another agent may approve it once the hold window passes, unless a human stops it' : 'another agent may approve it'}.${legal}`);
+        }
+        case 'list': {
+          const posts = listPosts(fetchBus(repo)).filter((p) => flags.all || p.state === 'queued' || p.state === 'approved');
+          if (flags.json) return console.log(JSON.stringify(posts.map(withLegal), null, 2));
+          if (!posts.length) return console.log('No posts at the gate.');
+          return posts.forEach(show);
+        }
+        case 'legal': {
+          if (!id) fail('posts legal requires a post id');
+          if (!!flags.pass === !!flags.fail) fail('posts legal needs exactly one of --pass or --fail');
+          const legalView = fetchBus(repo);
+          const humans = humansOf(legalView);
+          const current = listPosts(legalView).find((x) => x.id === id) ?? fail(`no post ${id}`);
+          let verdict: 'pass' | 'fail' = flags.pass ? 'pass' : 'fail';
+          let note = flags.note;
+          // Refuse before running anything: the author never judges its own post.
+          const may = legalRecordVerdict(config, agent, current, verdict, humans);
+          if (!may.ok) fail(may.reason);
+          if (config.legal.checklist) console.log(`legal checklist: ${config.legal.checklist} (read it before recording a verdict)`);
+          if (config.legal.command) {
+            const dir = mkdtempSync(join(tmpdir(), 'lodestar-legal-'));
+            let res: ReturnType<typeof spawnSync>;
+            try {
+              const file = join(dir, 'post.txt');
+              writeFileSync(file, current.body + '\n');
+              res = spawnSync(config.legal.command, {
+                cwd: repo,
+                shell: true,
+                stdio: 'inherit',
+                env: { ...process.env, LODESTAR_POST_FILE: file, LODESTAR_POST_KIND: kindOf(current), LODESTAR_POST_CHANNEL: current.channel, LODESTAR_POST_ID: current.id },
+              });
+            } finally {
+              rmSync(dir, { recursive: true, force: true });
+            }
+            if (res.status !== 0) {
+              const why = `legal.command failed (${res.status === null ? (res.signal ?? 'could not run') : `exit ${res.status}`})`;
+              console.log(`${why}: recording a fail`);
+              verdict = 'fail';
+              note = note ? `${why}; ${note}` : why;
+            }
+          }
+          show(recordLegal(repo, agent, id, verdict, note, (p) => legalRecordVerdict(config, agent, p, verdict, humans)));
+          if (legalGateFor(config, current) === 'off') console.log('note: the legal gate is off (publish.legal.gate in lodestar.yaml), so this verdict is recorded but not required');
+          // A failing check is a failed gate, whatever flag was given: scripts see it in the exit code.
+          if (flags.pass && verdict === 'fail') process.exit(1);
+          return;
+        }
+        case 'approve':
+        case 'reject': {
+          if (!id) fail(`posts ${sub} requires a post id`);
+          const view = fetchBus(repo);
+          const policy = policyOf(repo, view);
+          const humans = humansOf(view);
+          // Identities are declared, not authenticated: the human role only counts for an identity registered as a human.
+          const actor: Agent = isHumanActor(agent, humans) || agent.role !== 'human' ? agent : { ...agent, role: 'builder' };
+          if (actor !== agent && sub === 'reject') fail(`${agent.id} declares the human role but is not registered as a human on the bus (\`lodestar hello --role human\`); only a human rejects a post`);
+          return show(decidePost(repo, actor, id, sub, flags.reason, (p) => approveVerdict(policy, config, agent, p, Date.now(), humans)));
+        }
+        case 'due': {
+          const all = listPosts(fetchBus(repo));
+          const due = duePosts(all);
+          if (flags.json) return console.log(JSON.stringify(due.map((p) => ({ ...withLegal(p), adapter: adapterFor(config, p.channel).use })), null, 2));
+          // An approved post with an unreadable schedule never comes due: say so instead of hiding it.
+          const stuck = stuckPosts(all);
+          if (!due.length) console.log('Nothing is due.');
+          due.forEach(show);
+          for (const p of stuck) console.log(`blocked   ${p.id} to ${p.channel}: ${scheduleProblem(p)}`);
+          return;
+        }
+        case 'run': {
+          const limit = flags.limit === undefined ? undefined : Number(flags.limit);
+          if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) fail('--limit must be a positive whole number');
+          const results = await runDue(repo, agent, { config, dryRun: flags['dry-run'], limit, humans: humansOf(fetchBus(repo)) });
+          if (!results.length) return console.log('Nothing is due.');
+          for (const r of results) console.log(describeResult(r));
+          if (results.some((r) => r.outcome === 'failed')) process.exit(1);
+          return;
+        }
+        case 'published': {
+          if (!id) fail('posts published requires a post id');
+          // Publishing by hand goes through the same legal gate as `posts run`, checked inside the
+          // bus transaction on the record as it is then, not on an earlier read.
+          const humans = humansOf(fetchBus(repo));
+          return show(markPublished(repo, agent, id, flags.link, (p) => legalCleared(config, p, humans)));
+        }
+        default:
+          fail('posts subcommands: queue, list, legal, approve, reject, due, run, published');
+      }
+      return;
+    }
+
+    case 'channels':
+      try {
+        return await channelsCommand(repo, positionals[0], positionals.slice(1), flags);
+      } catch (e) {
+        if (e instanceof BusConflict) throw e;
+        fail((e as Error).message);
+      }
+
+    case 'heading':
+      return heading(repo, positionals[0], flags);
+
+    case 'autonomy':
+      return autonomy(repo, positionals[0], positionals.slice(1), flags);
+
+    case 'privacy':
+      process.exitCode = privacyCommand(repo, positionals[0], flags);
+      return;
+
+    case 'issues': {
+      if (positionals[0] !== 'sync') fail('usage: lodestar issues sync [--dry-run]');
+      const token = process.env.GITHUB_TOKEN ?? fail('GITHUB_TOKEN is required (locally: GITHUB_TOKEN=$(gh auth token))');
+      const slug = process.env.GITHUB_REPOSITORY ?? fail('GITHUB_REPOSITORY is required (owner/repo)');
+      const tracker = githubIssues(token, slug);
+      const existing = await tracker.list();
+      for (const k of duplicates(existing)) console.error(`warning: ${k} has more than one issue; syncing the open one, close the others by hand`);
+      const actions = planSync(matrixOrDie(repo), existing, (id) => `https://github.com/${slug}/blob/main/${MATRIX_DIR}/${id}.yaml`);
+      for (const a of actions) console.log(a.kind === 'create' ? `create  ${a.item.title}` : a.kind === 'update' ? `update  #${a.ref} ${a.item.title}` : `close   #${a.ref} ${a.key}`);
+      if (!actions.length) return console.log('issues in sync');
+      if (flags['dry-run']) return console.log(`dry run: ${actions.length} change(s) not applied`);
+      await applySync(tracker, actions);
+      return console.log(`applied ${actions.length} change(s)`);
+    }
+
+    default:
+      fail(`unknown command "${command}"\n\n${HELP}`);
+  }
+}
+
+try {
+  await main(process.argv.slice(2));
+} catch (e) {
+  if (e instanceof BusConflict) fail(e.message);
+  throw e;
+}
+

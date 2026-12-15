@@ -1,0 +1,25 @@
+id: OPP-0003
+title: "Matrix CLI: rank and next"
+type: build
+pillar: risks-opportunities
+milestone: M1
+status: done
+summary: WSJF ranking with readiness (dependencies, feasibility floor) and a `next` command that
+  returns ready, unclaimed, agent-workable items.
+source:
+  - notes/p39-opportunity-matrix
+scores:
+  value: 8
+  time_criticality: 8
+  risk_reduction: 4
+  feasibility: 9
+  effort: 2
+depends_on:
+  - OPP-0001
+agent_mode: autonomous
+acceptance:
+  - "`lodestar rank` shows WSJF, readiness and claims"
+  - "`lodestar next` excludes claimed, blocked and human-led items"
+actuals:
+  effort: 2
+  completed_at: 2026-09-30

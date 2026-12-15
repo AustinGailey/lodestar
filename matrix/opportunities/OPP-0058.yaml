@@ -1,0 +1,20 @@
+id: OPP-0058
+title: One adapter type for posting and reading channels
+type: build
+pillar: golden-path
+status: candidate
+summary: OPP-0056 added ChannelAdapter (read and publish) in
+  src/channels/types.ts; OPP-0042 adds PostingAdapter (publish) in
+  src/publish/adapters.ts. They have the same publish shape by agreement. Once
+  both are on main, make them one type in one file, let one module serve both,
+  and let a channel in channels.yaml name the adapter the publishing pipeline
+  uses for it.
+source:
+  - OPP-0056
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "One adapter interface in one file; src/publish and src/channels both import it"
+  - "A module adapter with read and publish serves `channels check` and `posts run`"
+  - "docs/channels.md and docs/publishing.md describe the same interface"
+theater: social

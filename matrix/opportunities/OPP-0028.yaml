@@ -1,0 +1,24 @@
+id: OPP-0028
+title: "Vision: module flow is Discovery, Matrix, two parallel lanes, the Oracle"
+type: build
+pillar: governance
+status: done
+summary: "The human revised the p36 flow: Discovery feeds the Opportunity Matrix, which feeds
+  Skill Builder and Automation Builder as parallel lanes; both feed the Oracle."
+source:
+  - chat:2026-10-03
+scores:
+  value: 5
+  time_criticality: 5
+  risk_reduction: 4
+  feasibility: 10
+  effort: 1
+depends_on: []
+agent_mode: human-led
+acceptance:
+  - docs/vision.md p36 shows the revised flow, with the original kept as superseded
+actuals:
+  effort: 1
+  completed_at: 2026-10-03
+  pr: "#22 (private development repo)"
+  notes: "Recorded the human's revision of p36 (in chat; he corrected his first wording before review). p38-p41 left as transcribed."

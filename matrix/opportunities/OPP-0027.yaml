@@ -1,0 +1,33 @@
+id: OPP-0027
+title: Agents can carry a human's decision through the gate
+type: build
+pillar: governance
+milestone: M1
+status: done
+summary: "Human-led items can't be claimed by agents, and only a claim holder can request review,
+  so a decision the human makes in chat can never merge through the review gate (PR #2 is stuck).
+  Add `lodestar claim OPP --for-human --note ...` so an agent can carry it, with provenance."
+source:
+  - OPP-0023
+  - chat:2026-10-03
+scores:
+  value: 6
+  time_criticality: 8
+  risk_reduction: 6
+  feasibility: 9
+  effort: 2
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "`claim --for-human` lets an agent claim a human-led item; without it the claim is still refused"
+  - "`--for-human` requires `--note` (what the human decided and where) and is refused on non-human-led items"
+  - the claim records the human's decision in a write-once field (heartbeat and re-claim never change it) and `status` shows it
+  - "`next` still never offers human-led items"
+  - CLAUDE.md and docs/collaboration.md describe when to use it
+actuals:
+  effort: 1
+  completed_at: 2026-10-03
+  pr: "#3 (private development repo)"
+  notes: "claimRefusal() in src/bus/claims.ts holds the rule (unit-tested). The decision lives in
+    humanDecision, separate from note, after review found heartbeat --note overwrote it. Review
+    skill gains row H. Unblocks the OPP-0023 decision PR."

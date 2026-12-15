@@ -1,0 +1,14 @@
+id: OPP-0060
+title: "War Table: show the legal gate and post kinds at the publish gate"
+type: build
+pillar: golden-path
+status: candidate
+summary: The War Table lists queued posts but shows neither their kind nor where
+  they stand at the legal gate (pending, pass, fail), and its approve button
+  does not explain a legal block. Show both, and hold its human actions to
+  registered human identities as the CLI does. Found in review of OPP-0042.
+source:
+  - OPP-0042
+depends_on: []
+agent_mode: agent+review
+acceptance: []

@@ -1,0 +1,40 @@
+id: OPP-0044
+title: "Incidents reach the bus: a failed check opens an incident, a top-priority item and one
+  message to the human"
+type: automation
+pillar: security-stability
+status: scored
+summary: "Today a failed uptime or journey check emails whoever watches the repo and nothing else.
+  The bus never hears of it, so an agent finds out at its next scheduled run at the earliest, the
+  fix does not jump the queue, and the write-up has no owner. Add `lodestar incident open`: a CI
+  step or probe calls it when a check fails, and it records an incident on the bus, creates a
+  top-priority item for the fix, and sends the human one message naming the single action open to
+  them. `lodestar incident close` records the resolution and creates the write-up from a template
+  with a named owner. Rollback tokens and production log access stay out of scope: those are each
+  product's own call."
+source:
+  - journey-simulation:2026-12-14 G6
+scores:
+  value: 8
+  time_criticality: 7
+  risk_reduction: 9
+  feasibility: 7
+  effort: 8
+rationale:
+  value: Turns hours of silent outage into minutes; every product on Lodestar gets the same path.
+  time_criticality: Matters from the first day a product has real users; no product is live yet.
+  risk_reduction: An outage nobody is told about is the largest unmanaged risk in the journey walk.
+  feasibility: Bus events, `lodestar new` and the report exist; the push message needs one channel choice.
+  effort: New command, bus record, item creation, a workflow snippet, template and tests.
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "`lodestar incident open --check <name> --url <run url>` writes an incident record to the bus
+    and is safe to call twice for the same failure"
+  - Opening an incident creates a scored item for the fix that `lodestar next` offers ahead of
+    everything else until it is closed
+  - The human gets exactly one message per incident, stating what failed and the one action available
+  - "`lodestar incident close` records the resolution and creates a write-up file from a template
+    with an owner and a due date"
+  - A documented workflow snippet shows a failing uptime or journey job calling the command
+  - The morning log lists open incidents under To watch without anyone posting an event by hand

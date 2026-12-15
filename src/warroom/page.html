@@ -1,0 +1,1083 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="__CSP__">
+<title>Lodestar · Observatory</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0a0d12;--surface:#11161e;--surface-2:#161c26;--line:#232b38;--line-2:#2f3a4a;
+  --ink:#e8ecf2;--mute:#97a1b0;--faint:#5f6a7a;
+  --gold:#d9b45a;--oracle:#9887ef;
+  --t-business:#e76624;--t-platform:#338ced;--t-communities:#00a888;--t-social:#e24d8b;
+  --good:#0aac23;--warning:#fbb315;--serious:#f18a59;--critical:#dc3c3d;
+  --font:ui-sans-serif,-apple-system,"Inter","Segoe UI",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+}
+*{box-sizing:border-box}
+html,body{overflow-x:hidden;margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--font)}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--gold)}
+.mono{font-family:var(--mono);font-size:12px}
+.mute{color:var(--mute)}.faint{color:var(--faint)}
+/* ── top bar ── */
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 18px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#0f141c,#0a0d12)}
+.brand{font-family:var(--serif);font-size:19px;letter-spacing:.14em;text-transform:uppercase;white-space:nowrap}
+.brand b{color:var(--gold);font-weight:600}
+.badge{font:600 11px/1 var(--mono);letter-spacing:.1em;padding:5px 8px;border-radius:4px;border:1px solid var(--line-2);text-transform:uppercase}
+.badge.live{border-color:var(--good);color:var(--good)}.badge.demo{border-color:var(--warning);color:var(--warning)}.badge.snapshot{border-color:var(--mute);color:var(--mute)}
+.pulse{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good);margin-right:6px;box-shadow:0 0 0 0 rgba(10,172,35,.6);animation:pulse 2s infinite}
+.pulse.off{background:var(--faint);animation:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(10,172,35,.55)}70%{box-shadow:0 0 0 8px rgba(10,172,35,0)}100%{box-shadow:0 0 0 0 rgba(10,172,35,0)}}
+.stats{display:flex;gap:18px;flex-wrap:wrap;margin-left:auto}
+.stat{display:flex;flex-direction:column;align-items:flex-end}
+.stat b{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1}
+.stat span{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.08em}
+/* ── layout ── */
+main{display:grid;grid-template-columns:minmax(0,1fr) 390px;gap:14px;padding:14px 18px;align-items:start}
+@media (max-width:1100px){main{grid-template-columns:minmax(0,1fr)}}
+.panel{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.panel h2{margin:0;font:600 12px/1 var(--font);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.ph{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.ph .sp{flex:1}
+/* ── map ── */
+#mapWrap{position:relative;overflow:hidden;border-radius:12px}
+#map{display:block;width:100%;height:auto;background:radial-gradient(ellipse at center,#121a26 0%,#0b0f15 70%)}
+#map text{font-family:var(--font);fill:var(--ink)}
+.q-label{font-family:var(--serif)!important;font-size:22px;letter-spacing:.18em;text-transform:uppercase}
+.q-motto{font-size:12px;fill:var(--mute)!important}
+.q-cond{font-size:11px;letter-spacing:.1em;text-transform:uppercase}
+.item{cursor:pointer}
+.item:focus{outline:none}.item:focus .hex,.item:hover .hex{stroke-width:3}
+.item text{font:10.5px var(--mono);fill:var(--mute)!important;pointer-events:none}
+.unit{cursor:pointer}
+.unit text{font:700 11px var(--font);pointer-events:none;fill:#0a0d12!important}
+.unit .uid{font:10px var(--mono);fill:var(--ink)!important;font-weight:400}
+.gate{cursor:pointer}
+.gate text{font-size:10px;letter-spacing:.12em;text-transform:uppercase;pointer-events:none}
+.stale-ring{animation:stale 1.6s ease-in-out infinite}
+@keyframes stale{0%,100%{opacity:.25}50%{opacity:1}}
+.burning{animation:burn 2.4s ease-in-out infinite}
+@keyframes burn{0%,100%{opacity:.03}50%{opacity:.11}}
+.tip{position:absolute;pointer-events:none;background:#0d1219f2;border:1px solid var(--line-2);border-radius:8px;padding:8px 10px;font-size:12.5px;max-width:320px;z-index:5;box-shadow:0 8px 24px #0008;display:none}
+.tip b{display:block;margin-bottom:2px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;padding:8px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--mute)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:10px;height:10px;border-radius:2px;display:inline-block}
+/* ── command bar ── */
+.cmdbar{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--line);align-items:center}
+.cmdbar input{flex:1;background:var(--bg);border:1px solid var(--line-2);border-radius:8px;padding:9px 12px;font-family:var(--mono);font-size:13px}
+.cmdbar input:focus{outline:none;border-color:var(--gold)}
+.cmdbar .prompt{font-family:var(--mono);color:var(--gold)}
+button.btn{border:1px solid var(--line-2);background:var(--surface-2);border-radius:7px;padding:5px 11px;font-size:12.5px;cursor:pointer;white-space:nowrap}
+button.btn:hover:not(:disabled){border-color:var(--gold)}
+button.btn.primary{background:var(--gold);border-color:var(--gold);color:#16120a;font-weight:600}
+button.btn.danger{border-color:#7a2a2a;color:#ffb4b4}
+button.btn.danger:hover:not(:disabled){border-color:var(--critical);background:#2a1214}
+button.btn:disabled{opacity:.45;cursor:not-allowed}
+/* ── oracle ── */
+.oracle{display:flex;flex-direction:column;max-height:calc(100vh - 100px);position:sticky;top:14px}
+@media (max-width:1100px){.oracle{position:static;max-height:none}}
+.orbWrap{display:flex;align-items:center;gap:16px;padding:16px 14px 10px}
+.orb{position:relative;width:118px;height:118px;flex:none;border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#ffffff55 0%,#ffffff00 22%),radial-gradient(circle at 50% 55%,var(--orb,#9887ef) 0%,#2a1f5a 62%,#0b0a1c 100%);
+  box-shadow:0 0 40px -6px var(--orb,#9887ef),inset 0 -10px 30px #0009,inset 0 6px 18px #fff2;overflow:hidden}
+.orb::before,.orb::after{content:"";position:absolute;inset:-30%;border-radius:45%;background:conic-gradient(from 0deg,transparent,#ffffff22,transparent 40%,#ffffff14,transparent 70%);animation:swirl 9s linear infinite;mix-blend-mode:screen}
+.orb::after{animation-duration:14s;animation-direction:reverse;opacity:.7}
+@keyframes swirl{to{transform:rotate(360deg)}}
+.orb .n{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:2;text-shadow:0 2px 10px #000}
+.orb .n b{font:600 38px/1 var(--serif)}
+.orb .n span{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:#e8e4ff}
+.orbBase{position:absolute;left:14px;bottom:-6px;width:118px;height:16px;background:radial-gradient(ellipse at center,#d9b45a55,transparent 70%)}
+.prophecy{font-family:var(--serif);font-size:14px;line-height:1.5;color:#d8d2f4;margin:0;padding:0 14px 10px;list-style:none}
+.prophecy li{padding:5px 0 5px 18px;position:relative;border-top:1px dashed #2a2f45}
+.prophecy li:first-child{border-top:0}
+.prophecy li::before{content:"✦";position:absolute;left:0;color:var(--oracle);font-size:11px;top:8px}
+.needs{overflow:auto;padding:4px 10px 12px}
+.card{border:1px solid var(--line);border-left:3px solid var(--sev,var(--line-2));border-radius:8px;padding:9px 11px;margin:8px 4px;background:var(--surface-2)}
+.card h4{margin:0 0 3px;font-size:13.5px;font-weight:600;display:flex;gap:8px;align-items:baseline}
+.card h4 .sp{flex:1}
+.card p{margin:4px 0 8px;color:var(--mute);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:7.5em;overflow:hidden}
+.acts{display:flex;gap:6px;flex-wrap:wrap}
+.sev{font:600 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:3px 6px;border-radius:3px;white-space:nowrap}
+.sev.critical{background:#3a1416;color:#ff9c9d}.sev.serious{background:#3a2114;color:#ffc09e}.sev.warning{background:#3a2e10;color:#ffd77a}.sev.info{background:#13253a;color:#9cc7ff}
+.th{font:600 10.5px/1 var(--font);letter-spacing:.06em;padding:3px 6px;border-radius:3px;border:1px solid currentColor;white-space:nowrap}
+.empty{padding:18px;text-align:center;color:var(--faint);font-family:var(--serif);font-style:italic}
+/* ── lower tabs ── */
+.lower{margin:0 18px 30px}
+.tabs{display:flex;gap:4px;padding:8px 10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;cursor:pointer;color:var(--mute);font-size:13px}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.tabs .count{font:11px var(--mono);color:var(--faint);margin-left:4px}
+.tabpanel{padding:12px 14px;min-height:160px;overflow-x:auto}
+.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.filters select,.filters input{background:var(--bg);border:1px solid var(--line-2);border-radius:7px;padding:5px 8px;font-size:12.5px}
+.ledger{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.lrow{display:grid;grid-template-columns:92px 22px minmax(0,220px) 110px minmax(0,1fr);gap:8px;align-items:baseline;padding:7px 10px;border-top:1px solid var(--line);cursor:pointer;font-size:13px}
+.lrow:first-child{border-top:0}
+.lrow:hover{background:var(--surface-2)}
+.lrow .who{font-family:var(--mono);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow.open .t{white-space:pre-wrap;overflow:visible}
+.lrow .body{grid-column:3/-1;white-space:pre-wrap;color:var(--mute);font-size:12.5px;overflow-wrap:anywhere}
+@media (max-width:700px){.lrow{grid-template-columns:70px 18px 1fr}.lrow .kindc,.lrow .t{grid-column:2/-1}}
+.kind{font:600 10.5px/1 var(--mono);padding:3px 6px;border-radius:3px;background:#1b2330;color:var(--mute);white-space:nowrap}
+table.t{width:100%;border-collapse:collapse;font-size:13px}
+table.t th,table.t td{text-align:left;padding:7px 8px;border-top:1px solid var(--line);vertical-align:top}
+table.t th{color:var(--mute);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;border-top:0}
+table.t tr.click{cursor:pointer}table.t tr.click:hover td{background:var(--surface-2)}
+.gates{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.gcol{border:1px solid var(--line);border-radius:10px;padding:10px}
+.gcol h3{margin:0 0 2px;font-family:var(--serif);font-size:16px;letter-spacing:.06em}
+.gcol .rule{font-size:12px;color:var(--mute);margin:0 0 6px}
+.st{font:600 10px/1 var(--mono);text-transform:uppercase;letter-spacing:.08em;padding:3px 6px;border-radius:3px}
+.st.waiting{background:#3a2e10;color:#ffd77a}.st.blocked,.st.refused{background:#3a1416;color:#ff9c9d}.st.clear{background:#10301a;color:#8fe3a0}
+/* ── drawer & modal ── */
+.scrim{position:fixed;inset:0;background:#0009;z-index:20;display:none}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);background:var(--surface);border-left:1px solid var(--line-2);z-index:21;transform:translateX(100%);transition:transform .18s ease;display:flex;flex-direction:column}
+.drawer.open{transform:none}
+.drawer .ph h3{margin:0;font-family:var(--serif);font-size:18px;letter-spacing:.03em}
+.drawer .db{padding:14px;overflow:auto;flex:1}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;font-size:13px;margin:0 0 12px}
+.kv dt{color:var(--mute)}.kv dd{margin:0;overflow-wrap:anywhere}
+.modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,94vw);background:var(--surface);border:1px solid var(--line-2);border-radius:12px;z-index:31;display:none;box-shadow:0 20px 60px #000c}
+.modal .mb{padding:14px}
+.modal label{display:block;font-size:12px;color:var(--mute);margin:10px 0 4px}
+.modal textarea,.modal select,.modal input{width:100%;background:var(--bg);border:1px solid var(--line-2);border-radius:8px;padding:8px 10px}
+.modal textarea{min-height:90px;resize:vertical}
+.modal .warn{border:1px solid #6b2a2a;background:#2a1214;color:#ffc9c9;border-radius:8px;padding:9px 11px;font-size:13px}
+.modal .row{display:flex;gap:8px;justify-content:flex-end;padding:12px 14px;border-top:1px solid var(--line)}
+#mscrim{z-index:30}
+.toasts{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:40;display:flex;flex-direction:column;gap:8px;align-items:center}
+.toast{background:#10161f;border:1px solid var(--line-2);border-left:3px solid var(--good);border-radius:8px;padding:9px 14px;max-width:min(620px,92vw);font-size:13px;white-space:pre-wrap;box-shadow:0 10px 30px #000a}
+.toast.bad{border-left-color:var(--critical)}
+.warnbar{margin:10px 18px 0;padding:8px 12px;border:1px solid #6b5a1a;background:#261f0c;border-radius:8px;color:#ffe2a0;font-size:12.5px}
+.help{font-size:12.5px;color:var(--mute);line-height:1.7}
+.help code{font-family:var(--mono);color:var(--ink);background:var(--bg);padding:1px 5px;border-radius:3px}
+@media (max-width:700px){
+  header{padding:10px 12px}.stats{gap:12px;margin-left:0}.stat b{font-size:16px}
+  main{padding:10px;gap:10px}.lower{margin:0 10px 24px}
+  .ph{flex-wrap:wrap}
+  #mapWrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  #map{min-width:780px}
+  .cmdbar input{min-width:0;font-size:12px}
+  .filters select,.filters input{flex:1 1 40%}
+}
+.viewsw{display:inline-flex;border:1px solid var(--line-2);border-radius:7px;overflow:hidden}
+.viewsw button{background:none;border:0;padding:4px 10px;font-size:12px;color:var(--mute);cursor:pointer}
+.viewsw button[aria-pressed="true"]{background:var(--surface-2);color:var(--gold)}
+#sky{position:relative;width:100%;height:min(78vh,860px);min-height:520px;background:#05070c;cursor:grab;touch-action:none;overflow:hidden}
+#sky:active{cursor:grabbing}
+#sky canvas{display:block}
+.viewnote{position:absolute;left:12px;bottom:10px;font-size:12px;color:var(--mute);background:#0d1219d9;border:1px solid var(--line);border-radius:7px;padding:5px 9px;z-index:4}
+.lbl3d{font:10.5px var(--mono);color:var(--mute);pointer-events:none;white-space:nowrap;text-shadow:0 1px 3px #000,0 0 8px #000;text-align:center;line-height:1.25}
+.lbl3d small{display:block;font:10px var(--font);letter-spacing:.02em;text-transform:none;color:var(--mute);opacity:.92}
+.lbl3d small:empty{display:none}
+.lbl3d.big{font:600 13px var(--serif);letter-spacing:.18em;text-transform:uppercase}
+.lbl3d.proj{font:600 14px var(--serif);letter-spacing:.08em;color:var(--ink)}
+.lbl3d.proj.current span::after{content:" · here";color:var(--gold);font-weight:400;letter-spacing:.04em}
+.lbl3d.proj.alert small,.lbl3d.big.alert small{color:#ffb9a8}
+body.v3d #scrim{background:#0003}
+.lbl3d.ring{font:600 9.5px var(--font);letter-spacing:.14em;text-transform:uppercase}
+.lbl3d.venture{font:600 12px var(--serif);letter-spacing:.26em;text-transform:uppercase;opacity:.9}
+.skyhud{position:absolute;left:10px;right:10px;top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;z-index:4;pointer-events:none;cursor:default}
+.skyhud>*{pointer-events:auto}
+.crumbs{display:flex;align-items:center;gap:2px;background:#0b1018d9;border:1px solid var(--line);border-radius:8px;padding:3px 5px;backdrop-filter:blur(6px);max-width:100%;overflow:hidden}
+.crumbs button{background:none;border:0;border-radius:5px;padding:4px 8px;font:600 12.5px var(--serif);letter-spacing:.06em;color:var(--mute);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.crumbs button:hover{color:var(--gold);background:#ffffff0d}
+.crumbs button[aria-current]{color:var(--ink);cursor:default;background:none}
+.crumbs span{color:var(--faint)}
+.needbtn{margin-left:auto;background:#1a1408e6;border:1px solid #6b5a1a;color:#ffe2a0;border-radius:8px;padding:6px 11px;font-size:12.5px;cursor:pointer;backdrop-filter:blur(6px)}
+.needbtn:hover:not(:disabled){border-color:var(--gold);color:#fff3cf}
+.needbtn:disabled{background:#0b1018d9;border-color:var(--line);color:var(--faint);cursor:default}
+.hudhint{flex-basis:100%;font-size:11.5px;color:var(--faint);pointer-events:none;text-shadow:0 1px 3px #000}
+.health{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mute);margin-top:8px}
+.health i{width:10px;height:10px;border-radius:50%;display:inline-block;box-shadow:0 0 10px currentColor;background:currentColor}
+.meter{height:6px;border-radius:3px;background:#1b2330;overflow:hidden;flex:1;max-width:120px}
+.meter>div{height:100%;border-radius:3px}
+.lbl3d.gate{font:600 10.5px var(--font);letter-spacing:.12em;text-transform:uppercase}
+.lbl3d.unit{color:var(--ink);font-size:9.5px}
+@media (prefers-reduced-motion:reduce){.orb::before,.orb::after,.pulse,.stale-ring,.burning{animation:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>Lodestar</b> · Observatory</div>
+  <span class="badge" id="modeBadge">…</span>
+  <span class="mute mono" id="source"></span>
+  <span class="mono mute"><span class="pulse off" id="pulse"></span><span id="clock">connecting…</span></span>
+  <button class="btn" id="courseBtn" type="button" hidden title="Heading, automation level and hold windows">Course</button>
+  <div class="stats" id="stats"></div>
+</header>
+<div id="warnings"></div>
+<main>
+  <section class="panel" aria-label="Sky chart">
+    <div class="ph"><h2 id="chartTitle">Sky chart</h2><span class="sp"></span>
+      <span class="viewsw" id="viewSw" hidden role="group" aria-label="Chart view"><button type="button" data-view="3d" aria-pressed="false">3D</button><button type="button" data-view="2d" aria-pressed="true">2D</button></span>
+      <label class="mute" style="font-size:12px"><input type="checkbox" id="showDone"> show completed</label>
+      <label class="mute" style="font-size:12px"><input type="checkbox" id="showWeb" checked> comm lines</label>
+    </div>
+    <div id="mapWrap">
+      <svg id="map" viewBox="0 0 1200 760" role="img" aria-labelledby="mapTitle">
+        <title id="mapTitle">Sky chart: four constellations around the Lodestar, with agents, items, gates and messages in flight</title>
+        <defs>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><circle cx="20" cy="20" r=".9" fill="#ffffff22"/></pattern>
+          <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#ffffff40" stroke-width="2"/></pattern>
+          <radialGradient id="hqGlow"><stop offset="0%" stop-color="#d9b45a" stop-opacity=".22"/><stop offset="70%" stop-color="#d9b45a" stop-opacity=".04"/><stop offset="100%" stop-color="#d9b45a" stop-opacity="0"/></radialGradient>
+          <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        </defs>
+        <rect width="1200" height="760" fill="url(#grid)"/>
+        <g id="layerQuads"></g>
+        <g id="layerDeps"></g>
+        <g id="layerWeb"></g>
+        <g id="layerHQ"></g>
+        <g id="layerItems"></g>
+        <g id="layerGates"></g>
+        <g id="layerUnits"></g>
+        <g id="layerCouriers"></g>
+      </svg>
+      <div id="sky" hidden></div>
+      <div class="viewnote" id="viewNote" hidden></div>
+      <div class="tip" id="tip"></div>
+    </div>
+    <div class="legend" id="legend"></div>
+    <form class="cmdbar" id="cmdForm" autocomplete="off">
+      <span class="prompt">⟩</span>
+      <input id="cmd" placeholder="Give a command… e.g. dispatch OPP-0113 scout-9d21   ·   type help   ·   press / to focus" aria-label="Command">
+      <button class="btn primary" type="submit">Send</button>
+    </form>
+  </section>
+
+  <aside class="panel oracle" aria-label="The Oracle">
+    <div class="ph"><h2>The Oracle</h2><span class="sp"></span><span class="mute mono" id="oracleAt"></span></div>
+    <div class="orbWrap" style="position:relative">
+      <div class="orb" id="orb"><div class="n"><b id="needCount">0</b><span>need you</span></div></div>
+      <div class="orbBase"></div>
+      <div style="min-width:0">
+        <div style="font-family:var(--serif);font-size:15px" id="orbLine">Reading the bus…</div>
+        <div class="mute" style="font-size:12px;margin-top:4px" id="burn"></div>
+      </div>
+    </div>
+    <ul class="prophecy" id="prophecy"></ul>
+    <div class="ph" style="border-top:1px solid var(--line)"><h2>Needs you</h2></div>
+    <div class="needs" id="needs"></div>
+  </aside>
+</main>
+
+<section class="panel lower" aria-label="Details">
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="tabpanel" id="tabpanel"></div>
+</section>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="ph"><h3 id="dTitle"></h3><span class="sp"></span><button class="btn" id="dClose" aria-label="Close">✕</button></div>
+  <div class="db" id="dBody"></div>
+</aside>
+<div class="scrim" id="mscrim"></div>
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+  <div class="ph"><h2 id="mTitle"></h2></div>
+  <div class="mb" id="mBody"></div>
+  <div class="row"><button class="btn" id="mCancel" type="button">Cancel</button><button class="btn primary" id="mGo" type="button">Send</button></div>
+</div>
+<div class="toasts" id="toasts"></div>
+
+<script nonce="__NONCE__">
+/*__BOOT__*/
+(() => {
+'use strict';
+const BOOT = window.__WAR__ || { token: null, snapshot: null };
+const TOKEN = BOOT.token;
+let S = BOOT.snapshot;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const THEATERS = ['business', 'platform', 'communities', 'social'];
+const GLYPH = { business: '◆', platform: '⬢', communities: '●', social: '▲' };
+// Theaters come from bus records other agents wrote: only the four known names ever reach markup.
+const safeT = (t) => THEATERS.includes(t) ? t : null;
+const TCOL = (t) => safeT(t) ? `var(--t-${safeT(t)})` : 'var(--gold)';
+const safeUrl = (u) => /^https?:\/\/[^\s"'<>]+$/i.test(u || '') ? u : null;
+const SEVCOL = { critical: 'var(--critical)', serious: 'var(--serious)', warning: 'var(--warning)', info: 'var(--t-platform)' };
+const KINDCOL = { 'decision-request': '#d9b45a', decision: '#d9b45a', order: '#ffd36b', question: '#e8ecf2', answer: '#c9d3e0', blocker: '#dc3c3d', review: '#9887ef', handoff: '#7fb0ff', fyi: '#6f8aa8' };
+const kcol = (k) => (Object.hasOwn(KINDCOL, k) ? KINDCOL[k] : null);
+const ROLE_GLYPH = { builder: 'B', reviewer: 'R', buddy: 'O', human: '★' };
+const now = () => (S ? Date.parse(S.at) : Date.now());
+function ago(iso) {
+  if (!iso) return '';
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (S && S.mode !== 'live') { const mm = Math.round((now() - Date.parse(iso)) / 60000); return fmtMins(mm); }
+  return fmtMins(m);
+}
+function fmtMins(m) { return m < 1 ? 'now' : m < 60 ? `${m}m ago` : m < 2880 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; }
+function hhmm(iso) { const d = new Date(iso); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
+const shortId = (u) => u.id.startsWith(u.role + '-') ? u.id.slice(u.role.length + 1) : u.id.split('-')[0];
+const thChip = (t) => safeT(t) ? `<span class="th" style="color:${TCOL(t)}">${GLYPH[safeT(t)]} ${esc(t)}</span>` : '<span class="th faint">Lodestar</span>';
+// Categories (planets) and their colours come from the snapshot; ids and colours are checked before they reach markup.
+const HEXCOL = /^#[0-9a-fA-F]{6}$/;
+const catOf = (id) => S.project.categories.find((c) => c.id === id) || null;
+const catCol = (c) => (c && HEXCOL.test(c.color) ? c.color : 'var(--gold)');
+const catChip = (id) => { const c = catOf(id); return c ? `<span class="th" style="color:${catCol(c)}">● ${esc(c.name)}</span>` : ''; };
+const STAGE_WORD = ['candidate', 'scored', 'selected', 'in progress', 'in review', 'shipped'];
+const STAR_COL = { steady: '#ffcf70', busy: '#9fd0ff', strained: '#ff6a4d', dormant: '#857da3' };
+const starCol = (s) => (Object.hasOwn(STAR_COL, s) ? STAR_COL[s] : STAR_COL.steady);
+const skyProjects = () => S.sky.ventures.flatMap((v) => v.projects.map((p) => ({ ...p, venture: v.name })));
+const healthHtml = (state, score) => `<span class="health" style="color:${starCol(state)}"><i></i><span style="color:var(--ink)">${esc(state)}</span><span class="meter"><div style="width:${Math.max(0, Math.min(100, Math.round(score)))}%;background:${starCol(state)}"></div></span><span class="mono">${Math.round(score)}/100</span></span>`;
+// Theater conditions come from the model (calm/contested/burning); the chart shows them as sky words.
+const COND_WORD = { calm: 'clear', contested: 'busy', burning: 'flaring' };
+const condWord = (c) => (Object.hasOwn(COND_WORD, c) ? COND_WORD[c] : 'clear');
+
+// ── geometry ─────────────────────────────────────────────────────────────
+const W = 1200, H = 760, CX = 600, CY = 380, HQR = 140;
+const QUADS = {
+  business: { x: 16, y: 16, w: 572, h: 356, corner: [16, 16], anchor: 'start', lx: 34, ly: 50 },
+  platform: { x: 612, y: 16, w: 572, h: 356, corner: [1184, 16], anchor: 'end', lx: 1166, ly: 50 },
+  communities: { x: 16, y: 388, w: 572, h: 356, corner: [16, 744], anchor: 'start', lx: 34, ly: 712 },
+  social: { x: 612, y: 388, w: 572, h: 356, corner: [1184, 744], anchor: 'end', lx: 1166, ly: 712 },
+};
+const GATE_POS = { plan: { x: CX, y: CY - HQR, dx: 0, dy: -1 }, review: { x: CX + HQR, y: CY, dx: 1, dy: 0 }, release: { x: CX, y: CY + HQR, dx: 0, dy: 1 }, publish: { x: CX - HQR, y: CY, dx: -1, dy: 0 } };
+const slotCache = {};
+function slots(t) {
+  if (slotCache[t]) return slotCache[t];
+  const q = QUADS[t], out = [], sp = 66;
+  for (let r = 0, y = q.y + 40; y < q.y + q.h - 26; y += sp * 0.866, r++) {
+    for (let x = q.x + 34 + (r % 2 ? sp / 2 : 0); x < q.x + q.w - 26; x += sp) {
+      const d = Math.hypot(x - CX, y - CY);
+      if (d < HQR + 52) continue;
+      if (Math.abs(x - CX) < 40 || Math.abs(y - CY) < 34) continue; // keep gate lanes clear
+      const [cx, cy] = q.corner;
+      if (Math.abs(x - cx) < 250 && Math.abs(y - cy) < 72) continue; // theater label
+      out.push({ x, y, d });
+    }
+  }
+  out.sort((a, b) => a.d - b.d);
+  return (slotCache[t] = out);
+}
+// Items are drawn as round stars (a circle as a path, so the stroke and dash rules stay as they were).
+function hexPath(x, y, r) {
+  return `M${(x - r).toFixed(1)} ${y.toFixed(1)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
+}
+const itemRank = (i) => i.status === 'in-progress' ? 0 : i.ready ? 1 : (i.status === 'selected' || i.status === 'scored') ? 2 : i.status === 'candidate' ? 3 : 4;
+let POS = { items: {}, units: {}, gates: {} };
+
+function layout() {
+  const showDone = $('showDone').checked;
+  const pos = { items: {}, units: {}, gates: {}, hidden: {} };
+  for (const t of THEATERS) {
+    const its = S.items.filter((i) => i.theater === t && (showDone || (i.status !== 'done' && i.status !== 'rejected')))
+      .sort((a, b) => itemRank(a) - itemRank(b) || (b.wsjf ?? -1) - (a.wsjf ?? -1) || a.id.localeCompare(b.id));
+    const sl = slots(t);
+    its.forEach((it, k) => { if (sl[k]) pos.items[it.id] = sl[k]; else pos.hidden[t] = (pos.hidden[t] || 0) + 1; });
+  }
+  // units: next to their item, or in the crew ring at the centre
+  const perItem = {};
+  const crewRing = [];
+  for (const u of S.units) {
+    if (u.role === 'human') { pos.units[u.id] = { x: CX, y: CY }; continue; }
+    const p = u.opp && pos.items[u.opp];
+    if (p) {
+      const k = perItem[u.opp] = (perItem[u.opp] || 0) + 1;
+      const a = -Math.PI / 4 + (k - 1) * 1.1;
+      pos.units[u.id] = { x: p.x + 30 * Math.cos(a), y: p.y + 30 * Math.sin(a) };
+    } else crewRing.push(u);
+  }
+  // crew ring: two arcs left and right of the human, clear of the HQ captions above and below
+  crewRing.forEach((u, i) => {
+    const side = i % 2 ? 1 : -1, k = Math.floor(i / 2);
+    const a = (side < 0 ? Math.PI : 0) + side * (-0.55 + k * 0.42);
+    pos.units[u.id] = { x: CX + 78 * Math.cos(a), y: CY + 78 * Math.sin(a) };
+  });
+  for (const g of Object.keys(GATE_POS)) pos.gates[g] = GATE_POS[g];
+  POS = pos;
+}
+
+// Where a message "goes": a unit, a gate, an item's holder, or HQ.
+function targetPos(to, kind, opp) {
+  if (kind === 'decision-request') return POS.gates.plan;
+  if (kind === 'review' && to === 'reviewer') return POS.gates.review;
+  if (POS.units[to]) return POS.units[to];
+  if (/^OPP-\d{4}$/.test(to)) { const h = S.items.find((i) => i.id === to)?.holder; return (h && POS.units[h]) || POS.items[to] || { x: CX, y: CY }; }
+  if (to === 'human' || to === 'all') return { x: CX, y: CY };
+  const role = S.units.find((u) => u.role === to);
+  if (role) return POS.units[role.id];
+  return { x: CX, y: CY };
+}
+function sourcePos(from) { return POS.units[from] || { x: CX, y: CY }; }
+
+// ── render: map ──────────────────────────────────────────────────────────
+function renderMap() {
+  layout();
+  if (VIEW === '3d' && VIEW3D) { renderLegend(); VIEW3D.update(S, { showDone: $('showDone').checked, showWeb: $('showWeb').checked }); return; }
+  const theaterById = Object.fromEntries(S.theaters.map((t) => [t.id, t]));
+  let q = '';
+  for (const t of THEATERS) {
+    const Q = QUADS[t], tv = theaterById[t];
+    const cond = tv.condition;
+    q += `<rect x="${Q.x}" y="${Q.y}" width="${Q.w}" height="${Q.h}" rx="14" fill="${TCOL(t)}" fill-opacity=".055" stroke="${TCOL(t)}" stroke-opacity=".35"/>`;
+    if (cond === 'burning') q += `<rect class="burning" x="${Q.x}" y="${Q.y}" width="${Q.w}" height="${Q.h}" rx="14" fill="var(--critical)"/>`;
+    const ly = Q.ly, sub = t === 'business' || t === 'platform' ? 1 : -1;
+    q += `<text class="q-label" x="${Q.lx}" y="${ly}" text-anchor="${Q.anchor}" style="fill:${TCOL(t)}">${GLYPH[t]} ${esc(tv.name)}</text>`;
+    q += `<text class="q-motto" x="${Q.lx}" y="${ly + 18 * sub}" text-anchor="${Q.anchor}">${esc(tv.motto)} · ${tv.open} open · ${tv.done} done</text>`;
+    const cc = cond === 'burning' ? 'var(--critical)' : cond === 'contested' ? 'var(--warning)' : 'var(--good)';
+    const cg = cond === 'burning' ? '✸' : cond === 'contested' ? '◐' : '◎';
+    q += `<text class="q-cond" x="${Q.lx}" y="${ly + 34 * sub}" text-anchor="${Q.anchor}" style="fill:${cc}">${cg} ${condWord(cond)}${tv.waitingAtGates ? ` · ${tv.waitingAtGates} at gates` : ''}${tv.incidents24h ? ` · ${tv.incidents24h} incident` : ''}${POS.hidden[t] ? ` · +${POS.hidden[t]} off-map` : ''}</text>`;
+    if (!tv.open && !S.items.some((i) => i.theater === t && POS.items[i.id])) {
+      const cx = Q.x + Q.w / 2 + (Q.x < CX ? -60 : 60), cy = Q.y + Q.h / 2 + (Q.y < CY ? -30 : 30);
+      q += `<text x="${cx}" y="${cy}" text-anchor="middle" style="fill:var(--faint);font-family:var(--serif);font-style:italic;font-size:15px">no stars here yet</text>`;
+    }
+  }
+  $('layerQuads').innerHTML = q;
+
+  // dependency lines
+  let d = '';
+  for (const it of S.items) {
+    const p = POS.items[it.id]; if (!p) continue;
+    for (const dep of it.dependsOn) { const pd = POS.items[dep]; if (pd) d += `<line x1="${pd.x}" y1="${pd.y}" x2="${p.x}" y2="${p.y}" stroke="#ffffff22" stroke-dasharray="3 4"/>`; }
+  }
+  $('layerDeps').innerHTML = d;
+
+  // comm web: who talked to whom in the last 24h
+  let web = '';
+  if ($('showWeb').checked) {
+    const pairs = {};
+    const cutoff = now() - 24 * 3600e3;
+    for (const c of S.couriers) {
+      if (Date.parse(c.at) < cutoff) continue;
+      for (const to of c.to) {
+        const a = sourcePos(c.from), b = targetPos(to, c.kind, c.opp);
+        if (!a || !b) continue;
+        const k = [Math.round(a.x), Math.round(a.y), Math.round(b.x), Math.round(b.y)].join(',');
+        pairs[k] = (pairs[k] || 0) + 1;
+      }
+    }
+    for (const [k, n] of Object.entries(pairs)) {
+      const [x1, y1, x2, y2] = k.split(',').map(Number);
+      if (x1 === x2 && y1 === y2) continue;
+      web += `<path d="${curve(x1, y1, x2, y2)}" fill="none" stroke="#d9b45a" stroke-opacity="${Math.min(0.45, 0.08 + n * 0.06)}" stroke-width="${Math.min(4, 0.8 + n * 0.5)}"/>`;
+    }
+  }
+  $('layerWeb').innerHTML = web;
+
+  // the Lodestar, at the centre
+  const need = S.oracle.needsYou.length;
+  $('layerHQ').innerHTML = `
+    <circle cx="${CX}" cy="${CY}" r="${HQR + 40}" fill="url(#hqGlow)"/>
+    <circle cx="${CX}" cy="${CY}" r="${HQR}" fill="#0c1118" stroke="#d9b45a" stroke-opacity=".55" stroke-width="1.5"/>
+    <circle cx="${CX}" cy="${CY}" r="${HQR - 10}" fill="none" stroke="#d9b45a" stroke-opacity=".18" stroke-dasharray="2 6"/>
+    <text x="${CX}" y="${CY - 58}" text-anchor="middle" style="font-family:var(--serif);font-size:13px;letter-spacing:.22em;fill:var(--gold)">LODESTAR · MAIN</text>
+    <text x="${CX}" y="${CY + 66}" text-anchor="middle" style="font-size:11px;fill:var(--mute)">${need ? `${need} awaiting your word` : 'all quiet'}</text>`;
+
+  // items
+  let it = '';
+  for (const i of S.items) {
+    const p = POS.items[i.id]; if (!p) continue;
+    const r = 13 + Math.min(12, (i.wsjf ?? 1) * 1.3);
+    const col = TCOL(i.theater);
+    const done = i.status === 'done' || i.status === 'rejected';
+    const fill = i.status === 'in-progress' ? col : done ? '#1a2029' : i.ready ? '#0c1118' : 'url(#hatch)';
+    const fo = i.status === 'in-progress' ? 0.85 : 1;
+    const dash = i.status === 'candidate' ? 'stroke-dasharray="3 3"' : '';
+    const so = done ? 0.35 : 1;
+    it += `<g class="item" tabindex="0" role="button" data-item="${esc(i.id)}" aria-label="${esc(i.id + ' ' + i.title + ', ' + i.status)}">
+      ${i.ready && !i.holder ? `<path d="${hexPath(p.x, p.y, r + 6)}" fill="none" stroke="${col}" stroke-opacity=".35" stroke-dasharray="2 4"/>` : ''}
+      <path class="hex" d="${hexPath(p.x, p.y, r)}" fill="${fill}" fill-opacity="${fo}" stroke="${col}" stroke-opacity="${so}" stroke-width="2" ${dash}/>
+      ${i.stale ? `<path class="stale-ring" d="${hexPath(p.x, p.y, r + 5)}" fill="none" stroke="var(--critical)" stroke-width="2"/>` : ''}
+      ${done ? `<text x="${p.x}" y="${p.y + 4}" text-anchor="middle" style="fill:var(--good)!important;font-size:12px">✓</text>` : ''}
+      <text x="${p.x}" y="${p.y + r + 13}" text-anchor="middle">${esc(i.id.replace('OPP-', ''))}</text>
+    </g>`;
+  }
+  $('layerItems').innerHTML = it;
+
+  // gates: towers on the HQ ring, queues outward along the lanes
+  let g = '';
+  for (const gate of S.gates) {
+    const p = POS.gates[gate.id];
+    const waiting = gate.entries.filter((e) => e.state !== 'clear');
+    const col = waiting.some((e) => e.state === 'blocked' || e.state === 'refused') ? 'var(--critical)' : waiting.length ? 'var(--warning)' : 'var(--good)';
+    gate.entries.slice(0, 9).forEach((e, k) => {
+      const ex = p.x + p.dx * (34 + k * 15), ey = p.y + p.dy * (34 + k * 15);
+      g += `<circle cx="${ex}" cy="${ey}" r="5" fill="${e.state === 'clear' ? '#0c1118' : TCOL(e.theater)}" stroke="${TCOL(e.theater)}" stroke-width="1.5"><title>${esc(e.label)}: ${esc(e.state)}</title></circle>`;
+    });
+    if (gate.entries.length > 9) g += `<text x="${p.x + p.dx * 180}" y="${p.y + p.dy * 180 + 4}" text-anchor="middle" style="fill:var(--mute);font-size:10px">+${gate.entries.length - 9}</text>`;
+    g += `<g class="gate" tabindex="0" role="button" data-gate="${gate.id}" aria-label="${esc(gate.name)}: ${gate.waiting} waiting">
+      <rect x="${p.x - 17}" y="${p.y - 17}" width="34" height="34" rx="6" transform="rotate(45 ${p.x} ${p.y})" fill="#0c1118" stroke="${col}" stroke-width="2" filter="url(#glow)"/>
+      <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" style="font-size:13px;font-weight:700;fill:${col};letter-spacing:0">${gate.waiting}</text>
+      <text x="${p.x + (p.dx ? 0 : 0)}" y="${p.y + (p.dy < 0 ? 34 : p.dy > 0 ? -27 : 36)}" text-anchor="middle" style="fill:var(--mute)">${esc(gate.id)}</text>
+    </g>`;
+  }
+  $('layerGates').innerHTML = g;
+
+  // units
+  let u = '';
+  for (const unit of S.units) {
+    const p = POS.units[unit.id]; if (!p) continue;
+    const human = unit.role === 'human';
+    const col = human ? 'var(--gold)' : unit.theater ? TCOL(unit.theater) : '#b8c2d0';
+    const r = human ? 15 : 11;
+    const op = unit.state === 'offline' ? 0.35 : unit.state === 'idle' ? 0.7 : 1;
+    u += `<g class="unit" tabindex="0" role="button" data-unit="${esc(unit.id)}" opacity="${op}" aria-label="${esc(unit.id)} (${esc(unit.role)}), ${esc(unit.state)}">
+      ${unit.state === 'stale' ? `<circle class="stale-ring" cx="${p.x}" cy="${p.y}" r="${r + 5}" fill="none" stroke="var(--critical)" stroke-width="2"/>` : ''}
+      <circle cx="${p.x}" cy="${p.y}" r="${r}" fill="${col}" stroke="#0a0d12" stroke-width="2"/>
+      <text x="${p.x}" y="${p.y + 4}" text-anchor="middle">${Object.hasOwn(ROLE_GLYPH, unit.role) ? ROLE_GLYPH[unit.role] : '?'}</text>
+      ${human ? '' : `<text class="uid" x="${p.x}" y="${p.y - r - 4}" text-anchor="middle">${esc(shortId(unit))}</text>`}
+    </g>`;
+  }
+  $('layerUnits').innerHTML = u;
+
+  renderLegend();
+}
+function renderLegend() {
+  if (VIEW === '3d') {
+    $('legend').innerHTML = `<span><b style="color:#ffcf70">✹</b> star = the project's AI crew (gold steady · blue busy · red strained · grey dormant)</span>` +
+      S.project.categories.map((c) => `<span><span class="sw" style="background:${catCol(c)};border-radius:50%"></span>${esc(c.name)}</span>`).join('') +
+      `<span>moons = items, closer in = further along: <b style="color:#7d8796">●</b> candidate <b style="color:#a9c4ff">●</b> scored <b style="color:#f2f6ff">●</b> ready <b style="color:#ffd36b">●</b> in progress <b style="color:#ff6b6b">●</b> blocked</span>` +
+      `<span>rings = the gates, crossed on the way in: <b style="color:#fbb315">plan</b> › <b style="color:#9887ef">review</b> › <b style="color:#27c15a">release</b> › <b style="color:#e24d8b">publish</b>; a bright ring has something waiting, red is blocked</span><span>city lights = shipped items</span><span>satellites: B builder · R reviewer · O buddy</span>` +
+      `<span>comets: <b style="color:#d9b45a">decisions</b> · <b style="color:#ffd36b">dispatches</b> · <b style="color:#9887ef">reviews</b> · <b style="color:#dc3c3d">blockers</b> · <b style="color:#c9d3e0">questions</b>; the ones circling you are waiting for an answer</span>` +
+      `<span class="faint">drag to turn · scroll to zoom · click to open · double-click to fly there</span>`;
+    return;
+  }
+  $('legend').innerHTML = THEATERS.map((t) => `<span><span class="sw" style="background:${TCOL(t)}"></span>${GLYPH[t]} ${t}</span>`).join('') +
+    `<span>● filled = in progress</span><span>○ outline = ready</span><span>hatched = blocked/waiting</span><span>B builder · R reviewer · O buddy · ★ you</span>` +
+    `<span>comets: <b style="color:#d9b45a">decisions</b> · <b style="color:#ffd36b">dispatches</b> · <b style="color:#9887ef">reviews</b> · <b style="color:#dc3c3d">blockers</b> · <b style="color:#c9d3e0">questions</b></span>`;
+}
+
+function curve(x1, y1, x2, y2) {
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+  const off = Math.min(80, len * 0.25);
+  return `M${x1.toFixed(1)} ${y1.toFixed(1)} Q${(mx - dy / len * off).toFixed(1)} ${(my + dx / len * off).toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+}
+
+// ── comets: animated messages in flight (2D) ───────────────────────────────
+const SEEN = new Set();
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function fly(c, delay = 0) {
+  const a = sourcePos(c.from);
+  for (const to of c.to) {
+    const b = targetPos(to, c.kind, c.opp);
+    if (!a || !b || (a.x === b.x && a.y === b.y)) continue;
+    const col = kcol(c.kind) || '#c9d3e0';
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', curve(a.x, a.y, b.x, b.y));
+    path.setAttribute('fill', 'none'); path.setAttribute('stroke', col); path.setAttribute('stroke-width', '1.5'); path.setAttribute('stroke-opacity', '0');
+    const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    dot.setAttribute('r', '5'); dot.setAttribute('fill', col); dot.setAttribute('filter', 'url(#glow)'); dot.setAttribute('opacity', '0');
+    const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+    title.textContent = `${c.from} → ${to} [${c.kind}]`;
+    dot.appendChild(title);
+    const layer = $('layerCouriers');
+    layer.appendChild(path); layer.appendChild(dot);
+    const len = path.getTotalLength(), dur = reduceMotion ? 1 : 1400 + len * 1.2;
+    let start = null;
+    const step = (ts) => {
+      if (start === null) start = ts + delay;
+      const t = Math.max(0, Math.min(1, (ts - start) / dur));
+      if (ts >= start) {
+        const pt = path.getPointAtLength(len * t);
+        dot.setAttribute('cx', pt.x); dot.setAttribute('cy', pt.y); dot.setAttribute('opacity', String(t < 1 ? 1 : 0));
+        path.setAttribute('stroke-opacity', String(0.5 * (1 - t)));
+        path.setAttribute('stroke-dasharray', `${len * t} ${len}`);
+      }
+      if (t < 1) requestAnimationFrame(step);
+      else { // a ripple where it lands
+        const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        ring.setAttribute('cx', b.x); ring.setAttribute('cy', b.y); ring.setAttribute('r', '6'); ring.setAttribute('fill', 'none'); ring.setAttribute('stroke', col); ring.setAttribute('stroke-width', '2');
+        layer.appendChild(ring);
+        const r0 = performance.now();
+        const grow = (t2) => { const k = (t2 - r0) / 700; ring.setAttribute('r', String(6 + 22 * k)); ring.setAttribute('opacity', String(1 - k)); if (k < 1) requestAnimationFrame(grow); else ring.remove(); };
+        requestAnimationFrame(grow);
+        path.remove(); dot.remove();
+      }
+    };
+    requestAnimationFrame(step);
+  }
+}
+function launchNew(initial) {
+  const fresh = S.couriers.filter((c) => !SEEN.has(c.id));
+  fresh.forEach((c) => SEEN.add(c.id));
+  const list = initial ? fresh.slice(-8) : fresh;
+  if (VIEW === '3d' && VIEW3D) return VIEW3D.comets(list, initial ? 350 : 180);
+  list.forEach((c, i) => fly(c, i * (initial ? 350 : 180)));
+}
+function replay(entries) {
+  const msgs = entries.filter((e) => e.type === 'message').slice(-60);
+  const byId = Object.fromEntries(S.couriers.map((c) => [c.id, c]));
+  const list = msgs.map((e) => byId[e.id] || { id: e.id, from: e.from, to: e.to, kind: e.kind, opp: e.opp });
+  if (VIEW === '3d' && VIEW3D) VIEW3D.comets(list, 320);
+  else list.forEach((c, i) => fly(c, i * 320));
+  toast(`Replaying ${msgs.length} message(s)`);
+}
+
+// ── oracle ──────────────────────────────────────────────────────────────
+function renderOracle() {
+  const n = S.oracle.needsYou;
+  $('needCount').textContent = n.length;
+  const top = n[0]?.severity;
+  $('orb').style.setProperty('--orb', top === 'critical' ? '#dc3c3d' : top === 'serious' ? '#f18a59' : top === 'warning' ? '#d9b45a' : '#9887ef');
+  $('orbLine').textContent = n.length ? (top === 'critical' ? 'A star is flaring. Your word is needed now.' : 'Agents wait on your word.') : 'The sky is clear. Nothing waits on you.';
+  const b = S.oracle.burndown;
+  const total = b.doneItems + b.openItems;
+  $('burn').innerHTML = total ? `${b.doneItems}/${total} items done · ${b.openPoints} pts remain<div style="height:6px;border-radius:3px;background:#1b2330;margin-top:6px;overflow:hidden"><div style="height:100%;width:${Math.round(100 * b.doneItems / total)}%;background:var(--good);border-radius:3px"></div></div>` : '';
+  $('burn').innerHTML += `<div title="${esc(S.project.star.reasons.join(' · ') || 'nothing is holding the crew back')}">${healthHtml(S.project.star.state, S.project.star.score)}</div>`;
+  $('prophecy').innerHTML = S.oracle.prophecy.map((p) => `<li>${esc(p)}</li>`).join('') || '<li>The stars are silent.</li>';
+  $('needs').innerHTML = n.length ? n.map((x) => `
+    <div class="card" style="--sev:${SEVCOL[x.severity]}">
+      <h4><span class="sev ${x.severity}">${esc(x.severity)}</span><span>${esc(x.title)}</span><span class="sp"></span></h4>
+      <div style="display:flex;gap:6px;align-items:center;font-size:11.5px" class="mute">${thChip(x.theater)}<span>${esc(ago(x.since))}</span></div>
+      <p>${esc(x.detail)}</p>
+      <div class="acts">${actionsHtml(x.actions)}</div>
+    </div>`).join('') : '<div class="empty">Nothing needs you. The agents know their heading.</div>';
+  $('oracleAt').textContent = hhmm(S.at);
+}
+
+// ── actions & commands ──────────────────────────────────────────────────
+let ACTIONS = [];
+const COMMAND_NAMES = ['message', 'decide', 'dispatch', 'assign', 'release-claim', 'approve-post', 'reject-post', 'merge', 'check-app', 'ship'];
+function actionsHtml(list) {
+  return (list || []).map((a) => {
+    const k = ACTIONS.push(a) - 1;
+    const dis = a.disabled || (!S.canCommand ? 'read-only view' : '');
+    return `<button class="btn ${a.danger ? 'danger' : a.label.match(/^(Approve|Squash|Ship)/) ? 'primary' : ''}" data-act="${k}" ${dis ? `disabled title="${esc(dis)}"` : ''}>${esc(a.label)}</button>`;
+  }).join('');
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]');
+  if (b) { e.stopPropagation(); startAction(ACTIONS[Number(b.dataset.act)]); }
+});
+
+const FIELDS = {
+  message: [['body', 'Message', 'textarea', true]],
+  decide: [['body', 'Note to the agent (optional)', 'textarea', false]],
+  dispatch: [['to', 'Send whom', 'target', true], ['note', 'Note to the agent (optional)', 'textarea', false]],
+  assign: [['agent', 'Assign to', 'agent', true]],
+  'reject-post': [['reason', 'Why (optional)', 'input', false]],
+  'release-claim': [['note', 'Note to the holder (optional)', 'input', false]],
+  ship: [['note', 'Release note', 'input', false]],
+};
+function startAction(a) {
+  if (!a || a.disabled) return;
+  const fields = (FIELDS[a.cmd] || []).filter(([k]) => !(k in a.args) || a.args[k] === '');
+  if (!fields.length && !a.confirm) return send(a.cmd, a.args);
+  openModal(a, fields);
+}
+function targetOptions(kind) {
+  const agents = S.units.filter((u) => u.role !== 'human').map((u) => `<option value="${esc(u.id)}">${esc(u.id)} · ${esc(u.role)} · ${esc(u.state)}${u.holds.length ? ' · holds ' + esc(u.holds.join(',')) : ''}</option>`).join('');
+  return kind === 'target' ? `<option value="builder">first free builder (role)</option><option value="reviewer">any reviewer (role)</option>${agents}` : agents;
+}
+let pending = null;
+function openModal(a, fields) {
+  pending = { a, fields };
+  $('mTitle').textContent = a.label + (a.args.opp ? ` · ${a.args.opp}` : a.args.pr ? ` · PR #${a.args.pr}` : a.args.app ? ` · ${a.args.app}` : '');
+  $('mBody').innerHTML = (a.confirm ? `<div class="warn">${esc(a.confirm)}</div>` : '') + fields.map(([k, label, type, req]) => `<label for="f_${k}">${esc(label)}${req ? '' : ''}</label>` +
+    (type === 'textarea' ? `<textarea id="f_${k}" ${req ? 'required' : ''}></textarea>` : type === 'input' ? `<input id="f_${k}">` : `<select id="f_${k}">${targetOptions(type)}</select>`)).join('');
+  $('mGo').textContent = a.danger ? a.label : 'Send';
+  $('mGo').className = 'btn ' + (a.danger ? 'danger' : 'primary');
+  $('modal').style.display = 'block'; $('mscrim').style.display = 'block';
+  (document.querySelector('#mBody textarea,#mBody input,#mBody select') || $('mGo')).focus();
+}
+function closeModal() { $('modal').style.display = 'none'; $('mscrim').style.display = 'none'; pending = null; }
+$('mCancel').onclick = closeModal; $('mscrim').onclick = closeModal;
+$('mGo').onclick = () => {
+  if (!pending) return;
+  const args = { ...pending.a.args };
+  for (const [k, , , req] of pending.fields) {
+    const v = $('f_' + k).value.trim();
+    if (req && !v) { $('f_' + k).focus(); return; }
+    if (v) args[k] = v;
+  }
+  const cmd = pending.a.cmd;
+  closeModal();
+  send(cmd, args);
+};
+async function send(cmd, args) {
+  if (!S.canCommand || !TOKEN) return toast('This view is read-only.', false);
+  try {
+    const res = await fetch('/api/command', { method: 'POST', headers: { 'content-type': 'application/json', 'x-war-token': TOKEN }, body: JSON.stringify({ cmd, args }) });
+    const r = await res.json();
+    toast(r.message, r.ok);
+  } catch (e) { toast('Command not delivered: ' + e.message, false); }
+}
+function toast(text, ok = true) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (ok ? '' : ' bad'); t.textContent = text;
+  $('toasts').appendChild(t);
+  setTimeout(() => t.remove(), ok ? 4500 : 9000);
+}
+
+// command bar: a terse command language
+const HELP = `<div class="help">
+<code>dispatch OPP-0113 scout-9d21 [note…]</code> put an agent (or <code>builder</code>/<code>reviewer</code>) on an item ·
+<code>assign OPP-0113 builder-a1f0</code> hand a claim over ·
+<code>release OPP-0113</code> take a claim back ·
+<code>msg builder-a1f0 text…</code> message an agent, role or item ·
+<code>approve 42</code> / <code>reject 42 [why]</code> a queued post (by number in the Posts tab) ·
+<code>decide approve|revise &lt;message#&gt; [note]</code> answer a plan ·
+<code>merge 41</code> squash-merge a PR through the gate ·
+<code>check harborbikes</code> / <code>ship harborbikes</code> run checks or release ·
+<code>replay</code> replay the comms on the chart. Press <code>/</code> to focus.</div>`;
+function parseOrder(line) {
+  const [verb, ...rest] = line.trim().split(/\s+/);
+  const v = (verb || '').toLowerCase();
+  const tail = (n) => rest.slice(n).join(' ');
+  const opp = (s) => /^\d{1,4}$/.test(s || '') ? 'OPP-' + s.padStart(4, '0') : (s || '').toUpperCase();
+  switch (v) {
+    case 'dispatch': case 'send': return { cmd: 'dispatch', args: { opp: opp(rest[0]), to: rest[1] || 'builder', note: tail(2) } };
+    case 'assign': return { cmd: 'assign', args: { opp: opp(rest[0]), agent: rest[1] || '' } };
+    case 'release': case 'recall': return { cmd: 'release-claim', args: { opp: opp(rest[0]) } };
+    case 'msg': case 'message': case 'tell': return { cmd: 'message', args: { to: rest[0] || '', kind: 'fyi', body: tail(1) } };
+    case 'approve': case 'reject': {
+      const p = postByRef(rest[0]);
+      if (!p) return { error: 'no queued post ' + (rest[0] || '') };
+      return { cmd: v + '-post', args: { id: p.id, reason: tail(1) } };
+    }
+    case 'decide': {
+      const ask = S.oracle.needsYou.filter((x) => x.kind === 'decision-request')[Number(rest[1] || 1) - 1];
+      if (!ask) return { error: 'no open decision #' + (rest[1] || 1) };
+      const a = ask.actions.find((x) => x.args.verdict === (rest[0] === 'revise' ? 'revise' : 'approve'));
+      return { cmd: 'decide', args: { ...a.args, body: tail(2) } };
+    }
+    case 'merge': return { cmd: 'merge', args: { pr: (rest[0] || '').replace('#', '') }, confirm: `Squash-merge PR #${rest[0]} through the review gate?` };
+    case 'check': return { cmd: 'check-app', args: { app: rest[0] || '' } };
+    case 'ship': return { cmd: 'ship', args: { app: rest[0] || '', note: tail(1) }, confirm: `Release ${rest[0]} through the release gate?` };
+    case 'replay': return { replay: true };
+    case 'help': case '?': return { help: true };
+    default: return { error: `unknown command "${verb}". Type help.` };
+  }
+}
+function postByRef(ref) {
+  const queued = S.posts.filter((p) => p.state === 'queued');
+  if (/^\d+$/.test(ref || '')) return queued[Number(ref) - 1];
+  return queued.find((p) => p.id === ref);
+}
+$('cmdForm').onsubmit = (e) => {
+  e.preventDefault();
+  const line = $('cmd').value; if (!line.trim()) return;
+  const o = parseOrder(line);
+  if (o.help) { openTab('help'); return; }
+  if (o.replay) { replay(filteredLedger()); $('cmd').value = ''; return; }
+  if (o.error) return toast(o.error, false);
+  $('cmd').value = '';
+  if (o.confirm) openModal({ cmd: o.cmd, label: o.cmd === 'merge' ? 'Squash-merge' : 'Ship', args: o.args, confirm: o.confirm, danger: true }, []);
+  else send(o.cmd, o.args);
+};
+document.addEventListener('keydown', (e) => {
+  if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $('cmd').focus(); }
+  if (e.key === 'Escape') { closeModal(); closeDrawer(); }
+});
+
+// ── tooltip & drawer ────────────────────────────────────────────────────
+const tip = $('tip');
+function showTip(ev, html) {
+  const box = $('mapWrap').getBoundingClientRect();
+  tip.innerHTML = html; tip.style.display = 'block';
+  const x = Math.min(ev.clientX - box.left + 14, box.width - 330), y = ev.clientY - box.top + 14;
+  tip.style.left = Math.max(4, x) + 'px'; tip.style.top = y + 'px';
+}
+// Tooltip text for a chart object. Every value from the bus goes through esc().
+function tipHtml(kind, id) {
+  if (kind === 'item') { const i = S.items.find((x) => x.id === id); if (!i) return null; return `<b>${esc(i.id)} · ${esc(i.title)}</b>${catChip(i.category)} <span class="mute">${esc(i.status)}${i.wsjf != null ? ' · WSJF ' + i.wsjf.toFixed(2) : ''}${i.holder ? ' · held by ' + esc(i.holder) : ''}${i.blockedBy.length ? ' · blocked by ' + esc(i.blockedBy.join(', ')) : ''}</span>`; }
+  if (kind === 'unit') { const u = S.units.find((x) => x.id === id); if (!u) return null; return `<b>${esc(u.id)}</b><span class="mute">${esc(u.role)} · ${esc(u.state)} · seen ${esc(ago(u.lastSeenAt))}${u.holds.length ? '<br>holds ' + esc(u.holds.join(', ')) : ''}${u.note ? '<br>' + esc(u.note) : ''}</span>`; }
+  if (kind === 'gate') { const g = S.gates.find((x) => x.id === id); if (!g) return null; return `<b>${esc(g.name)} · ${g.waiting} waiting</b><span class="mute">${esc(g.rule)}</span>`; }
+  if (kind === 'center') { const n = S.oracle.needsYou.length; return `<b>The Lodestar · you</b><span class="mute">${n ? `${n} waiting on your word` : 'nothing waits on you'}</span>`; }
+  if (kind === 'category') { const c = catOf(id); if (!c) return null; return `<b style="color:${catCol(c)}">${esc(c.name)}</b><span class="mute">${c.open} open · ${c.inFlight} in flight · ${c.done} shipped${c.waitingAtGates ? ` · ${c.waitingAtGates} at gates` : ''} · ${esc(condWord(c.condition))}</span>`; }
+  if (kind === 'star') { const st = S.project.star; return `<b>${esc(S.project.name)} · AI crew</b><span class="mute">${esc(st.state)} · ${st.score}/100 · ${st.agents.active} active${st.agents.stale ? ` · ${st.agents.stale} gone quiet` : ''}${st.reasons[0] ? '<br>' + esc(st.reasons[0]) : ''}</span>`; }
+  if (kind === 'project' || kind === 'pcat') {
+    const [pid, cid] = String(id).split('/');
+    const p = skyProjects().find((x) => x.id === pid); if (!p) return null;
+    const c = cid && (p.categories || []).find((x) => x.id === cid);
+    if (c) return `<b>${esc(p.name)} · ${esc(c.name)}</b><span class="mute">${c.open} open · ${c.done} shipped</span>`;
+    return `<b>${esc(p.name)}</b><span class="mute">${esc(p.venture)}<br>${esc(p.state)} · ${Math.round(p.score)}/100 · ${p.open} open · ${p.done} shipped${p.needsYou ? ` · <b style="display:inline;color:#ffb9a8">${p.needsYou} need you</b>` : ''}${p.note ? '<br>' + esc(p.note) : ''}</span>`;
+  }
+  if (kind === 'need') { const n = S.oracle.needsYou.find((x) => x.id === id); if (!n) return null; return `<b>${esc(n.title)}</b><span class="mute">waiting ${esc(ago(n.since))} · click to answer</span>`; }
+  return null;
+}
+$('map').addEventListener('mousemove', (ev) => {
+  const it = ev.target.closest('[data-item]'), un = ev.target.closest('[data-unit]'), ga = ev.target.closest('[data-gate]');
+  const html = it ? tipHtml('item', it.dataset.item) : un ? tipHtml('unit', un.dataset.unit) : ga ? tipHtml('gate', ga.dataset.gate) : null;
+  if (html) return showTip(ev, html);
+  tip.style.display = 'none';
+});
+$('map').addEventListener('mouseleave', () => (tip.style.display = 'none'));
+function onMapActivate(ev) {
+  const it = ev.target.closest('[data-item]'), un = ev.target.closest('[data-unit]'), ga = ev.target.closest('[data-gate]');
+  if (it) openItem(it.dataset.item); else if (un) openUnit(un.dataset.unit); else if (ga) openGate(ga.dataset.gate);
+}
+$('map').addEventListener('click', onMapActivate);
+$('map').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onMapActivate(ev); } });
+
+let DRAWER = null;
+function openDrawer(kind, id) { DRAWER = { kind, id }; renderDrawer(); $('drawer').classList.add('open'); $('drawer').setAttribute('aria-hidden', 'false'); $('scrim').style.display = 'block'; }
+function closeDrawer() { DRAWER = null; $('drawer').classList.remove('open'); $('drawer').setAttribute('aria-hidden', 'true'); $('scrim').style.display = 'none'; }
+$('dClose').onclick = closeDrawer; $('scrim').onclick = closeDrawer;
+const openItem = (id) => openDrawer('item', id), openUnit = (id) => openDrawer('unit', id), openGate = (id) => openDrawer('gate', id);
+function msgsAbout(pred) { return S.ledger.filter(pred).slice(-12).reverse().map((e) => `<div style="border-top:1px solid var(--line);padding:6px 0;font-size:12.5px"><span class="mono faint">${esc(ago(e.at))}</span> <span class="mono">${esc(e.from)}</span> → <span class="mono">${esc(e.to.join(', '))}</span> <span class="kind" style="color:${kcol(e.kind) || ''}">${esc(e.kind)}</span><div class="mute" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(e.title)}</div></div>`).join('') || '<div class="faint">No traffic.</div>'; }
+function renderDrawer() {
+  if (!DRAWER) return;
+  const { kind, id } = DRAWER;
+  let title = '', body = '';
+  if (kind === 'item') {
+    const i = S.items.find((x) => x.id === id); if (!i) return closeDrawer();
+    title = `${i.id}`;
+    const acts = [
+      { cmd: 'dispatch', label: i.holder ? 'Send another agent' : 'Dispatch an agent', args: { opp: i.id } },
+      { cmd: 'assign', label: 'Assign to…', args: { opp: i.id } },
+      ...(i.holder ? [{ cmd: 'release-claim', label: 'Release claim', args: { opp: i.id, holder: i.holder }, confirm: `Take ${i.id} away from ${i.holder}?` }, { cmd: 'message', label: 'Message holder', args: { to: i.holder, kind: 'fyi', opp: i.id } }] : []),
+    ].map((a) => S.canCommand ? a : { ...a, disabled: 'read-only view' });
+    body = `<div style="font-size:15px;margin-bottom:10px">${esc(i.title)}</div>
+      <dl class="kv"><dt>Planet</dt><dd>${catChip(i.category)} <span class="faint" style="font-size:12px">${esc(STAGE_WORD[i.stage] || i.status)}</span></dd><dt>Area</dt><dd>${thChip(i.theater)}</dd><dt>Status</dt><dd>${esc(i.status)}${i.ready && !i.holder ? ' · <b style="color:var(--good)">ready</b>' : ''}</dd>
+      <dt>WSJF</dt><dd>${i.wsjf != null ? i.wsjf.toFixed(2) : '–'}${i.effort ? ` · effort ${i.effort}` : ''}</dd><dt>Mode</dt><dd>${esc(i.mode)}</dd>
+      <dt>Held by</dt><dd>${i.holder ? `<a href="#" data-open-unit="${esc(i.holder)}">${esc(i.holder)}</a>${i.stale ? ' <b style="color:var(--critical)">stale</b>' : ''}` : '–'}</dd>
+      <dt>Depends on</dt><dd>${i.dependsOn.map((d) => `<a href="#" data-open-item="${esc(d)}">${esc(d)}</a>`).join(', ') || '–'}</dd>
+      <dt>Unblocks</dt><dd>${i.unblocks} open item(s)</dd></dl>
+      <p class="mute" style="font-size:13px;white-space:pre-wrap">${esc(i.summary)}</p>
+      <div class="acts" style="margin:12px 0">${actionsHtml(acts)}${locateBtn('item', i.id)}</div>
+      <h2 style="font-size:11px;letter-spacing:.12em;color:var(--mute);margin:16px 0 4px">TRAFFIC</h2>${msgsAbout((e) => e.opp === i.id || e.to.includes(i.id))}`;
+  } else if (kind === 'unit') {
+    const u = S.units.find((x) => x.id === id); if (!u) return closeDrawer();
+    title = u.id;
+    const ready = S.items.filter((i) => i.ready && !i.holder && i.mode !== 'human-led');
+    const acts = u.role === 'human' ? [] : [
+      { cmd: 'message', label: 'Message', args: { to: u.id, kind: 'fyi' } },
+      ...u.holds.map((o) => ({ cmd: 'release-claim', label: `Recall from ${o}`, args: { opp: o, holder: u.id }, confirm: `Take ${o} away from ${u.id}?` })),
+    ].map((a) => S.canCommand ? a : { ...a, disabled: 'read-only view' });
+    body = `<dl class="kv"><dt>Role</dt><dd>${esc(u.role)}</dd><dt>State</dt><dd>${esc(u.state)}</dd><dt>Area</dt><dd>${thChip(u.theater)}</dd>
+      <dt>Holds</dt><dd>${u.holds.map((o) => `<a href="#" data-open-item="${esc(o)}">${esc(o)}</a>`).join(', ') || '–'}</dd><dt>Last seen</dt><dd>${esc(ago(u.lastSeenAt))}</dd>
+      <dt>Sent (24h)</dt><dd>${u.sent24h}</dd><dt>Note</dt><dd>${esc(u.note || '–')}</dd></dl>
+      <div class="acts" style="margin:12px 0">${actionsHtml(acts)}</div>
+      ${u.role !== 'human' && ready.length ? `<h2 style="font-size:11px;letter-spacing:.12em;color:var(--mute);margin:16px 0 6px">SEND ONTO</h2><div class="acts">${actionsHtml(ready.slice(0, 8).map((i) => ({ cmd: 'dispatch', label: `${i.id} (${i.wsjf?.toFixed(1)})`, args: { opp: i.id, to: u.id }, ...(S.canCommand ? {} : { disabled: 'read-only view' }) })))}</div>` : ''}
+      <h2 style="font-size:11px;letter-spacing:.12em;color:var(--mute);margin:16px 0 4px">TRAFFIC</h2>${msgsAbout((e) => e.from === u.id || e.to.includes(u.id) || (u.role && e.to.includes(u.role)))}`;
+  } else if (kind === 'category') {
+    const c = catOf(id); if (!c) return closeDrawer();
+    title = c.name;
+    const its = S.items.filter((i) => i.category === c.id).sort((a, b) => b.stage - a.stage || (b.wsjf ?? -1) - (a.wsjf ?? -1));
+    const open = its.filter((i) => i.stage >= 0 && i.stage < 5), shipped = its.filter((i) => i.stage === 5);
+    const row = (i) => `<tr class="click" data-open-item="${esc(i.id)}"><td class="mono">${esc(i.id.replace('OPP-', ''))}</td><td>${esc(i.title)}</td><td class="mute" style="white-space:nowrap">${esc(STAGE_WORD[i.stage] || i.status)}${i.stale ? ' ⚠' : ''}</td></tr>`;
+    body = `<p class="mute" style="margin-top:0">A planet of <b>${esc(S.project.name)}</b>: one category of its work. Moons closer to the planet are further along; city lights are shipped items.</p>
+      <dl class="kv"><dt>Open</dt><dd>${c.open} (${c.inFlight} in flight)</dd><dt>Shipped</dt><dd>${c.done}</dd><dt>At the gates</dt><dd>${c.waitingAtGates}</dd><dt>Weather</dt><dd>${esc(condWord(c.condition))}</dd></dl>
+      <table class="t"><tbody>${open.map(row).join('') || '<tr><td class="faint">No open items on this planet.</td></tr>'}</tbody></table>
+      ${shipped.length ? `<h2 style="font-size:11px;letter-spacing:.12em;color:var(--mute);margin:16px 0 4px">SHIPPED</h2><table class="t"><tbody>${shipped.map(row).join('')}</tbody></table>` : ''}`;
+  } else if (kind === 'star') {
+    const st = S.project.star;
+    title = `${S.project.name} · AI crew`;
+    body = `<p class="mute" style="margin-top:0">The star at the centre of this system is the project's AI crew. Its colour is how well the crew is running right now.</p>
+      ${healthHtml(st.state, st.score)}
+      <dl class="kv" style="margin-top:12px"><dt>Agents</dt><dd>${st.agents.active} active · ${st.agents.idle} idle${st.agents.stale ? ` · <b style="color:var(--critical)">${st.agents.stale} gone quiet</b>` : ''}</dd><dt>Shipped (7d)</dt><dd>${st.shipped7d}</dd><dt>Venture</dt><dd>${esc(S.project.venture)}</dd></dl>
+      <h2 style="font-size:11px;letter-spacing:.12em;color:var(--mute);margin:16px 0 4px">WHAT IS HOLDING IT BACK</h2>
+      ${st.reasons.map((r) => `<div style="border-top:1px solid var(--line);padding:6px 0;font-size:13px">${esc(r)}</div>`).join('') || '<div class="faint">Nothing. The crew is running clean.</div>'}
+      <h2 style="font-size:11px;letter-spacing:.12em;color:var(--mute);margin:16px 0 4px">CREW</h2>
+      ${S.units.filter((u) => u.role !== 'human').map((u) => `<div style="border-top:1px solid var(--line);padding:6px 0;font-size:13px"><a href="#" data-open-unit="${esc(u.id)}">${esc(u.id)}</a> <span class="mute">${esc(u.role)} · ${esc(u.state)}${u.holds.length ? ' · ' + esc(u.holds.join(', ')) : ''}</span></div>`).join('') || '<div class="faint">No agents yet.</div>'}`;
+  } else if (kind === 'project') {
+    const p = skyProjects().find((x) => x.id === id); if (!p) return closeDrawer();
+    if (p.current) { DRAWER = { kind: 'star', id }; return renderDrawer(); }
+    title = p.name;
+    body = `<p class="mute" style="margin-top:0">${esc(p.venture)}${p.note ? ' · ' + esc(p.note) : ''}</p>
+      ${healthHtml(p.state, p.score)}
+      <dl class="kv" style="margin-top:12px"><dt>Open</dt><dd>${p.open}</dd><dt>Shipped</dt><dd>${p.done}</dd><dt>Needs you</dt><dd>${p.needsYou ? `<b style="color:#ffb9a8">${p.needsYou}</b>` : '0'}</dd><dt>Agents active</dt><dd>${p.agents}</dd>${p.at ? `<dt>As of</dt><dd>${esc(hhmm(p.at))}</dd>` : ''}</dl>
+      <table class="t"><thead><tr><th>Planet</th><th>Open</th><th>Shipped</th></tr></thead><tbody>${(p.categories || []).map((c) => `<tr><td><span style="color:${HEXCOL.test(c.color) ? c.color : 'inherit'}">●</span> ${esc(c.name)}</td><td class="mono">${c.open}</td><td class="mono">${c.done}</td></tr>`).join('')}</tbody></table>
+      <p class="faint" style="font-size:12.5px">This is a summary from the portfolio file. Open that project's own Observatory to give it commands.${safeUrl(p.url) ? ` <a href="${esc(safeUrl(p.url))}" rel="noopener noreferrer" target="_blank">Open it</a>` : ''}</p>`;
+  } else if (kind === 'need') {
+    const x = S.oracle.needsYou.find((n) => n.id === id);
+    if (!x) { title = 'Answered'; body = '<div class="empty">This no longer needs you.</div>'; }
+    else {
+      title = x.title;
+      body = `<div style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-bottom:8px" class="mute"><span class="sev ${esc(x.severity)}">${esc(x.severity)}</span>${thChip(x.theater)}<span>${esc(ago(x.since))}</span></div>
+        <p style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px">${esc(x.detail)}</p>
+        <div class="acts" style="margin:12px 0">${actionsHtml(x.actions)}</div>
+        ${x.opp ? `<p class="mute" style="font-size:12.5px">About <a href="#" data-open-item="${esc(x.opp)}">${esc(x.opp)}</a></p>` : ''}`;
+    }
+  } else {
+    const g = S.gates.find((x) => x.id === id); if (!g) return closeDrawer();
+    title = g.name;
+    body = `<p class="mute">${esc(g.rule)}</p>` + (g.entries.map((e) => `<div class="card"><h4><span class="st ${e.state}">${esc(e.state)}</span><span>${esc(e.label)}</span></h4><div class="mute" style="font-size:11.5px">${thChip(e.theater)} ${esc(ago(e.since))}</div><p>${esc(e.detail)}</p><div class="acts">${actionsHtml(e.actions)}</div></div>`).join('') || '<div class="empty">Nothing at this gate.</div>');
+  }
+  $('dTitle').textContent = title;
+  $('dBody').innerHTML = body;
+}
+// "Show on chart": only offered while the 3D sky is up; it flies the camera to the thing.
+const locateBtn = (kind, id) => (VIEW === '3d' && VIEW3D && VIEW3D.focus ? `<button class="btn" data-locate="${esc(kind)}:${esc(id)}">◎ Show on chart</button>` : '');
+document.addEventListener('click', (e) => {
+  const l = e.target.closest('[data-locate]');
+  if (l && VIEW3D && VIEW3D.focus) { const [kind, ...rest] = l.dataset.locate.split(':'); VIEW3D.focus(kind, rest.join(':')); if (matchMedia('(max-width: 1100px)').matches) closeDrawer(); return; }
+  const a = e.target.closest('[data-open-item],[data-open-unit],[data-open-project],[data-open-category]');
+  if (!a) return;
+  e.preventDefault();
+  if (a.dataset.openItem) openItem(a.dataset.openItem); else if (a.dataset.openUnit) openUnit(a.dataset.openUnit);
+  else if (a.dataset.openProject) { openDrawer('project', a.dataset.openProject); if (VIEW === '3d' && VIEW3D && VIEW3D.focus) VIEW3D.focus('project', a.dataset.openProject); }
+  else { openDrawer('category', a.dataset.openCategory); if (VIEW === '3d' && VIEW3D && VIEW3D.focus) VIEW3D.focus('category', a.dataset.openCategory); }
+});
+
+// ── lower tabs ──────────────────────────────────────────────────────────
+const TABS = [['ledger', 'Comms ledger'], ['gates', 'Gates'], ['sky', 'Sky'], ['theaters', 'Items'], ['forces', 'Crew'], ['posts', 'Publish queue'], ['channels', 'Channels'], ['releases', 'Releases'], ['help', 'Commands']];
+let TAB = 'ledger';
+const LF = { agent: '', opp: '', theater: '', type: '', q: '' };
+function openTab(t) { TAB = t; renderTabs(); }
+function filteredLedger() {
+  return S.ledger.filter((e) => (!LF.agent || e.from === LF.agent || e.to.includes(LF.agent)) && (!LF.opp || e.opp === LF.opp || e.to.includes(LF.opp)) && (!LF.theater || e.theater === LF.theater) && (!LF.type || e.type === LF.type) && (!LF.q || (e.title + ' ' + e.body + ' ' + e.from).toLowerCase().includes(LF.q.toLowerCase())));
+}
+function renderTabs() {
+  const counts = { sky: skyProjects().length, ledger: S.ledger.length, gates: S.gates.reduce((s, g) => s + g.waiting, 0), theaters: S.items.length, forces: S.units.length, posts: S.posts.filter((p) => p.state === 'queued').length, channels: (S.channels || []).length, releases: S.apps.length };
+  $('tabs').innerHTML = TABS.map(([k, l]) => `<button role="tab" aria-selected="${TAB === k}" data-tab="${k}">${l}${counts[k] != null ? `<span class="count">${counts[k]}</span>` : ''}</button>`).join('');
+  const P = $('tabpanel');
+  if (TAB === 'ledger') {
+    const agents = [...new Set(S.ledger.flatMap((e) => [e.from, ...e.to]).filter((x) => x && !/^OPP-/.test(x)))].sort();
+    const opps = [...new Set(S.ledger.map((e) => e.opp).filter(Boolean))].sort();
+    const sel = (k, opts, label) => `<select data-lf="${k}" aria-label="${label}"><option value="">${label}: all</option>${opts.map((o) => `<option ${LF[k] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    const rows = filteredLedger().slice(-300).reverse();
+    P.innerHTML = `<div class="filters">${sel('agent', agents, 'Agent')}${sel('opp', opps, 'Item')}${sel('theater', THEATERS, 'Area')}${sel('type', ['message', 'event', 'post', 'review'], 'Type')}
+      <input data-lf="q" placeholder="search…" value="${esc(LF.q)}" aria-label="Search">
+      <button class="btn" id="replayBtn">▶ Replay on chart</button><span class="mute" style="font-size:12px">${rows.length} shown</span></div>
+      <div class="ledger">${rows.map((e) => `<div class="lrow" data-lrow>
+        <span class="mono faint" title="${esc(e.at)}">${esc(ago(e.at))}</span>
+        <span style="color:${TCOL(e.theater)}" title="${esc(e.theater || 'Lodestar')}">${safeT(e.theater) ? GLYPH[safeT(e.theater)] : '✧'}</span>
+        <span class="who">${esc(e.from)} → ${esc(e.to.join(', ') || '·')}</span>
+        <span class="kindc"><span class="kind" style="color:${kcol(e.kind) || (e.kind === 'incident' ? 'var(--critical)' : e.kind === 'win' ? 'var(--good)' : '')}">${esc(e.type === 'message' ? e.kind : e.type + ':' + e.kind)}</span>${e.opp ? ` <span class="mono faint">${esc(e.opp)}</span>` : ''}</span>
+        <span class="t">${esc(e.title)}</span>
+        <span class="body" hidden>${esc(e.body)}</span></div>`).join('') || '<div class="empty">No traffic matches.</div>'}</div>`;
+    $('replayBtn').onclick = () => { window.scrollTo({ top: 0, behavior: 'smooth' }); replay(filteredLedger()); };
+  } else if (TAB === 'gates') {
+    P.innerHTML = `<div class="gates">${S.gates.map((g) => `<div class="gcol"><h3>${esc(g.name)} <span class="mono mute" style="font-size:12px">${g.waiting} waiting</span></h3><p class="rule">${esc(g.rule)}</p>
+      ${g.entries.map((e) => `<div class="card"><h4><span class="st ${e.state}">${esc(e.state)}</span><span>${esc(e.label)}</span></h4><div class="mute" style="font-size:11.5px">${thChip(e.theater)} ${esc(ago(e.since))}</div><p>${esc(e.detail)}</p><div class="acts">${actionsHtml(e.actions)}</div></div>`).join('') || '<div class="empty">Clear.</div>'}</div>`).join('')}</div>`;
+  } else if (TAB === 'sky') {
+    const st = S.project.star;
+    P.innerHTML = `<p class="mute" style="margin-top:0">Every venture is a constellation and every project a star. <b>${esc(S.project.name)}</b> is the one this Observatory commands; the others are summaries from the portfolio file.</p>
+      <table class="t"><thead><tr><th>Constellation</th><th>Project</th><th>AI crew</th><th>Open</th><th>Shipped</th><th>Need you</th><th>Agents</th><th>Note</th></tr></thead><tbody>${S.sky.ventures.map((v) => v.projects.map((p, k) => `<tr class="click" data-open-project="${esc(p.id)}"><td>${k ? '' : `<b>${esc(v.name)}</b>`}</td><td>${esc(p.name)}${p.current ? ' <span class="kind" style="color:var(--gold)">here</span>' : ''}</td><td>${healthHtml(p.state, p.score)}</td><td class="mono">${p.open}</td><td class="mono">${p.done}</td><td class="mono">${p.needsYou ? `<b style="color:#ffb9a8">${p.needsYou}</b>` : '0'}</td><td class="mono">${p.agents}</td><td class="mute">${esc(p.note || '')}</td></tr>`).join('')).join('')}</tbody></table>
+      <h3 class="mute" style="font-size:12px;letter-spacing:.1em;margin:18px 0 6px">PLANETS OF ${esc(S.project.name.toUpperCase())}</h3>
+      <table class="t"><thead><tr><th>Planet</th><th>Open</th><th>In flight</th><th>Shipped</th><th>At gates</th><th>Weather</th></tr></thead><tbody>${S.project.categories.map((c) => `<tr class="click" data-open-category="${esc(c.id)}"><td>${catChip(c.id)}</td><td class="mono">${c.open}</td><td class="mono">${c.inFlight}</td><td class="mono">${c.done}</td><td class="mono">${c.waitingAtGates}</td><td>${esc(condWord(c.condition))}</td></tr>`).join('')}</tbody></table>
+      <div title="${esc(st.reasons.join(' · '))}" style="margin-top:10px">${healthHtml(st.state, st.score)}</div>`;
+  } else if (TAB === 'theaters') {
+    const order = [...S.items].sort((a, b) => a.category.localeCompare(b.category) || itemRank(a) - itemRank(b) || (b.wsjf ?? -1) - (a.wsjf ?? -1));
+    P.innerHTML = `<table class="t"><thead><tr><th>Item</th><th>Planet</th><th>Status</th><th>WSJF</th><th>Holder</th><th>Blocked by</th><th>Title</th></tr></thead><tbody>${order.map((i) => `<tr class="click" data-open-item="${esc(i.id)}"><td class="mono">${esc(i.id)}</td><td>${catChip(i.category)}</td><td>${esc(i.status)}${i.ready && !i.holder ? ' · ready' : ''}</td><td class="mono">${i.wsjf != null ? i.wsjf.toFixed(2) : '–'}</td><td class="mono">${esc(i.holder || '')}${i.stale ? ' ⚠' : ''}</td><td class="mono">${esc(i.blockedBy.join(', '))}</td><td>${esc(i.title)}</td></tr>`).join('')}</tbody></table>`;
+  } else if (TAB === 'forces') {
+    P.innerHTML = `<table class="t"><thead><tr><th>Agent</th><th>Role</th><th>State</th><th>Area</th><th>Holds</th><th>Last seen</th><th>Sent 24h</th><th>Note</th></tr></thead><tbody>${S.units.map((u) => `<tr class="click" data-open-unit="${esc(u.id)}"><td class="mono">${esc(u.id)}</td><td>${esc(u.role)}</td><td>${esc(u.state)}</td><td>${thChip(u.theater)}</td><td class="mono">${esc(u.holds.join(', '))}</td><td>${esc(ago(u.lastSeenAt))}</td><td class="mono">${u.sent24h}</td><td class="mute">${esc(u.note || '')}</td></tr>`).join('')}</tbody></table>`;
+  } else if (TAB === 'posts') {
+    const queued = S.posts.filter((p) => p.state === 'queued');
+    const rest = S.posts.filter((p) => p.state !== 'queued').slice(-30).reverse();
+    const card = (p, n) => `<div class="card" style="--sev:${p.state === 'queued' ? 'var(--warning)' : p.state === 'rejected' ? 'var(--critical)' : 'var(--good)'}"><h4>${n ? `<span class="mono faint">#${n}</span>` : ''}<span class="st ${p.state === 'queued' ? 'waiting' : p.state === 'rejected' ? 'refused' : 'clear'}">${esc(p.state)}</span><span>${esc(p.channel)}</span><span class="sp"></span><span class="mono faint" style="font-size:11px">${esc(p.author)}</span></h4>
+      <div class="mute" style="font-size:11.5px">${thChip(p.theater)} queued ${esc(ago(p.queuedAt))}${p.opp ? ' · ' + esc(p.opp) : ''}${p.decidedBy ? ` · ${esc(p.state)} by ${esc(p.decidedBy)}` : ''}${safeUrl(p.url) ? ` · <a href="${esc(safeUrl(p.url))}" rel="noopener noreferrer" target="_blank">link</a>` : ''}</div>
+      <p style="color:var(--ink);max-height:none">${esc(p.body)}</p>${p.state === 'queued' ? `<div class="acts">${actionsHtml((S.gates.find((g) => g.id === 'publish').entries.find((e) => e.ref === p.id) || { actions: [] }).actions)}</div>` : ''}</div>`;
+    P.innerHTML = `<p class="mute" style="margin-top:0">Agents queue anything public here. Nothing is published until you approve it.</p>${queued.map((p, i) => card(p, i + 1)).join('') || '<div class="empty">No posts waiting.</div>'}${rest.length ? '<h3 class="mute" style="font-size:12px;letter-spacing:.1em">HISTORY</h3>' + rest.map((p) => card(p)).join('') : ''}`;
+  } else if (TAB === 'channels') {
+    const hcol = { ok: 'var(--good)', watch: 'var(--warning)', trouble: 'var(--critical)', unknown: 'var(--faint, #888)' };
+    const hst = { ok: 'clear', watch: 'waiting', trouble: 'blocked', unknown: 'waiting' };
+    const num = (n) => (n == null ? '–' : Number(n).toLocaleString());
+    const rows = S.channels || [];
+    P.innerHTML = `<p class="mute" style="margin-top:0">The project's public channels. Agents prepare a channel; a person signs up and authorizes it. Numbers come from each channel's adapter, never from a guess.</p>` + (rows.length ? `<table class="t"><thead><tr><th>Channel</th><th>Status</th><th>Health</th><th>Followers</th><th>7 days</th><th>Engagement</th><th>Mentions</th><th>Replies waiting</th><th>Last post</th><th>Checked</th><th>Why</th></tr></thead><tbody>${rows.map((c) => `<tr>
+      <td><b>${esc(c.platform)}</b>${c.handle ? ` <span class="mono">@${esc(c.handle)}</span>` : ''}<div class="mono faint">${esc(c.id)} · ${esc(c.owner)}</div></td>
+      <td>${esc(c.status)}${c.connected ? '' : '<div class="faint" style="font-size:11.5px">not connected</div>'}</td>
+      <td>${c.status === 'planned' || c.status === 'paused' ? '–' : `<span class="st ${hst[c.health.level] || 'waiting'}" style="color:${hcol[c.health.level] || ''}">${esc(c.health.level === 'unknown' ? 'not read' : c.health.level)}</span>`}</td>
+      <td class="mono">${num(c.followers)}${c.adapter === 'mock' ? ' <span class="faint">mock</span>' : ''}</td>
+      <td class="mono" style="color:${c.followersDelta > 0 ? 'var(--good)' : c.followersDelta < 0 ? 'var(--critical)' : ''}">${c.followersDelta == null ? '–' : (c.followersDelta > 0 ? '+' : '') + num(c.followersDelta)}</td>
+      <td class="mono">${c.engagementRate == null ? '–' : (c.engagementRate * 100).toFixed(1) + '%'}</td>
+      <td class="mono">${num(c.mentions)}</td>
+      <td class="mono">${num(c.repliesWaiting)}${c.oldestWaitingHours != null && c.repliesWaiting ? ` <span class="faint">oldest ${Math.round(c.oldestWaitingHours)}h</span>` : ''}</td>
+      <td>${c.lastPostAt ? esc(ago(c.lastPostAt)) : '–'}</td><td>${c.checkedAt ? esc(ago(c.checkedAt)) : '–'}</td>
+      <td class="mute">${esc(c.status === 'planned' ? 'waiting for sign-up' : c.health.reasons.join('; '))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No channels yet. An agent plans one with <span class="mono">lodestar channels new</span>.</div>');
+  } else if (TAB === 'releases') {
+    P.innerHTML = S.apps.length ? `<table class="t"><thead><tr><th>App</th><th>SLO</th><th>Journeys</th><th>Release gate</th><th>Last release</th><th></th></tr></thead><tbody>${S.apps.map((a) => {
+      const e = S.gates.find((g) => g.id === 'release').entries.find((x) => x.ref === 'app-' + a.app);
+      return `<tr><td><b>${esc(a.name)}</b><div class="mono faint">${esc(a.app)}</div></td><td class="mono">${a.slo != null ? a.slo.toFixed(1) + '%' : '–'}${a.target ? ` / ${a.target}` : ''}</td>
+      <td class="mono"><span style="color:var(--good)">● ${a.counts.green}</span> <span style="color:var(--critical)">● ${a.counts.red}</span> <span style="color:var(--warning)">● ${a.counts.amber}</span> <span class="faint">● ${a.counts.grey}</span></td>
+      <td>${a.blocking.length ? `<span class="st blocked">blocked</span> ${a.blocking.map((b) => `<div class="mute" style="font-size:12px"><span class="mono">${esc(b.id)}</span> ${esc(b.why)}</div>`).join('')}` : '<span class="st clear">clear</span>'}</td>
+      <td>${a.lastRelease ? `${esc(a.lastRelease.verdict)} ${esc(a.lastRelease.version || '')} <span class="faint">${esc(ago(a.lastRelease.at))}</span>` : '–'}</td><td><div class="acts">${actionsHtml(e ? e.actions : [])}</div></td></tr>`;
+    }).join('')}</tbody></table>` : '<div class="empty">No reliability apps found (reliability/apps).</div>';
+  } else {
+    P.innerHTML = HELP + `<p class="help">Every command is written to the bus as <b>${esc(S.me ? S.me.id : 'you')}</b> (role ${esc(S.me ? S.me.role : '?')}), so agents see it in their inbox and the history keeps who gave it. Merges and releases recheck their gate when they run, whatever this page shows.</p>`;
+  }
+}
+$('tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) openTab(b.dataset.tab); });
+$('tabpanel').addEventListener('change', (e) => { const k = e.target.dataset.lf; if (k) { LF[k] = e.target.value; renderTabs(); } });
+$('tabpanel').addEventListener('input', (e) => { if (e.target.dataset.lf === 'q') { LF.q = e.target.value; clearTimeout(window.__q); window.__q = setTimeout(() => { renderTabs(); const i = document.querySelector('[data-lf=q]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); } });
+$('tabpanel').addEventListener('click', (e) => { const r = e.target.closest('[data-lrow]'); if (r && !e.target.closest('button')) { r.classList.toggle('open'); const b = r.querySelector('.body'); b.hidden = !b.hidden; } });
+
+// ── header ──────────────────────────────────────────────────────────────
+function renderHeader() {
+  const m = S.mode;
+  $('modeBadge').className = 'badge ' + m; $('modeBadge').textContent = m === 'demo' ? 'Demo · fictional' : m;
+  $('source').textContent = S.source;
+  const active = S.units.filter((u) => u.role !== 'human' && u.state === 'active').length;
+  const inFlight = S.couriers.filter((c) => now() - Date.parse(c.at) < 3600e3).length;
+  const waiting = S.gates.reduce((s, g) => s + g.waiting, 0);
+  const open = S.items.filter((i) => i.status !== 'done' && i.status !== 'rejected').length;
+  $('stats').innerHTML = [[active, 'agents active'], [open, 'items open'], [waiting, 'at the gates'], [inFlight, 'msgs / hour'], [S.oracle.needsYou.length, 'need you']].map(([n, l]) => `<div class="stat"><b>${n}</b><span>${l}</span></div>`).join('');
+  $('warnings').innerHTML = S.warnings.map((w) => `<div class="warnbar">⚠ ${esc(w)}</div>`).join('');
+}
+function renderAll(initial) {
+  ACTIONS = [];
+  renderHeader(); renderMap(); renderOracle(); renderTabs(); renderDrawer();
+  launchNew(initial);
+}
+$('showDone').onchange = () => renderAll(false);
+$('showWeb').onchange = () => renderAll(false);
+setInterval(() => { $('clock').textContent = S.mode === 'snapshot' ? 'snapshot ' + hhmm(S.at) : 'updated ' + ago(S.at); }, 1000);
+
+// ── 2D / 3D ─────────────────────────────────────────────────────────────
+// The 3D chart is a separate module (sky3d.js) that the server adds only when it can serve three.js.
+// It attaches itself through this bridge. Until it does, or if it fails, the SVG chart is shown.
+let VIEW = '2d', VIEW3D = null;
+const wants3d = () => { try { return localStorage.getItem('lodestar.view') !== '2d'; } catch { return true; } };
+const narrow = () => matchMedia('(max-width: 700px)').matches;
+function note3d(text) { const n = $('viewNote'); n.textContent = text; n.hidden = !text; }
+function setView(v, { remember = true } = {}) {
+  if (v === '3d' && !VIEW3D) v = '2d';
+  VIEW = v;
+  if (remember) { try { localStorage.setItem('lodestar.view', v); } catch { /* private mode */ } }
+  for (const b of document.querySelectorAll('#viewSw [data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === v));
+  $('map').style.display = v === '3d' ? 'none' : '';
+  $('sky').hidden = v !== '3d';
+  $('chartTitle').textContent = v === '3d' ? 'The sky' : 'Sky chart';
+  document.body.classList.toggle('v3d', v === '3d');
+  tip.style.display = 'none';
+  if (VIEW3D) v === '3d' ? VIEW3D.start() : VIEW3D.stop();
+  $('mapWrap').style.overflowX = v === '3d' ? 'hidden' : '';
+  ACTIONS = []; renderMap(); renderOracle(); renderTabs(); renderDrawer();
+}
+$('viewSw').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
+{
+  // The module's script element comes after this one, so listen at the document (error events
+  // don't bubble; capture sees them). A module whose imports fail fires 'error' on its element.
+  document.addEventListener('error', (e) => { if (e.target && e.target.id === 'sky3d') note3d('3D chart unavailable (three.js did not load); showing the 2D chart.'); }, true);
+  window.__lodestarSky = Object.freeze({
+    snapshot: () => S,
+    tipHtml, showTip: (ev, html) => showTip(ev, html), hideTip: () => (tip.style.display = 'none'),
+    open(kind, id) {
+      if (kind === 'center') { $('needs').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' }); return; }
+      if (['item', 'unit', 'gate', 'category', 'star', 'project', 'need'].includes(kind)) openDrawer(kind, id);
+    },
+    // A command started on the chart (dragging an agent onto an item) takes the same path as a button:
+    // the confirmation dialog, then the token-checked POST, then the gates.
+    act(a) {
+      if (!a || !COMMAND_NAMES.includes(a.cmd)) return;
+      if (!S.canCommand) return toast('This view is read-only.', false);
+      const CONFIRM_ALWAYS = ['merge', 'ship', 'release-claim', 'approve-post'];
+      startAction({ cmd: a.cmd, label: String(a.label || a.cmd), args: Object.fromEntries(Object.entries(a.args || {}).map(([k, v]) => [k, String(v)])), ...(CONFIRM_ALWAYS.includes(a.cmd) ? { confirm: `${String(a.label || a.cmd)}? This was started from the chart.`, danger: true } : {}) });
+    },
+    reducedMotion: reduceMotion,
+    // The module hands over its view, or the reason it can't run (no WebGL, …).
+    attach(view) {
+      if (VIEW3D) return;
+      VIEW3D = view;
+      $('viewSw').hidden = false;
+      if (wants3d() && !narrow()) setView('3d', { remember: false });
+    },
+    fail(reason) { note3d(`3D chart unavailable (${String(reason).slice(0, 80)}); showing the 2D chart.`); },
+  });
+}
+
+// ── live feed ───────────────────────────────────────────────────────────
+if (S) { renderAll(true); const mw = $('mapWrap'); mw.scrollLeft = (mw.scrollWidth - mw.clientWidth) / 2; }
+if (S && S.mode !== 'snapshot' && window.EventSource) {
+  const es = new EventSource('/api/stream');
+  es.addEventListener('snapshot', (e) => { S = JSON.parse(e.data); $('pulse').classList.remove('off'); renderAll(false); });
+  es.onerror = () => { $('pulse').classList.add('off'); $('clock').textContent = 'reconnecting…'; };
+} else {
+  $('clock').textContent = S ? 'snapshot ' + hhmm(S.at) : 'no data';
+}
+// Course panel: loaded from the server with this script's nonce (renderPage fills in only one). A static snapshot has no server, so the button stays hidden.
+{ const cs = document.createElement('script'); cs.src = '/settings/panel.js'; cs.nonce = document.currentScript?.nonce || ''; cs.onload = () => { $('courseBtn').hidden = !window.LodestarCourse; }; document.head.append(cs); }
+$('courseBtn').addEventListener('click', () => window.LodestarCourse?.open());
+})();
+</script>
+<!--__THREE__-->
+</body>
+</html>

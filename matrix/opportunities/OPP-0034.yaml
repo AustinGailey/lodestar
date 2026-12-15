@@ -1,0 +1,41 @@
+id: OPP-0034
+title: "Automation levels: a per-project dial from human-in-the-loop to fully agentic"
+type: build
+pillar: governance
+status: done
+summary: "The human, in chat 2026-12-14: \"let's give toggles for just how automated the project can
+  be, from entirely agentically driven to human in the loop at every step. I'd like to try running
+  [my first product] on autopilot to test this feature.\" Earlier the same day he described the goal
+  as steering a ship: agents always have momentum, humans don't gate anything, and he checks in,
+  gets reports and gives direction. Each repo gets an automation level (manual, assisted, guided,
+  autopilot, full) that sets who passes each check (picking work, plan approval, merge, release,
+  publish): a human, an agent, or an agent after a hold window a human can use to stop it. A
+  human can change the level on the bus at any time; the repo file sets the default."
+source:
+  - chat:2026-12-14
+scores:
+  value: 9
+  time_criticality: 8
+  risk_reduction: 6
+  feasibility: 8
+  effort: 5
+rationale:
+  value: "The human's chosen operating model for every project; needed before any project runs on autopilot."
+  time_criticality: "He wants to test it on his first product now."
+  risk_reduction: "Makes the human's involvement explicit per check instead of implied by convention."
+  effort: "Policy module, CLI, three hooks (claim, plan, posts), docs and tests. No dashboard work."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "five levels (manual, assisted, guided, autopilot, full) map each check (work, plan, merge, release, publish) to human, hold or auto; per-check overrides are possible"
+  - "default level is guided, which matches how Lodestar works today, so existing repos behave the same"
+  - "the repo default lives in `lodestar.yaml`; `lodestar autonomy set` (human identities only) records an override on the bus that wins until changed"
+  - "`lodestar autonomy check <check>` exits 0 only when that step may go ahead now, for plan (by opp), merge (by PR, on top of the review gate), release and publish"
+  - "claiming refuses self-claims when work is human; queued posts can be approved by a non-author agent when publish is auto, or after the hold window when it is hold"
+  - "human-led items stay human at every level"
+  - "docs explain the levels and the risks of each; npm run check passes"
+actuals:
+  effort: 5
+  completed_at: "2026-12-14"
+  pr: "https://github.com/AustinGailey/lodestar-archive/pull/2"
+  notes: "Five levels over five checks (docs/autonomy.md, decision 0008). guided is the default and matches prior behaviour. War Table display, auto-rollback, budget caps and self-starting agents left for follow-up items."

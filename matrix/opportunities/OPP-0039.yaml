@@ -1,0 +1,47 @@
+id: OPP-0039
+title: "Observatory: the War Table redesigned as a 3D sky of star systems"
+type: build
+pillar: governance
+status: done
+summary: "The human, in the project chat on 2026-12-14: \"let's focus on the UI redesign with the 3d
+  UI - perhaps leveraging three.js?\" He had already asked to drop the war/battle theme (the War
+  Table only meant a bird's-eye view), and the suggested name for the dashboard is Observatory.
+  Re-skins `lodestar warroom` as a 3D star chart built on three.js: the Lodestar at the centre is
+  the human, items are stars that light up as they move through their phases, agents orbit the
+  star they hold, the four gates sit at the compass points, and messages fly as comets. Everything
+  the War Table does (Full command, the Oracle, the ledger, the drawer) keeps working, and the
+  SVG chart stays as the 2D fallback for phones, no WebGL, and the static `--out` snapshot.
+  After the first draft he asked to plan it with him and decided (decision 0010): each project is a
+  star system, one constellation per venture, the AI crew is the star with a planet per category,
+  each project names its own planets; then \"Go ALL Out. increase the quality\"."
+source:
+  - chat:2026-12-14
+  - OPP-0033
+scores:
+  value: 6
+  time_criticality: 4
+  risk_reduction: 2
+  feasibility: 7
+  effort: 8
+rationale:
+  value: "The human's chosen way to watch and steer the agents; the war framing is something he asked to remove."
+  effort: "A new three.js scene, a vendor route on the server, copy changes across page and docs, tests."
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "`lodestar observatory` serves the page (`lodestar warroom` stays as an alias); no war/battle wording remains in the page or its docs"
+  - "the live page renders a 3D star chart with three.js: human at the centre, items as stars whose colour and brightness follow their phase, agents orbiting the item they hold, the four gates with their queues, and messages as comets"
+  - "three is the only new dependency, served by the local server from node_modules (no CDN), and the page's CSP still blocks inline script without the nonce"
+  - "hover, click-to-drawer and every command (dispatch, assign, release, message, decide, approve/reject post, merge, check, ship) work from the 3D chart as they do today"
+  - "the SVG chart remains as a 2D mode: used when WebGL is unavailable, at phone width, for `--out` snapshots, and by a 2D/3D toggle"
+  - "prefers-reduced-motion stops auto-rotation and comet animation"
+  - "the four gates are rings around every planet (plan, review, release, publish, outermost first) and an item waiting at a gate sits on its ring"
+  - "the sky has three depths (ventures and projects, one project's system, one planet) with fly-to navigation; star = AI crew health with an explained score, planets = categories from lodestar.yaml, moons = items by stage, shipped items become city lights"
+  - "sibling projects come only from a portfolio file outside the repo; the demo's ventures are fictional"
+  - "\"fly to what needs me\" visits each open need; dragging an agent onto an item starts the normal dispatch confirmation"
+  - "server and model tests cover the vendor route, the rename, categories, the star score and the portfolio; npm run check passes"
+actuals:
+  effort: 13
+  completed_at: "2026-12-14"
+  pr: "https://github.com/AustinGailey/lodestar-archive/pull/8"
+  notes: "Second pass after the human's go-ahead: star systems, zoomable sky, bloom, portfolio file (decision 0010). Plain three.js chosen over 3d-force-graph, react-three-fiber and Babylon (decision 0011). Plan approved by reviewer-c3af with 8 conditions, all addressed. Internal names (src/warroom, theater field, order kind) kept on purpose."
