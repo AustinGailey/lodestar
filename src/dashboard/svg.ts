@@ -163,8 +163,12 @@ export function velocityCap(points: number[], average: number): number {
 }
 
 const AVG_W = 58;
-/** Least distance between two value labels past 12 weeks, in percent of the plot width (a phone plot is about 230px wide). */
-const LABEL_GAP = 18;
+/**
+ * Least distance between the centres of two value labels, in percent of the plot width. The plot
+ * is only 160px wide on a 320px phone, where a digit takes about 4.4% of it; the centres must be
+ * half of each label apart, plus a gap.
+ */
+export const labelGap = (digitsA: number, digitsB: number) => 2.6 * (digitsA + digitsB) + 2;
 
 /** Points finished in each 7-day bucket, with the average as a reference line. */
 export function velocitySvg(v: Dashboard['velocity']): Safe {
@@ -187,24 +191,25 @@ export function velocitySvg(v: Dashboard['velocity']): Safe {
     const at = y(points) - 6;
     return v.pointsPerWeek > 0 && avgY > at - 14 && avgY < at + 4 ? avgY - 6 : at;
   };
-  // Every week is labelled up to 12 weeks. Past that only cut bars are, tallest first, and one that
-  // would print over a label already placed is left to the table: two merged numbers read as a third.
-  const placed: number[] = [];
+  // A value is written above a bar only where it has room, tallest first: two labels that touch read
+  // as a number that is not in the data. Up to 12 weeks every week is a candidate; past that only cut
+  // bars are. A week left without a label is in the table under the chart.
+  const placed: { at: number; digits: number }[] = [];
   const labelled = new Set<number>();
-  if (n > 12) {
-    const tall = v.buckets.map((b, i) => ({ i, points: b.points })).filter((b) => b.points > top).sort((a, b) => b.points - a.points || a.i - b.i);
-    for (const b of tall) {
-      const at = ((b.i + 0.5) / n) * 100;
-      if (placed.every((x) => Math.abs(x - at) >= LABEL_GAP)) {
-        placed.push(at);
-        labelled.add(b.i);
-      }
+  const wanted = v.buckets.map((b, i) => ({ i, points: b.points })).filter((b) => b.points > 0 && (n <= 12 || b.points > top)).sort((a, b) => b.points - a.points || a.i - b.i);
+  for (const b of wanted) {
+    const at = ((b.i + 0.5) / n) * 100;
+    const digits = String(b.points).length;
+    if (placed.every((x) => Math.abs(x.at - at) >= labelGap(x.digits, digits))) {
+      placed.push({ at, digits });
+      labelled.add(b.i);
     }
   }
-  const values = v.buckets.map((b, i) => (b.points > 0 && (n <= 12 || labelled.has(i)) ? html`<text class="val" x="${center(i)}%" y="${fixed(labelY(b.points), 1)}" text-anchor="middle">${b.points}</text>` : null));
+  const cutLabelled = v.buckets.filter((b, i) => b.points > top && labelled.has(i)).length;
+  const values = v.buckets.map((b, i) => (labelled.has(i) ? html`<text class="val" x="${center(i)}%" y="${fixed(labelY(b.points), 1)}" text-anchor="middle">${b.points}</text>` : null));
   const xLabels = v.buckets.map((b, i) => (i % every === 0 ? html`<text${(i / every) % 2 === 1 ? html` class="x-alt"` : null} x="${center(i)}%" y="${H - 8}" text-anchor="middle">${shortDay(b.from)}</text>` : null));
   const avg = v.pointsPerWeek > 0;
   // The average is named in the margin at the right, clear of the bars and their values.
   const margin = avg ? html`<svg aria-hidden="true" width="${AVG_W}" height="${H}"><text x="6" y="${fixed(avgY + 4, 1)}">avg ${oneDecimal(v.pointsPerWeek)}</text></svg>` : null;
-  return html`<div class="chart">${axis}<svg class="plot" role="img" aria-labelledby="velocity-title velocity-desc" height="${H}"><title id="velocity-title">Velocity over the last ${n} weeks</title><desc id="velocity-desc">Actual points finished in each 7-day period. ${v.points} points over ${n} weeks, an average of ${oneDecimal(v.pointsPerWeek)} points per week.${cut ? html` The axis stops at ${top}: ${cut === 1 ? 'one taller week is' : `${cut} taller weeks are`} drawn cut off${n <= 12 || labelled.size === cut ? ', with the value written above' : `; the ${labelled.size === 1 ? 'tallest has its' : `${labelled.size} tallest that have room have their`} value written above`}.` : null} The table under the chart has every week.</desc>${grid}<svg x="0" y="0" width="100%" height="${BOTTOM}">${bars}</svg>${breaks}${avg ? html`<line class="ref" x1="0" x2="100%" y1="${fixed(avgY, 1)}" y2="${fixed(avgY, 1)}"/>` : null}${values}${xLabels}</svg>${margin}</div>`;
+  return html`<div class="chart">${axis}<svg class="plot" role="img" aria-labelledby="velocity-title velocity-desc" height="${H}"><title id="velocity-title">Velocity over the last ${n} weeks</title><desc id="velocity-desc">Actual points finished in each 7-day period. ${v.points} points over ${n} weeks, an average of ${oneDecimal(v.pointsPerWeek)} points per week.${cut ? html` The axis stops at ${top}: ${cut === 1 ? 'one taller week is' : `${cut} taller weeks are`} drawn cut off${cutLabelled === cut ? ', with the value written above' : `; the ${cutLabelled === 1 ? 'tallest has its' : `${cutLabelled} tallest that have room have their`} value written above`}.` : null}${labelled.size < v.buckets.filter((b) => b.points > 0).length ? ' Values are written above the bars where there is room.' : null} The table under the chart has every week.</desc>${grid}<svg x="0" y="0" width="100%" height="${BOTTOM}">${bars}</svg>${breaks}${avg ? html`<line class="ref" x1="0" x2="100%" y1="${fixed(avgY, 1)}" y2="${fixed(avgY, 1)}"/>` : null}${values}${xLabels}</svg>${margin}</div>`;
 }

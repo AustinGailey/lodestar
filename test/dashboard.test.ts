@@ -14,7 +14,7 @@ import type { Claim } from '../src/bus/claims.ts';
 import { fitLayout, layoutGraph, MAP_FIT, NODE_H, NODE_W, NODE_WIDTHS, type Layout } from '../src/dashboard/layout.ts';
 import { agentLabels, buildDashboard, coarseAge, type DashboardInputs } from '../src/dashboard/model.ts';
 import { CSP, renderDashboard, TOP_ROWS } from '../src/dashboard/render.ts';
-import { mapSvg, ticks, velocityCap, velocitySvg, wrap } from '../src/dashboard/svg.ts';
+import { labelGap, mapSvg, ticks, velocityCap, velocitySvg, wrap } from '../src/dashboard/svg.ts';
 import { anchorId, clean, esc, html, pathData } from '../src/dashboard/text.ts';
 import { CSS, DONE_MIX, PALETTE, TYPE, type Palette } from '../src/dashboard/theme.ts';
 import { git } from '../src/git.ts';
@@ -685,7 +685,7 @@ test('dashboard charts: past 12 weeks, cut-bar labels never print over each othe
     return velocitySvg({ weeks: points.length, pointsPerWeek: total / points.length, points: total, items: points.filter(Boolean).length, buckets }).markup;
   };
   const labels = (markup: string) => [...markup.matchAll(/<text class="val" x="([\d.]+)%"[^>]*>(\d+)<\/text>/g)].map((m) => ({ x: Number(m[1]), value: Number(m[2]) }));
-  const apart = (ls: { x: number }[]) => ls.every((a, i) => ls.every((b, j) => i === j || Math.abs(a.x - b.x) >= 18));
+  const apart = (ls: { x: number; value: number }[]) => ls.every((a, i) => ls.every((b, j) => i === j || Math.abs(a.x - b.x) >= labelGap(String(a.value).length, String(b.value).length)));
   // Adjacent tall weeks at 26: the taller one is labelled, the other is left to the table.
   const adjacent = Array.from({ length: 26 }, (_, i) => (i === 10 ? 300 : i === 11 ? 400 : 3));
   const a = labels(chart(adjacent));
@@ -704,4 +704,28 @@ test('dashboard charts: past 12 weeks, cut-bar labels never print over each othe
   const sparse = chart([...Array(100).fill(0), 13, 24, 189, 0]);
   assert.ok(count(sparse, /<svg class="brk" aria-hidden="true"/g) < count(sparse, /<rect class="bar"/g), 'not every bar is cut');
   assert.ok(apart(labels(sparse)));
+});
+
+test('dashboard charts: at 12 weeks or fewer a value is written only where it has room on a 320px phone', () => {
+  const chart = (points: number[]) => {
+    const buckets = points.map((p, i) => ({ from: `2026-01-${String(i + 1).padStart(2, '0')}`, items: p ? 1 : 0, points: p }));
+    const total = points.reduce((a, b) => a + b, 0);
+    return velocitySvg({ weeks: points.length, pointsPerWeek: total / points.length, points: total, items: points.filter(Boolean).length, buckets }).markup;
+  };
+  const labels = (markup: string) => [...markup.matchAll(/<text class="val" x="([\d.]+)%"[^>]*>(\d+)<\/text>/g)].map((m) => ({ x: Number(m[1]), value: Number(m[2]) }));
+  const apart = (ls: { x: number; value: number }[]) => ls.every((a, i) => ls.every((b, j) => i === j || Math.abs(a.x - b.x) >= labelGap(String(a.value).length, String(b.value).length)));
+  // One-digit values at 12 weeks all fit.
+  const ones = labels(chart([3, 5, 2, 8, 1, 4, 6, 7, 9, 3, 5, 2]));
+  assert.equal(ones.length, 12);
+  assert.ok(apart(ones));
+  // Two-digit values at 12 weeks: every other one at most, the tallest kept, none touching.
+  const twos = [21, 34, 28, 30, 25, 31, 27, 29, 33, 26, 22, 24];
+  const t = labels(chart(twos));
+  assert.ok(t.length < 12 && t.length >= 4 && apart(t) && t.some((l) => l.value === 34), JSON.stringify(t));
+  assert.ok(chart(twos).includes('Values are written above the bars where there is room.'));
+  // Three-digit values at the default 8 weeks.
+  const threes = labels(chart([121, 134, 128, 130, 125, 142, 127, 129]));
+  assert.ok(threes.length < 8 && apart(threes) && threes.some((l) => l.value === 142), JSON.stringify(threes));
+  // Every label is a value of the data.
+  for (const l of [...t, ...threes]) assert.ok([...twos, 121, 134, 128, 130, 125, 142, 127, 129].includes(l.value));
 });

@@ -54,7 +54,9 @@ In this order:
 - **Velocity trend**: actual points finished per week, with the average named at the right edge. An
   estimate of pace, never a promise. When one week towers over the rest (more than twice the
   average and twice the next-tallest week), the axis stops there and that bar is drawn cut off with
-  its value written above it, so the other weeks stay readable. The table has every number.
+  its value written above it, so the other weeks stay readable. A value is written above a bar only
+  where it has room: on a narrow phone, or past 12 weeks, some bars carry no number so that two
+  values never run together. The table has every number.
 - **Agents and claims**: who is registered, who is live, and what each one holds.
 
 Status is never shown by color alone: every status has its word and its own border style, and the
