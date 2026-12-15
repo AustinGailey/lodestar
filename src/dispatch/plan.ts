@@ -90,6 +90,8 @@ export interface DispatchInput {
   policy: Policy;
   heading: Heading;
   humans: Set<string>;
+  /** Who decides checks, when that differs from `humans` (verified mode, decision 0049: nobody on the bus). */
+  deciders?: Set<string>;
   /** The week's spend and cap (`spendStatus`). While it pauses pickup, nothing is launched. */
   spend: SpendStatus;
   config: DispatchConfig;
@@ -160,7 +162,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
     else if (slot && isStarting(slot, config, now)) wait(`a session (${slot.launch!.agent}) is already starting on it`);
     else if (slot && failedStarts(slot, config, now) >= MAX_FAILED_STARTS) wait(`${MAX_FAILED_STARTS} sessions did not claim it: a human looks at it, then \`lodestar dispatch reset ${id}\``);
     else {
-      const work = workVerdict(policy, SESSION, { opp: id, messages, humans });
+      const work = workVerdict(policy, SESSION, { opp: id, messages, humans: input.deciders ?? humans });
       if (!work.ok) wait(work.reason);
       else if (plan.launches.length < room) plan.launches.push(next);
       else if (launchedToday >= config.maxPerDay) wait(`the daily ceiling is reached (${launchedToday} of ${config.maxPerDay} launches in the last 24h)`);

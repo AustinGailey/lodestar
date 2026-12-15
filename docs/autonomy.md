@@ -270,4 +270,65 @@ prefer `hold` or `human`.
 - **Dispatch on a timer** ([dispatch.md](dispatch.md#running-it-on-a-timer)): to stop it at once, remove the cron line, unset the repository variable `LODESTAR_DISPATCH`, or set `dispatch.max_agents: 0`.
 - **Legal and partner commitments** are not a check at all: make them `human-led` items.
 - **Identity.** Bus identities are declared, not authenticated (decision 0002), so "a human
-  identity" stops mistakes and well-behaved agents, not a malicious one.
+  identity" stops mistakes and well-behaved agents, not a malicious one. [Verified
+  mode](#verified-mode-human-decisions-from-github) closes that for the plan and merge checks.
+
+## Verified mode: human decisions from GitHub
+
+There are two modes, set by the `humans:` key of `lodestar.yaml` (decision 0049).
+
+**Declared (the default).** No `humans:` key, or `verified: false`. Anyone registered on the bus
+with the human role (`lodestar hello --role human`) is the human, as described above. Nothing
+reads GitHub for this, and every check behaves exactly as it did before verified mode existed.
+
+**Verified.** A human decision counts only when GitHub shows it came from a listed login:
+
+```yaml
+humans:
+  github: [your-login]     # the GitHub logins that count as the human
+  verified: true           # opt-in; default false
+  decisions_issue: 12      # an issue where plan decisions are written as comments
+```
+
+`verified: true` with an empty `github` list is invalid (`lodestar validate` says so), and so is any
+key not shown above. This repo does not switch it on; that is the human's call.
+
+While it is on:
+
+- **The bus speaks for no human.** An identity registered with the human role passes no check: it is
+  judged as an agent, its `decision`, `order`, review, heading and level records stop counting,
+  and `autonomy set` refuses. It can still send and read messages. Who is a *person* for a claim's
+  staleness (decision 0043), presence and the displays is unchanged.
+- **plan**: a listed login writes a comment line, at the start of a line, on the decisions issue
+  (or the issue or PR passed with `autonomy check plan --issue N`):
+  `plan OPP-0123: Approved` approves; `plan OPP-0123:` followed by anything else is a no. Only
+  comments written after the plan count, and the newest line settles it. Under `plan: auto` the
+  reviewer agent's approval still passes, and a listed login's "no" still stops it.
+- **merge**: a listed login approves the current head with a GitHub review on that commit, or a
+  PR comment line `merge #45 1a2b3c4: Approved` (at least seven characters of the head's SHA). Any
+  other text after the colon, or a "changes requested" review on the head, is a veto. The comment
+  exists because GitHub does not let an account review a PR it opened itself.
+- **Turning it off is the human's.** The merge check refuses a PR that changes the `humans:` or
+  `autonomy:` keys of `lodestar.yaml` until a listed login approved its head, whatever the merge
+  mode. The automation level is then the `autonomy:` key on main, and nothing on the bus overrides it.
+- **Missing evidence is never consent.** With no `GITHUB_TOKEN`, no GitHub origin, or GitHub
+  unreachable, the evidence counts as missing: a check that needs it waits and says why, it never
+  falls back to bus identities, and a hold window does not pass. The merge check reads GitHub at
+  every mode (a veto and a guarded config change matter even under auto). A `plan: auto` check still
+  passes on the reviewer agent's approval.
+- **Shared credentials protect nothing.** If agents push with the human's own GitHub account,
+  everything they write looks like the human's. Verified mode checks the token's own login
+  (`GET /user`); when it is a listed login, no approval counts, no hold window passes, and
+  `lodestar autonomy` prints a warning. Give agents their own account (a bot user or a GitHub App
+  token) before relying on it.
+- **Not yet on GitHub (OPP-0119).** Work orders, releases, post decisions and the post stop, PI and
+  sprint decisions, the heading, the spend cap and its lift, and Observatory commands have no
+  GitHub route yet. While verified mode is on they refuse their bus path and say so, a publish
+  hold window cannot pass, and a weekly cap set on the bus stops counting (the `spend:` key of
+  `lodestar.yaml` still applies). Checks in `auto` are unaffected. Checking who last changed
+  `lodestar.yaml` itself is OPP-0120.
+
+**The way out is always GitHub.** If verified mode locks you out (a lost token, GitHub down, a
+login you no longer use), edit `lodestar.yaml` on main and set `verified: false`, through a PR you
+approve as a listed login, or directly on GitHub as the repository owner. Declared mode takes over
+on the next command.

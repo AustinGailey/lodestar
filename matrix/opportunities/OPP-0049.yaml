@@ -2,7 +2,7 @@ id: OPP-0049
 title: Human decisions count only when GitHub signs them as the human
 type: build
 pillar: governance
-status: scored
+status: done
 summary: "Bus identities are declared, not proven (decision 0002), so an agent that registers with
   the human role can turn the automation dial, approve a plan or pass a post. That was acceptable
   while agents only wrote code behind a review gate; at the higher automation levels it is the
@@ -35,3 +35,17 @@ acceptance:
   - With verified mode off, behaviour is unchanged
   - A decision record supersedes the identity limit stated in decision 0002, and docs/autonomy.md
     describes both modes
+  - "Verified mode is opt-in and off by default; off gives identical verdicts and makes no GitHub call"
+  - "When the token's own GitHub login is a listed login (shared credentials), no approval counts and `lodestar autonomy` says so with the fix"
+  - "Evidence that can't be fetched counts as missing; the check waits, never falls back to the bus, and no hold window passes"
+  - "With verified mode on, the merge check refuses a PR changing `humans:` or `autonomy:` in lodestar.yaml without a listed login's approval of its head"
+  - "Decisions with no GitHub route yet refuse their bus path in verified mode and name the follow-up (OPP-0119); lodestar.yaml provenance is OPP-0120"
+actuals:
+  effort: 8
+  completed_at: 2026-12-15
+  notes: "First slice. Verified mode (humans: in lodestar.yaml) with GitHub evidence for the plan
+    and merge checks, shared-credential detection, fail-closed fetches, the guarded config keys on
+    merge, strict config, decision 0049 and docs/autonomy.md. Reviewer conditions 1, 2, 3, 4, 7, 8,
+    9 and 10 are met. Condition 5 (lodestar.yaml provenance) is OPP-0120; condition 6 (GitHub
+    routes for work orders, release, posts, PI/sprint, heading, spend and Observatory commands) is
+    OPP-0119, and until then those refuse their bus path in verified mode and say so."
