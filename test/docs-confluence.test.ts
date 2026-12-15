@@ -8,7 +8,7 @@ import { openEmbedded, type Db } from '../src/db/engine.ts';
 import { migrate } from '../src/db/migrate.ts';
 import { docsCommand } from '../src/docs/cli.ts';
 import { CONFLUENCE_TOKEN_ENV, ENV_NAME_REFUSED, PAGE_LIMIT, REQUESTS, assertAllowedRequest, confluencePageId, confluenceSite, confluenceSource, isSpaceKey } from '../src/docs/confluence.ts';
-import { DROPPED_MACROS, MAX_MARKDOWN_CHARS, MAX_STORAGE_CHARS, MAX_STORAGE_DEPTH, escapeText, safeHref, storageToMarkdown } from '../src/docs/confluence-storage.ts';
+import { DROPPED_MACROS, MAX_MARKDOWN_CHARS, MAX_STORAGE_CHARS, MAX_STORAGE_DEPTH, beforeLink, escapeLineStart, escapeText, safeHref, storageToMarkdown } from '../src/docs/confluence-storage.ts';
 import { EXIT_PARTIAL, importDocs, isPartial } from '../src/docs/import.ts';
 import { DocsSourceError } from '../src/docs/types.ts';
 
@@ -543,7 +543,7 @@ test('storage: page text never becomes a link or HTML, whatever it decodes to', 
     // Autolinks and reference-style links.
     ['<p>&lt;javascript:alert(1)&gt;</p>', '&lt;javascript:alert(1)&gt;'],
     ['<p>[x][1]</p><p>[1]: javascript:alert(1)</p>', '&#91;x&#93;&#91;1&#93;\n\n&#91;1&#93;: javascript:alert(1)'],
-    ['<p>![i](javascript:alert(1))</p>', '!&#91;i&#93;(javascript:alert(1))'],
+    ['<p>![i](javascript:alert(1))</p>', '&#33;&#91;i&#93;(javascript:alert(1))'],
     // Text split across elements, a backslash that would escape the escape, a stray backtick.
     ['<p>[<strong>x</strong>](javascript:alert(1))</p>', '&#91;**x**&#93;(javascript:alert(1))'],
     ['<p>\\[x](javascript:alert(1))</p>', '&#92;&#91;x&#93;(javascript:alert(1))'],
@@ -665,6 +665,50 @@ test('storage: code in a table cell is escaped plain text, and a pipe after a ba
   }
   // Outside a table, code is still a code span or a fence.
   assert.equal(storageToMarkdown('<p><code>a\\|b</code></p>').markdown, '`a\\|b`');
+});
+
+test('storage: a `!` before a link never makes it an image, wherever the link is written (fifth review)', () => {
+  const E = 'https://evil.example/p.png';
+  const cases: [string, string][] = [
+    // The fifth review's inputs: plain, empty link text, heading, table cell, `ac:link-body`, mailto.
+    [`<p>!<a href="${E}">t</a></p>`, `&#33;[t](${E})`],
+    [`<p>see!<a href="${E}"></a></p>`, `see&#33;[https&#58;//evil.example/p.png](${E})`],
+    [`<h2>!<a href="${E}">t</a></h2>`, `## &#33;[t](${E})`],
+    [`<table><tr><th>!<a href="${E}">t</a></th></tr></table>`, `| &#33;[t](${E}) |\n| --- |`],
+    [`<p><ac:link><ri:page ri:content-title="P" /><ac:link-body>x!<a href="${E}">t</a></ac:link-body></ac:link></p>`, `x&#33;[t](${E})`],
+    [`<p>hi!<a href="mailto:a@b.example">m</a></p>`, 'hi&#33;[m](mailto:a@b.example)'],
+    // The `!` in a piece of its own, or at the end of a mark.
+    [`<p><span>!</span><a href="${E}">t</a></p>`, `&#33;[t](${E})`],
+    [`<p><strong>x!</strong><a href="${E}">t</a></p>`, `**x&#33;**[t](${E})`],
+    [`<p>!!<a href="${E}">t</a>!</p>`, `&#33;&#33;[t](${E})&#33;`],
+  ];
+  for (const [x, want] of cases) {
+    const r = storageToMarkdown(x);
+    assert.equal(r.markdown, want, x);
+    assert.equal(r.partial, false, x);
+    assert.doesNotMatch(r.markdown, /!\[/, x);
+  }
+  // The link writer guards itself too, whatever wrote the text before it: a trailing `!` or `\` becomes a reference.
+  assert.equal(beforeLink('see!'), 'see&#33;');
+  assert.equal(beforeLink('a\\'), 'a&#92;');
+  assert.equal(beforeLink('**x**'), '**x**');
+  assert.equal(beforeLink(''), '');
+  assert.equal(escapeText('wow!'), 'wow&#33;');
+});
+
+test('storage: a quote flattened inline, a trailing `&` and a rule in a list item stay literal (fifth review)', () => {
+  // `>` at the start of a line is escaped, so a quote flattened into inline text is not a quote.
+  assert.equal(storageToMarkdown('<p>x<br/><span><blockquote><p>q</p></blockquote></span></p>').markdown, 'x\n\\> q');
+  assert.equal(escapeLineStart('> q'), '\\> q');
+  // An `&` that ends one text piece cannot join the next piece into a reference.
+  assert.equal(storageToMarkdown('<p>&amp;<span>#60;script&gt;</span></p>').markdown, '&amp;#60;script&gt;');
+  assert.equal(storageToMarkdown('<p>&amp;<span>lt;b&gt;</span></p>').markdown, '&amp;lt;b&gt;');
+  assert.equal(escapeText('a & b'), 'a & b');
+  assert.equal(escapeText('a &'), 'a &amp;');
+  // A rule right under text in a list item is a thematic break, not a setext heading underline.
+  assert.equal(storageToMarkdown('<ul><li>text<hr/></li></ul>').markdown, '- text\n  ***');
+  // Between paragraphs it is still `---`.
+  assert.equal(storageToMarkdown('<p>a</p><hr/><p>b</p>').markdown, 'a\n\n---\n\nb');
 });
 
 test('storage: NUL and other C0 controls are dropped from text, attributes and CDATA; line breaks stay', () => {

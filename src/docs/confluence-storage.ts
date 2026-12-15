@@ -232,12 +232,15 @@ const codeBlock = (text: string, language = '') => {
 /** How `escapeText` writes each character that could become markup: as an entity, never a backslash escape. */
 const TEXT_ENTITIES: Readonly<Record<string, string>> = {
   '\\': '&#92;', '<': '&lt;', '>': '&gt;', '[': '&#91;', ']': '&#93;', '`': '&#96;', '~': '&#126;', '@': '&#64;',
+  '!': '&#33;',
 };
 
 /**
  * Page text made literal for markdown. Writes the characters that could start a link, an image, an
  * autolink, raw HTML, an entity, a code span, a strikethrough or a code fence (`\\`, `<`, `>`, `[`,
- * `]`, a backtick, `~`, and `&` before a letter or `#`) as character references. CommonMark never
+ * `]`, a backtick, `~`, `!`, and `&` before a letter or `#` or at the end of the text) as character
+ * references. `!` because, right before a link this converter writes, it would make that link an
+ * image (a live `<img>`); `&` at the end because the next piece of text could complete a reference. CommonMark never
  * reads a character reference as structure, and, unlike a backslash escape, a reference cannot be
  * undone by a renderer that pulls the backslash into a bare-URL autolink (marked does). So no text
  * from a page can become markup. Ordinary prose keeps its look: `*`, `_`, `(`, `)` and a lone `&` are
@@ -257,7 +260,7 @@ export function escapeText(text: string): string {
     if (ref !== undefined) out += ref;
     else if (ch === ':' && text[k + 1] === '/') out += '&#58;';
     else if (ch === '.' && k >= 3 && text.slice(k - 3, k).toLowerCase() === 'www') out += '&#46;';
-    else if (ch === '&' && k + 1 < text.length && (text[k + 1] === '#' || isNameStart(text.charCodeAt(k + 1)))) out += '&amp;';
+    else if (ch === '&' && (k + 1 === text.length || text[k + 1] === '#' || isNameStart(text.charCodeAt(k + 1)))) out += '&amp;';
     else out += ch;
   }
   return out;
@@ -266,7 +269,7 @@ export function escapeText(text: string): string {
 /**
  * One line of markdown, made literal at its start: a line of page text must not become a heading,
  * a setext underline, a list item, a thematic break, a table row or a fence. Escapes the first
- * character when it is `#`, `=`, `+`, `-`, `|` or `:`; a `*` or `_` that would start a list item or
+ * character when it is `#`, `=`, `+`, `-`, `|`, `:` or `>` (a quote flattened into inline text); a `*` or `_` that would start a list item or
  * a thematic break; the `.` or `)` after up to nine digits that would start an ordered list; and a
  * leading run of three tildes or backticks. Lines are trimmed before this, so no indent makes code.
  * A line that starts with a mark this converter writes (`**`, `_x`, `~~`) keeps its look.
@@ -274,7 +277,7 @@ export function escapeText(text: string): string {
 export function escapeLineStart(line: string): string {
   const c = line[0];
   if (c === undefined) return line;
-  if (c === '#' || c === '=' || c === '+' || c === '-' || c === ':') return `\\${line}`;
+  if (c === '#' || c === '=' || c === '+' || c === '-' || c === ':' || c === '>') return `\\${line}`;
   // A reference, not `\|`: a table cell escapes every `|` again, and `\\|` would end the cell.
   if (c === '|') return `&#124;${line.slice(1)}`;
   // Page text writes every tilde as a reference, so a run of three can only come from marks; escape it anyway.
@@ -295,6 +298,19 @@ export function escapeLineStart(line: string): string {
     if (after === undefined || after === ' ' || after === '\t') return `${line.slice(0, k)}\\${line.slice(k)}`;
   }
   return line;
+}
+
+/**
+ * The output so far, made safe to have a link written right after it: a `!` just before `[` would
+ * make the link an image, and a `\\` would escape its bracket. Either is written as a reference.
+ * Page text never ends in either (`escapeText`), so this guards the converter's own pieces too, and
+ * keeps the guarantee from resting on `escapeText` alone.
+ */
+export function beforeLink(text: string): string {
+  const c = text[text.length - 1];
+  if (c === '!') return `${text.slice(0, -1)}&#33;`;
+  if (c === '\\') return `${text.slice(0, -1)}&#92;`;
+  return text;
 }
 
 /** Throws when one piece of output is already over the output bound, so intermediate strings stay bounded too. */
@@ -378,6 +394,12 @@ class Renderer {
       // Two code spans side by side would merge their backtick runs, so the first never closes and
       // the second's text is read as markup: keep a space between pieces that meet on backticks.
       if (last.endsWith('`') && piece.startsWith('`')) piece = ` ${piece}`;
+      // A link (the only piece that starts with `[`: page brackets are references) must not follow `!` or `\\`.
+      if (last && piece.startsWith('[')) {
+        const safe = beforeLink(last);
+        size += safe.length - last.length;
+        pieces[pieces.length - 1] = safe;
+      }
       // A bare URL split across two text pieces (`https:` then `//x`, `ww` then `w.x`) is broken the
       // way escapeText breaks one inside a single piece. Only page text starts with `/` or `w`/`.`.
       if (last.endsWith(':') && piece.startsWith('/')) pieces[pieces.length - 1] = `${last.slice(0, -1)}&#58;`;
@@ -458,7 +480,10 @@ class Renderer {
     for (const node of nodes) {
       if (isEl(node) && (BLOCK_TAGS.has(node.tag) || /^h[1-6]$/.test(node.tag))) {
         flush();
-        const b = this.block(node);
+        let b = this.block(node);
+        // Joined by one line break (a list item), `---` under a line of text would make it a setext
+        // heading; `***` is a thematic break wherever it stands.
+        if (sep === '\n' && !this.inCell && b === '---' && out.length) b = '***';
         if (b.trim()) out.push(b);
       } else run.push(node);
     }

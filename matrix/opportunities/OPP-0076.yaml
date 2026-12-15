@@ -77,4 +77,9 @@ actuals:
     backslash cannot pair with it; C0 controls other than tab and LF are
     dropped. 30k generated tables of two and three columns with every code
     form, backslash runs and pipes: 0 failures (the previous head: about 1.2k
-    per 10k in marked)."
+    per 10k in marked). Round 5: `!` is a reference in page text, and the link
+    writer itself turns a trailing `!` or backslash before it into a reference,
+    so no link can become an image; a line-start `>`, a trailing `&` and a rule
+    under text in a list item stay literal. 60k generated pages with `!` and `&`
+    around every written construct: 0 with an img or script tag in all three
+    renderers (the previous head: about 3.1k per 30k)."
