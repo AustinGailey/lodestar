@@ -1,5 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -929,5 +930,25 @@ test('discover vcs: a second run whose listing item has no default branch remove
     assert.match(second.out, /partial: 1 of 5 repositories were not read whole \(repository details: 1, files \(CI and deploy configs\): 1, code owners: 1\)/, how);
     assert.ok(second.out.includes('  acme-example/web: repository details, files (CI and deploy configs), code owners unknown'), how);
     assert.deepEqual(await webStored(), { ...whole, unknown: ['details', 'files', 'codeowners'] }, `${how}: connections, CI, deploy, code owners and the branch are as the first run wrote them`);
+  }
+});
+
+test('lodestar discover: through the CLI entry point it runs discover alone, not the command after it', () => {
+  // PR 9: a merge dropped the `return` after `case 'discover'`, so the command went on into `docs`. Nothing
+  // ran the command through src/cli.ts, so the suite stayed green. Both runs stop before any network call.
+  const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.GITHUB_TOKEN;
+  delete env.LODESTAR_TEST_NO_SUCH_TOKEN;
+  const run = (...args: string[]) => spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), cli, 'discover', ...args], { env, encoding: 'utf8' });
+  const dir = join(mkdtempSync(join(tmpdir(), 'lodestar-discovery-')), 'db');
+  for (const [args, stderr] of [
+    [['vcs'], 'error: discover vcs needs --org NAME\n'],
+    [['vcs', '--org', ORG, '--embedded', '--data-dir', dir, '--token-env', 'LODESTAR_TEST_NO_SUCH_TOKEN'], 'error: environment variable LODESTAR_TEST_NO_SUCH_TOKEN is not set. A human sets it to a read-only token where this command runs; it is not stored\n'],
+  ] as [string[], string][]) {
+    const r = run(...args);
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stderr, stderr, 'only what discover says: no other command ran after it');
+    assert.equal(r.stdout, '');
   }
 });

@@ -1516,6 +1516,8 @@ async function main(argv: string[]) {
 
     case 'discover':
       process.exitCode = await discoverCommand(positionals[0], flags);
+      return;
+
     case 'docs':
       process.exitCode = await docsCommand(repo, positionals[0], flags);
       return;
