@@ -141,13 +141,23 @@ npm run check:agent-sdk    # installs contract/agent-sdk, then `tsc -p contract/
   otherwise just an extra property. The tool result has an index signature on the SDK side, which would
   make every name count as declared, so its keys are compared with the index signature taken off. Each
   of the three calls is also checked for its length: the arguments the driver passes must be a complete
-  call, so a parameter the SDK newly requires, or one it no longer takes, fails. It first asserts that none of the SDK types it uses resolved to
+  call, so a parameter the SDK newly requires, or one it no longer takes, fails. What the three calls
+  return, and what `query` yields, are not read off the named SDK types (`ReturnType<>` sees only a
+  function's last overload, and the exported `SDKMessage` need not be what `query` yields): the file
+  makes the driver's three calls on the real module in arrows that are never called, and compares
+  what the compiler resolves them to. So an overload added in front of the real one, a result message
+  that is no longer yielded (only returned from the generator), or a yielded result retyped while
+  `SDKMessage` stays the same all fail. The hook input is likewise the PreToolUse member of the union
+  the hook receives, not only the exported alias. Declared keys are compared with the SDK side's index
+  signatures taken off everywhere, and the named SDK types must not be `never`, so this file fails
+  itself and not only through `drift.ts`. It first asserts that none of the SDK types it uses resolved to
   `any`, and it compiles with `skipLibCheck: false`, so an import the SDK's typings cannot resolve is
   an error and not a silent pass. It carries no `@ts-expect-error`.
 - **`drift.ts`** is the self-test. It feeds the same comparisons deliberately wrong copies of the local
   types (a renamed option, a renamed matcher key, a renamed or retyped hook field, a renamed tool result
   key, a value the SDK does not take) or a changed copy of the SDK's parameter list (one more required
-  parameter, one fewer), one `@ts-expect-error` per mismatch. A comparison that stops noticing its mismatch leaves
+  parameter, one fewer, an overload in front that captures the driver's call, a result that is no longer
+  yielded), one `@ts-expect-error` per mismatch. A comparison that stops noticing its mismatch leaves
   an unused directive, which is a compile error, so one `tsc` run proves the check can fail.
 - **The CI job** uses the workflow's read-only token and sets no secret and no key. After the check it
   fails if any `claude-agent-sdk-*` platform package is under the nested `node_modules`, or if the

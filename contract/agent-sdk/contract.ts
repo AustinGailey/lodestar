@@ -14,6 +14,12 @@
  * with it, every name would count as declared. Comparing arguments one position at a time does not
  * notice a parameter the SDK newly requires either, so each call is also checked for its length.
  *
+ * `Parameters<>` and `ReturnType<>` read only the last overload of a function, while a call resolves
+ * to the first overload that accepts its arguments. So what `query`, `tool` and `createSdkMcpServer`
+ * return, and what `query` yields, are taken from the driver's three calls made on the real module
+ * (`callQuery`, `callTool`, `callServer` below): the compiler resolves them as it resolves the driver's.
+ * Those arrows are declared and never called (`noEmit`, and nothing imports this file at run time).
+ *
  * No `@ts-expect-error` or `@ts-ignore` belongs in this file. The comparisons are generic in the
  * local type so that `drift.ts` can feed them deliberately wrong copies and prove they fail.
  */
@@ -75,6 +81,27 @@ export type ArgsAssignable<LArgs extends readonly unknown[], RArgs extends reado
 /** An interface as a plain object type (an interface is not assignable to a type with an index signature). */
 export type Plain<T> = { [K in keyof T]: T[K] };
 
+// ---- The driver's three calls, resolved by the compiler against the real module ----
+
+type LocalToolArgs = Parameters<AgentSdkModule['tool']>;
+/** `sdk.query({ prompt, options })`, as the driver's `for await` makes it. */
+const callQuery = (s: Sdk, params: { prompt: string; options: Options }) => s.query(params);
+/** `sdk.tool(name, description, shape, handler)`, as `buildSdkOptions` makes it. */
+const callTool = (
+  s: Sdk,
+  name: LocalToolArgs[0],
+  description: LocalToolArgs[1],
+  shape: LocalToolArgs[2],
+  handler: (args: Record<string, unknown>) => Promise<Plain<SdkToolResult>>,
+) => s.tool(name, description, shape, handler);
+/** `sdk.createSdkMcpServer({ name, version, tools })`, with what `tool` returned. */
+const callServer = (s: Sdk, options: { name: string; version: string; tools: Array<SdkToolCallReturn> }) =>
+  s.createSdkMcpServer(options);
+/** What the driver's `tool` call returns: the overload the call resolves to, not the last one. */
+export type SdkToolCallReturn = ReturnType<typeof callTool>;
+/** What the driver's `createSdkMcpServer` call returns. */
+export type SdkServerCallReturn = ReturnType<typeof callServer>;
+
 // ---- The SDK's side resolved: nothing the comparisons use is `any` ----
 
 type SdkTool = Sdk['tool'];
@@ -89,10 +116,20 @@ type SdkServerArgs = Parameters<Sdk['createSdkMcpServer']>;
 type SdkServerOptions = SdkServerArgs[0];
 type SdkQueryArgs = Parameters<Sdk['query']>;
 type SdkQueryParams = SdkQueryArgs[0];
-type SdkQueryReturn = ReturnType<Sdk['query']>;
-/** What a `for await` over the return yields; `never` when the return is not an async iterable. */
-type YieldOf<R> = R extends AsyncIterable<infer M> ? M : never;
+/** What the driver's `query` call returns: the overload the call resolves to, not the last one. */
+export type SdkQueryReturn = ReturnType<typeof callQuery>;
+/**
+ * What a `for await` over the return yields; `never` when the return is not an async iterable. A
+ * generator's return value is not part of it: `for await` throws that away.
+ */
+export type YieldOf<R> = R extends AsyncIterable<infer M> ? M : never;
 type SdkYield = YieldOf<SdkQueryReturn>;
+/**
+ * What the driver's PreToolUse hook is called with: the PreToolUse member of the input union a matcher's
+ * hook receives, not the exported `PreToolUseHookInput` alias.
+ */
+type SdkHookInput = Parameters<HookCallbackMatcher['hooks'][number]>[0];
+export type SdkPreToolUseInput = Extract<SdkHookInput, { hook_event_name: 'PreToolUse' }>;
 
 export type SdkTypesResolved = All<
   [
@@ -108,6 +145,8 @@ export type SdkTypesResolved = All<
     NotAny<Parameters<HookCallback>[0]>,
     NotAny<PreToolUseHookInput>,
     NotAny<PreToolUseHookInput['mcp_server']>,
+    NotAny<SdkHookInput>,
+    NotAny<SdkPreToolUseInput>,
     NotAny<SyncHookJSONOutput>,
     NotAny<PreToolUseHookSpecificOutput>,
     NotAny<SdkToolHandler>,
@@ -117,6 +156,8 @@ export type SdkTypesResolved = All<
     NotAny<SdkTextContent>,
     NotAny<SdkServer>,
     NotAny<SdkServer['instance']>,
+    NotAny<SdkToolCallReturn>,
+    NotAny<SdkServerCallReturn>,
     NotAny<SdkServerOptions>,
     NotAny<SdkQueryParams>,
     NotAny<SdkQueryReturn>,
@@ -128,12 +169,33 @@ export type SdkTypesResolved = All<
     NotAny<SDKResultMessage>,
     NotAny<SDKResultSuccess>,
     NotAny<SDKResultError>,
+    // A named SDK type that has become `never` would let every comparison from it hold, and every
+    // comparison to it fail only in `drift.ts`.
+    NotNever<Options>,
+    NotNever<NonNullable<Options['hooks']>>,
+    NotNever<HookCallbackMatcher>,
+    NotNever<HookCallback>,
+    NotNever<SdkHookInput>,
+    NotNever<PreToolUseHookInput>,
+    NotNever<SdkPreToolUseInput>,
+    NotNever<SyncHookJSONOutput>,
+    NotNever<PreToolUseHookSpecificOutput>,
+    NotNever<SdkHandlerResult>,
+    NotNever<SdkTextContent>,
+    NotNever<SdkServerOptions>,
+    NotNever<SdkQueryParams>,
+    NotNever<SdkToolCallReturn>,
+    NotNever<SdkServerCallReturn>,
+    NotNever<SDKMessage>,
+    NotNever<SDKResultMessage>,
+    NotNever<SDKResultSuccess>,
+    NotNever<SDKResultError>,
   ]
 >;
 
 // ---- The module exports the three functions the driver calls ----
 
-export type ModuleMatches<LModule> = KeysDeclared<LModule, Sdk>;
+export type ModuleMatches<LModule> = KeysDeclared<LModule, Named<Sdk>>;
 
 // ---- Session options: driver -> SDK ----
 
@@ -147,10 +209,10 @@ type MatcherOf<L> = HooksOf<L> extends { PreToolUse: Array<infer M> } ? M : neve
 export type OptionsMatch<LOptions> = All<
   [
     Assignable<Omit<LOptions, 'mcpServers'>, Options>,
-    KeysDeclared<LOptions, Options>,
-    KeysDeclared<HooksOf<LOptions>, NonNullable<Options['hooks']>>,
+    KeysDeclared<LOptions, Named<Options>>,
+    KeysDeclared<HooksOf<LOptions>, Named<NonNullable<Options['hooks']>>>,
     Assignable<MatcherOf<LOptions>, HookCallbackMatcher>,
-    KeysDeclared<MatcherOf<LOptions>, HookCallbackMatcher>,
+    KeysDeclared<MatcherOf<LOptions>, Named<HookCallbackMatcher>>,
   ]
 >;
 
@@ -160,7 +222,7 @@ export type OptionsMatch<LOptions> = All<
  */
 export type QueryParamsMatch<LParams, RArgs extends readonly unknown[] = SdkQueryArgs> = All<
   [
-    KeysDeclared<LParams, SdkQueryParams>,
+    KeysDeclared<LParams, Named<SdkQueryParams>>,
     Assignable<{ prompt: string; options: Options }, SdkQueryParams>,
     CallComplete<[LParams], RArgs>,
   ]
@@ -168,8 +230,18 @@ export type QueryParamsMatch<LParams, RArgs extends readonly unknown[] = SdkQuer
 
 // ---- PreToolUse hook: SDK -> driver (input), driver -> SDK (output) ----
 
-export type HookInputMatches<LInput> = All<
-  [Assignable<PreToolUseHookInput, LInput>, KeysDeclared<LInput, PreToolUseHookInput>]
+/**
+ * What the hook receives can be read as the driver's input. `RInput` is the PreToolUse member of the
+ * SDK's hook input union; only `drift.ts` passes another one. The exported alias is held to it too.
+ */
+export type HookInputMatches<LInput, RInput = SdkPreToolUseInput> = All<
+  [
+    NotNever<RInput>,
+    Assignable<RInput, LInput>,
+    KeysDeclared<LInput, Named<RInput>>,
+    Assignable<PreToolUseHookInput, LInput>,
+    KeysDeclared<LInput, Named<PreToolUseHookInput>>,
+  ]
 >;
 
 type SpecificOf<L> = L extends { hookSpecificOutput: infer S } ? S : never;
@@ -177,9 +249,9 @@ type SpecificOf<L> = L extends { hookSpecificOutput: infer S } ? S : never;
 export type HookOutputMatches<LOutput> = All<
   [
     Assignable<LOutput, SyncHookJSONOutput>,
-    KeysDeclared<LOutput, SyncHookJSONOutput>,
+    KeysDeclared<LOutput, Named<SyncHookJSONOutput>>,
     Assignable<SpecificOf<LOutput>, PreToolUseHookSpecificOutput>,
-    KeysDeclared<SpecificOf<LOutput>, PreToolUseHookSpecificOutput>,
+    KeysDeclared<SpecificOf<LOutput>, Named<PreToolUseHookSpecificOutput>>,
     Assignable<LOutput, Awaited<ReturnType<HookCallback>>>,
   ]
 >;
@@ -226,12 +298,28 @@ export type HandlerExtraIsUnknown = Same<Parameters<SdkToolHandler>[1], unknown>
 export type ServerMatches<LServerOptions, RArgs extends readonly unknown[] = SdkServerArgs> = All<
   [
     CallComplete<[LServerOptions], RArgs>,
-    KeysDeclared<LServerOptions, SdkServerOptions>,
+    KeysDeclared<LServerOptions, Named<SdkServerOptions>>,
     Assignable<Omit<LServerOptions, 'tools'>, Omit<SdkServerOptions, 'tools'>>,
     // What `tool` returns is an element of `tools`, and what the server call returns is an `mcpServers` value.
     Assignable<ReturnType<SdkTool>, NonNullable<SdkServerOptions['tools']>[number]>,
     Assignable<SdkServer, NonNullable<Options['mcpServers']>[string]>,
   ]
+>;
+
+/**
+ * What the driver's `tool` call resolves to returning is a `tools` element. `RReturn` is that return;
+ * only `drift.ts` passes another one (from a module with an overload added in front).
+ */
+export type ToolReturnMatches<RReturn = SdkToolCallReturn> = All<
+  [NotAny<RReturn>, NotNever<RReturn>, Assignable<RReturn, NonNullable<SdkServerOptions['tools']>[number]>]
+>;
+
+/**
+ * What the driver's `createSdkMcpServer` call resolves to returning is an `mcpServers` value. `RReturn`
+ * is that return; only `drift.ts` passes another one.
+ */
+export type ServerReturnMatches<RReturn = SdkServerCallReturn> = All<
+  [NotAny<RReturn>, NotNever<RReturn>, Assignable<RReturn, NonNullable<Options['mcpServers']>[string]>]
 >;
 
 // ---- Messages: SDK -> driver ----
@@ -246,14 +334,20 @@ export type QueryReturnMatches<LReturn, RReturn = SdkQueryReturn> = All<
   [Assignable<RReturn, LReturn>, Assignable<RReturn, AsyncIterable<unknown>>, NotNever<YieldOf<RReturn>>]
 >;
 
-/** Everything `query` yields can be read as the driver's message type. */
+/** Everything the driver's `query` call yields can be read as the driver's message type. */
 export type MessagesMatch<LMessage> = All<[Assignable<SdkYield, LMessage>, Assignable<SDKMessage, LMessage>]>;
 
 /** A subtype the driver branches on is still one the SDK's result messages can carry. */
 export type ResultSubtypeKnown<S extends string> = Assignable<S, SDKResultMessage['subtype']>;
 
-export type ResultMessagesMatch = All<
+/**
+ * `RYield` is what the driver's `query` call yields; only `drift.ts` passes another one. The result
+ * must be among the yielded messages: a generator's return value never reaches the driver's loop.
+ */
+export type ResultMessagesMatch<RYield = SdkYield> = All<
   [
+    // What the driver's loop gets with `type: 'result'` is exactly success or error.
+    Same<Extract<RYield, { type: 'result' }>, SDKResultMessage>,
     // Only result messages have `type: 'result'`, and they are exactly success or error.
     Same<Extract<SDKMessage, { type: 'result' }>, SDKResultMessage>,
     Same<SDKResultSuccess['subtype'], 'success'>,
@@ -279,6 +373,8 @@ export type Contract = [
   Expect<ToolCallMatches<LocalTool>>,
   Expect<HandlerExtraIsUnknown>,
   Expect<ServerMatches<Parameters<AgentSdkModule['createSdkMcpServer']>[0]>>,
+  Expect<ToolReturnMatches>,
+  Expect<ServerReturnMatches>,
   Expect<QueryReturnMatches<ReturnType<AgentSdkModule['query']>>>,
   Expect<MessagesMatch<SdkMessage>>,
   Expect<ResultMessagesMatch>,

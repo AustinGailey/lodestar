@@ -53,7 +53,8 @@ actuals:
     committed), installed with npm ci --omit=optional --ignore-scripts, so the typings arrive without
     the platform binary; the flag cannot be used at the repo root. contract.ts compares the driver's
     local types with the pinned typings piece by piece and by declared keys; drift.ts proves it fails
-    on 29 single mismatches (after review: tool result keys with the index signature taken off, and
-    the length of each call). npm run check:agent-sdk and the CI job agent-sdk-contract run it; a
+    on 42 single mismatches (after review: tool result keys with the index signature taken off, the
+    length of each call, and the driver's three calls resolved by the compiler so an overload added in
+    front, a result no longer yielded, or a changed hook input union member is caught). npm run check:agent-sdk and the CI job agent-sdk-contract run it; a
     files-only test in npm run check keeps the four pins equal. No drift found at 0.3.347. Type-level
     only: the manual smoke run stays in the bump procedure. Decision 0016 amended, no new record."
