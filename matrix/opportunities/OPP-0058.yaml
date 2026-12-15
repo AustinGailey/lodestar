@@ -48,5 +48,5 @@ rationale:
 actuals:
   effort: 3
   completed_at: '2026-12-15'
-  pr: PENDING
+  pr: https://github.com/AustinGailey/lodestar/pull/21
   notes: "ChannelAdapter in src/channels/types.ts is the only adapter interface; PostingAdapter is that interface with publish required, derived in the same file, and AdapterConfig, AdapterContext and the entry schema are shared too. One module loader (src/channels/adapters.ts) serves channels check and posts run. A channel names its posting adapter through `use: channel` under publish.adapters: opt-in, so connecting a channel for reading never starts posting by itself. The built-in linkedin reader and poster stay two built-ins. No new decision record: the choice is an update to docs/decisions/0012-channels.md. Effort as scored."
