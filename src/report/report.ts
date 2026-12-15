@@ -9,7 +9,7 @@ import type { Policy } from '../autonomy/policy.ts';
 import { daysUntil, describeDays, dueItems, type DueItem } from '../matrix/due.ts';
 import { nextReady } from '../matrix/next.ts';
 import { CONFIG_FILE, describeHeading, fits, pinned, type CurrentHeading } from '../matrix/heading.ts';
-import { evaluate } from '../review/review.ts';
+import { evaluate, withUnreadable } from '../review/review.ts';
 import { UNITS, describeCap, describeTotals, spendBetween, type SpendStatus, type Totals } from '../bus/spend.ts';
 import { openAsks } from '../warroom/model.ts';
 import type { WarInput } from '../warroom/types.ts';
@@ -249,8 +249,21 @@ export function buildReport(
   const holder = new Map(input.claims.map((c) => [c.opp, c.agent]));
   const openPrs = input.prs.map((p) => {
     const authors = [p.request.author, ...(p.request.opp && holder.get(p.request.opp) ? [holder.get(p.request.opp)!] : [])];
-    const gate = p.head ? evaluate(p.request, p.reviews, p.head, authors) : null;
-    const state = !gate ? 'head unknown' : gate.state === 'success' ? 'approved, ready to merge' : gate.state === 'failure' ? 'changes requested' : 'waiting for review';
+    // As `review status` decides (gateOf): an unreadable review record keeps an approval pending.
+    // Only a count is shown, never a path (decision 0021: nothing about where a project lives).
+    const unreadable = p.unreadable ?? [];
+    const evaluated = p.head ? evaluate(p.request, p.reviews, p.head, authors) : null;
+    const gate = evaluated ? withUnreadable(evaluated, p.request.pr, unreadable) : null;
+    const held = evaluated?.state === 'success' && gate?.state === 'pending';
+    const state = !gate
+      ? 'head unknown'
+      : gate.state === 'success'
+        ? 'approved, ready to merge'
+        : gate.state === 'failure'
+          ? 'changes requested'
+          : held
+            ? `waiting for review (${unreadable.length} review record(s) unreadable)`
+            : 'waiting for review';
     return { pr: p.request.pr, ...(p.request.opp ? { opp: p.request.opp } : {}), state };
   });
 

@@ -2,7 +2,7 @@ id: OPP-0094
 title: Observatory and report show the review gate as the CLI computes it
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: >-
   The CLI's review gate (gateOf in src/review/review.ts) keeps a PR at PENDING
   while any review record under its directory is unreadable. The Observatory
@@ -17,7 +17,15 @@ source:
   - OPP-0025
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "For any PR, the Observatory's gate entry state and the report's open-PR
+    state agree with gateOf's state for the same bus and head: an unreadable
+    review record keeps them at pending/waiting, never approved."
+  - "The Observatory entry's detail names the unreadable file(s), as `review
+    status` does; its merge action is disabled while pending."
+  - "gateOf's output is unchanged; the existing malformed-skipped warning
+    stays."
+  - "Tests cover the Observatory model, the report and the shared override."
 scores:
   value: 3
   time_criticality: 2
@@ -42,3 +50,14 @@ rationale:
   effort: "Extract the skipped-record override from gateOf, carry the skipped list
     into PrState, use it in two places, tests for each. Confidence medium.
     Evidence: src/review/review.ts, src/warroom/sources.ts."
+actuals:
+  effort: 2
+  completed_at: 2026-12-15
+  pr: TBD
+  notes: >-
+    Extracted gateOf's unreadable-review override into withUnreadable
+    (src/review/review.ts); readPrs carries the skipped review paths in
+    PrState.unreadable; the Observatory review entries and the report's open
+    PRs apply it after evaluate(). The report shows a count only (decision
+    0021). A PR with an unreadable request.json is still left out of both:
+    filed as OPP-0107. No decision record (applies gateOf's existing rule).

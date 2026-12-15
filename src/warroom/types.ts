@@ -36,6 +36,11 @@ export interface PrState {
   reviews: Review[];
   /** Current head commit, if the remote could be read. */
   head: string | null;
+  /**
+   * Bus paths of this PR's review records that could not be read (never request.json). The gate
+   * shown for the PR stays pending while any are listed, as `review status` decides (withUnreadable).
+   */
+  unreadable?: string[];
 }
 
 /** Everything the model needs, from the real repo or from the demo world. */
