@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join, resolve as resolvePath } from 'node:path';
@@ -29,13 +29,14 @@ import { DEFAULT_SOON_DAYS } from './matrix/due.ts';
 import { loadMilestones } from './matrix/milestones.ts';
 import { DEFAULT_WEEKS, buildVelocity, calibrate, calibrationLine, renderVelocity } from './matrix/velocity.ts';
 import { nextReady, pickVerdict } from './matrix/next.ts';
+import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, statusOnMain } from './matrix/durable.ts';
 import { authorsOf, evaluate, listReviews, prHead, readRequest, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
 import { openPulls, setStatus } from './review/github.ts';
 import { githubIssues } from './sync/github-issues.ts';
 import { applySync, duplicates, planSync } from './sync/tracker.ts';
-import { AGENT_MODES, PILLARS, THEATERS, TYPES, type Theater } from './matrix/schema.ts';
+import { AGENT_MODES, PILLARS, THEATERS, TYPES, day, type Theater } from './matrix/schema.ts';
 import { logEvent, SEVERITIES, type Severity } from './bus/events.ts';
 import { Cap, UNITS, describeCap, describeTotals, fileCap, liftPause, pickupVerdict, recordSpend, setCap, spendStatus, type SpendStatus, type Unit } from './bus/spend.ts';
 import { decidePost, DuplicateRef, kindOf, listPosts, markPublished, queuePost, recordLegal, type QueuedPost } from './bus/posts.ts';
@@ -78,6 +79,16 @@ Matrix (reads matrix/opportunities on your current checkout)
   velocity [--weeks N] [--json] [--estimate E [--type T] [--pillar P]]
                                    Points finished per week and estimate error (actual vs estimated effort) by type
                                    and pillar. --estimate corrects a raw effort guess by that history: scoring reads it
+  pi propose --weeks N [--date YYYY-MM-DD] [--velocity-weeks M] [--dry-run]
+                                   Write matrix/pis/PI-NN.yaml: objectives and items for a PI of N weeks, within
+                                   estimated capacity (past velocity x N; an estimate, never a promise). Committed
+                                   (already selected) items first, then ready scored items by WSJF at calibrated
+                                   cost. Writes that one new file and nothing else, and decides nothing. Offline:
+                                   no bus, no network, no model; the heading is not applied. --dry-run prints it
+  pi select PI-NN [--only OPP,OPP] [--drop OPP,OPP] [--note TEXT]
+                                   Human only. Record the decision in the PI file and set the chosen scored
+                                   items to \`selected\` (their status line and nothing else)
+  pi reject PI-NN [--note TEXT]    Human only. Record the rejection in the PI file; no item is touched
   new --title T --type T --pillar P [--summary S] [--source S] [--mode M]
                                    Reserve an id on the bus and write a candidate file
   score OPP --from FILE [--dry-run]   Score a candidate from a proposal file (per score: score, why, confidence,
@@ -664,6 +675,10 @@ async function main(argv: string[]) {
       clear: { type: 'boolean' },
       index: { type: 'string' },
       from: { type: 'string' },
+      date: { type: 'string' },
+      'velocity-weeks': { type: 'string' },
+      only: { type: 'string' },
+      drop: { type: 'string' },
     },
   });
   let parsed: ReturnType<typeof parse>;
@@ -705,6 +720,9 @@ async function main(argv: string[]) {
         errors.push((e as Error).message);
       }
       errors.push(...loadChannels(repo).errors);
+      // PI files, when there are any: structure only. Who decided is checked in review, not here.
+      const pis = loadPis(repo);
+      errors.push(...pis.errors, ...checkPis(pis.pis, opportunities.map((o) => o.id)));
       for (const load of [loadSignalsConfig, loadDispatchConfig]) {
         try {
           load(repo);
@@ -798,6 +816,110 @@ async function main(argv: string[]) {
       const rows = [['ID', 'WSJF', 'STATUS', 'VIA', 'MODE', 'BRANCH']];
       for (const r of ready) rows.push([r.opp.id, r.wsjf!.toFixed(2), r.opp.status, r.via === 'any' ? 'any (not selected)' : r.via, r.opp.agent_mode, branchFor(r.opp.id, r.opp.title)]);
       return console.log(table(rows));
+    }
+
+    case 'pi': {
+      const sub = positionals[0];
+      const today = new Date().toISOString().slice(0, 10);
+      const dayFlag = (): string => {
+        const d = flags.date ?? today;
+        if (!day.safeParse(d).success) fail('--date takes a real day like 2027-01-04');
+        return d;
+      };
+      const whole = (raw: string | undefined, name: string, max: number, fallback?: number): number => {
+        const n = raw === undefined ? (fallback ?? NaN) : raw.trim() === '' ? NaN : Number(raw);
+        if (!(Number.isInteger(n) && n >= 1 && n <= max)) fail(`${name} takes a whole number of weeks between 1 and ${max}`);
+        return n;
+      };
+      if (sub === 'propose') {
+        if (positionals.length > 1) fail('pi propose takes flags only: --weeks N [--date YYYY-MM-DD] [--velocity-weeks M] [--dry-run]');
+        if (flags.weeks === undefined) fail('pi propose requires --weeks N: the length of the PI in weeks');
+        const weeks = whole(flags.weeks, '--weeks', 52);
+        const velocityWeeks = whole(flags['velocity-weeks'], '--velocity-weeks', 104, DEFAULT_WEEKS);
+        const date = dayFlag();
+        const opps = matrixOrDie(repo);
+        const dir = join(repo, PI_DIR);
+        const existing = loadPis(repo);
+        if (existing.errors.length) fail(`a PI file is invalid (run \`lodestar validate\`):\n  ${existing.errors.join('\n  ')}`);
+        const id = nextPiId(existsSync(dir) ? readdirSync(dir) : []);
+        const proposal = buildProposal(opps, { id, date, weeks, velocityWeeks });
+        const text = renderProposal(proposal);
+        if (flags['dry-run']) {
+          process.stdout.write(text);
+          for (const w of proposal.warnings) console.error(`warning: ${w}`);
+          return;
+        }
+        mkdirSync(dir, { recursive: true });
+        try {
+          // `wx`: never over a file that is already there.
+          writeFileSync(join(dir, `${id}.yaml`), text, { flag: 'wx' });
+        } catch (e) {
+          fail(`could not write ${PI_DIR}/${id}.yaml without overwriting (${(e as NodeJS.ErrnoException).code ?? 'error'}); nothing was written`);
+        }
+        process.stdout.write(describeProposal(proposal));
+        console.log(`wrote ${PI_DIR}/${id}.yaml, and nothing else. It is a proposal: no item, score or heading changed.`);
+        console.log('A human decides: `lodestar pi select` or `lodestar pi reject`. The file reaches main through a PR and the review gate.');
+        return;
+      }
+      if (sub === 'select' || sub === 'reject') {
+        const agent = requireAgent(repo);
+        const id = positionals[1] ?? fail(`pi ${sub} requires a PI id: lodestar pi ${sub} PI-01`);
+        if (!PI_ID.test(id)) fail('a PI id looks like PI-01');
+        if (positionals.length > 2) fail(`pi ${sub} takes one PI id`);
+        if (sub === 'reject' && (flags.only !== undefined || flags.drop !== undefined)) fail('pi reject takes no --only or --drop: a rejection selects nothing');
+        // Selecting is the human's decision. Who is a human is on the bus: no bus, no decision.
+        let view: BusView;
+        try {
+          view = fetchBus(repo);
+        } catch {
+          fail(`the bus could not be read, so it cannot be checked that a human is deciding. Nothing was written.`);
+        }
+        if (!isHumanActor(agent, humansOf(view))) {
+          fail(`only a human can ${sub} a PI. An agent never decides one: when the human has decided, carry it in a PR that quotes the decision and where it was made (matrix/README.md, "PI proposals").`);
+        }
+        const file = join(repo, PI_DIR, `${id}.yaml`);
+        if (!existsSync(file)) fail(`${PI_DIR}/${id}.yaml is not on this checkout`);
+        const loaded = loadPis(repo);
+        const opps = matrixOrDie(repo);
+        const problems = [...loaded.errors, ...checkPis(loaded.pis, opps.map((o) => o.id))];
+        if (problems.length) fail(`a PI file is invalid (run \`lodestar validate\`); nothing was written:\n  ${problems.join('\n  ')}`);
+        const note = oneLine(flags.note ?? '');
+        // The note goes into a tracked, public file.
+        let matcher: RegExp | null;
+        try {
+          matcher = buildMatcher(loadNames().names);
+        } catch {
+          fail('the private name list could not be read, so nothing was written (`lodestar privacy check`)');
+        }
+        if (matcher && hasName(matcher, note)) fail('the note holds a name from the private list; nothing was written. Reword it');
+        const ids = (raw: string | undefined) => (raw === undefined ? undefined : csv(raw));
+        const piText = readFileSync(file, 'utf8');
+        const on = dayFlag();
+        try {
+          if (sub === 'reject') {
+            const r = planRejection(piText, { by: agent.id, on, note });
+            if (!r.ok) fail(`${r.problems.join('\n  ')}\n  nothing was written`);
+            writeFileSync(file, r.piText);
+            return console.log(`${id}: rejected by ${agent.id} on ${on}. No item was touched. Commit ${PI_DIR}/${id}.yaml in a PR.`);
+          }
+          const r = planSelection(piText, opps, { by: agent.id, on, note, only: ids(flags.only), drop: ids(flags.drop) });
+          if (!r.ok) fail(`${id} was not selected; nothing was written:\n  ${r.problems.join('\n  ')}`);
+          // Every new text is worked out before the first write, so a refusal leaves the tree as it was.
+          const flips = r.flip.map((opp) => {
+            const path = join(repo, MATRIX_DIR, `${opp}.yaml`);
+            return { path, text: selectItemText(readFileSync(path, 'utf8')) };
+          });
+          for (const f of flips) writeFileSync(f.path, f.text);
+          writeFileSync(file, r.piText);
+          console.log(`${id}: selected by ${agent.id} on ${on}: ${r.chosen.join(', ')}`);
+          console.log(r.flip.length ? `  scored -> selected: ${r.flip.join(', ')} (the status line only)` : '  every chosen item was already selected; no item file changed');
+          console.log(`Commit ${PI_DIR}/${id}.yaml and the item files in a PR; it reaches main through the review gate.`);
+          return;
+        } catch (e) {
+          fail(`${(e as Error).message.split('\n')[0]}; nothing was written`);
+        }
+      }
+      fail('pi subcommands: propose, select, reject');
     }
 
     case 'new': {

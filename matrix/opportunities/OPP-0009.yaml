@@ -3,7 +3,7 @@ title: PI objective proposals (`lodestar pi propose`)
 type: build
 pillar: risks-opportunities
 milestone: M3
-status: scored
+status: done
 summary: '"Offers calculated objectives to select for PIs." Propose a PI from ranked, ready work
   within measured capacity; the human selects, which flips items to `selected`.'
 source:
@@ -20,3 +20,14 @@ agent_mode: agent+review
 acceptance:
   - matrix/pis/PI-NN.yaml proposal with objectives, items and capacity
   - selection is a human decision recorded in the PI file
+actuals:
+  effort: 8
+  completed_at: "2026-12-15"
+  pr: https://github.com/AustinGailey/lodestar/pull/17
+  notes: "`lodestar pi propose --weeks N` writes one new `matrix/pis/PI-NN.yaml` and nothing else:
+    committed items, then ready scored items by WSJF at calibrated cost, within estimated capacity
+    (past velocity, with warnings when the history is thin). `pi select` and `pi reject` record a
+    registered human's decision in the file, and fail closed when the bus cannot be read; `select`
+    changes only the status line of the chosen items. `validate` checks structure only; the review
+    skill's Human decisions row covers who decided. Decision 0022. Ran over the estimate of 5: the
+    plan review added twelve conditions and the tests for each."
