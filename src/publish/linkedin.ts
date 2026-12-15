@@ -47,8 +47,7 @@
  */
 import { LINKEDIN_API_ORIGIN, LINKEDIN_API_VERSION, organizationUrn } from '../channels/linkedin.ts';
 import { kindOf } from '../bus/posts.ts';
-import type { PostingAdapter } from './adapters.ts';
-import type { AdapterConfig } from './config.ts';
+import type { AdapterConfig, PostingAdapter } from '../channels/types.ts';
 
 const TIMEOUT_MS = 30_000;
 const SCOPE = 'w_organization_social';

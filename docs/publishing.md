@@ -83,6 +83,7 @@ publish:
     default: dry-run
     linkedin: { use: webhook, url_env: POST_WEBHOOK_URL, secret_env: POST_WEBHOOK_SECRET }
     community: { use: ./tools/my-adapter.mjs }
+    forum-acme-tea: channel             # the adapter this channel names in channels.yaml
 ```
 
 | Key | Meaning |
@@ -92,7 +93,7 @@ publish:
 | `legal.command` | A shell command `posts legal` runs first, from the repo root. It gets `LODESTAR_POST_FILE` (a temporary file holding the body), `LODESTAR_POST_KIND`, `LODESTAR_POST_CHANNEL` and `LODESTAR_POST_ID`. A non-zero exit records a **fail**, whichever flag was given, and `posts legal --pass` then exits 1. |
 | `legal.human_kinds` | Kinds **or channels** whose legal pass must come from a human even under `gate: agent`. A post matches by its kind or by its channel. The author picks the kind, so list the channel when everything going to it needs a human. |
 | `hold_hours` | Hours an agent waits before approving. The post's kind and its channel are both looked up and the **longest** window applies; `default` is used only when neither matches. So a kind can lengthen a channel's window, never shorten it. Above 0, the wait applies even when the `publish` check is `auto`. `0` means no wait even when the check is `hold`. With no match, the check's own mode and window apply. It never opens a check that is `human`. |
-| `adapters` | How each channel is sent. Looked up by channel, then `default`, then `dry-run`. A string is short for `{ use: ... }`. |
+| `adapters` | How each channel is sent. Looked up by channel, then `default`, then `dry-run`. A string is short for `{ use: ... }`. An entry has the same shape as a channel's `adapter:` in `channels.yaml`; `channel` means "the adapter that channel names there". |
 
 Unknown keys and wrong values are refused with a message that names them.
 
@@ -121,15 +122,21 @@ earlier stops counting for posts that have not gone out. Agents can still record
 
 ## Adapters
 
-An adapter is the only code that talks to the outside world:
+An adapter is the only code that talks to the outside world. There is one adapter interface, for
+posting to a channel and for reading it ([channels.md](channels.md#adapters)); it is defined once,
+in `src/channels/types.ts`:
 
 ```ts
-interface PostingAdapter {
+interface ChannelAdapter {
   name: string;
-  dryRun?: boolean; // true: sends nothing, so the post is not marked published
-  publish(post: QueuedPost, ctx: { env: NodeJS.ProcessEnv; repo: string }): Promise<{ url?: string }>;
+  dryRun?: boolean;                 // true for an adapter that sends nothing
+  read?(channel: Channel, ctx: AdapterContext): Promise<ChannelReading>;
+  publish?(post: QueuedPost, ctx: AdapterContext): Promise<{ url?: string }>;
 }
 ```
+
+`posts run` calls `publish`, so the adapter of a posting channel must have it; `channels check`
+calls `read`. `ctx` is `{ env, repo }`. With `dryRun: true` the post is not marked published.
 
 - **`dry-run`** (the default) sends nothing. It writes the post to `.lodestar/outbox/<id>.json`
   (gitignored) and leaves it approved. `posts run --dry-run` forces this for every channel.
@@ -140,9 +147,14 @@ interface PostingAdapter {
   (plain http only for localhost). Redirects are not followed. Any non-2xx answer is a failure. If
   the answer is JSON with a `url`, that becomes the post's link. This is the simple way to connect
   an automation service or a small function of your own that holds the platform's credentials.
+- **`channel`** sends through the adapter the post's channel names in `channels.yaml`, so one
+  entry there serves `channels check` and `posts run`. The post's channel must be that channel's
+  id. See [One module for reading and posting](channels.md#one-module-for-reading-and-posting) for
+  what it refuses.
 - **Your own module**: `use: ./tools/my-adapter.mjs`. The path must be inside the repo. Its
-  default export is a `PostingAdapter`, or a function that takes the adapter's config entry
-  (including any extra keys you add) and returns one:
+  default export is a `ChannelAdapter` with `publish`, or a function that takes the adapter's
+  config entry (including any extra keys you add) and returns one. The same module may also have
+  `read` and be named by a channel in `channels.yaml`:
 
 ```js
 // tools/my-adapter.mjs

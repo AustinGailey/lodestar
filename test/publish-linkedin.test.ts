@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { QueuedPost } from '../src/bus/posts.ts';
 import { LINKEDIN_API_VERSION } from '../src/channels/linkedin.ts';
-import type { AdapterConfig } from '../src/publish/config.ts';
+import type { AdapterConfig } from '../src/channels/types.ts';
 import { escapeLittleText, linkedinPostBody, linkedinPostingAdapter, linkedinPostingConfigErrors } from '../src/publish/linkedin.ts';
 
 const TOKEN = 'AQX-not-a-real-token-0123456789';

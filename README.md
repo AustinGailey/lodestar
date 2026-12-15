@@ -112,7 +112,7 @@ Any item can carry a `due` day and an `owner` (a role such as `human`, `counsel`
 `lodestar.yaml` can date milestones (`milestones: { launch: '2027-01-04' }`). `npx lodestar due`
 prints the countdown: days to each milestone, open items by due day with owner and days left, and
 human-led items nobody has dated. `npx lodestar due --check` exits 1 when something is overdue or
-due after its milestone. The log and the Observatory flag the same slips. Details:
+due after its milestone, or a passed milestone still has open undated items. The log and the Observatory flag the same slips. Details:
 [matrix/README.md](matrix/README.md#due-dates-and-the-countdown).
 
 ## Architecture

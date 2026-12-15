@@ -2,7 +2,7 @@ id: OPP-0058
 title: One adapter type for posting and reading channels
 type: build
 pillar: golden-path
-status: scored
+status: done
 summary: OPP-0056 added ChannelAdapter (read and publish) in
   src/channels/types.ts; OPP-0042 adds PostingAdapter (publish) in
   src/publish/adapters.ts. They have the same publish shape by agreement. Once
@@ -45,3 +45,8 @@ rationale:
     name and two guides; a refactor across two folders, not a one-file change.
     Confidence medium. Evidence: src/channels/types.ts, src/publish/adapters.ts,
     src/channels/linkedin.ts, src/publish/linkedin.ts, OPP-0056."
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/21
+  notes: "ChannelAdapter in src/channels/types.ts is the only adapter interface; PostingAdapter is that interface with publish required, derived in the same file, and AdapterConfig, AdapterContext and the entry schema are shared too. One module loader (src/channels/adapters.ts) serves channels check and posts run. A channel names its posting adapter through `use: channel` under publish.adapters: opt-in, so connecting a channel for reading never starts posting by itself. The built-in linkedin reader and poster stay two built-ins. No new decision record: the choice is an update to docs/decisions/0012-channels.md. Effort as scored."

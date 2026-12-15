@@ -58,7 +58,9 @@ milestones:
 it, items with no date), then every open item with a due date, soonest first, then selected
 human-led items with no date. An item is `overdue` once its day has ended, `due-soon` within 3
 days (`--soon N`), otherwise `on-track`. `--json` prints the same data; `--check` exits 1 when an
-open item is overdue or due after its own milestone, so a schedule or CI can watch it. A date
+open item is overdue or due after its own milestone, or when a milestone's day has passed and it
+still has an open item with no date, so a schedule or CI can watch it. Until its milestone passes,
+an undated item is shown and not failed. A date
 after the milestone is not a validation error: record a slip honestly and let the countdown flag
 it. `lodestar validate` does reject a `milestones` block that is not a map of names to real dates.
 The log (`lodestar report`) and the Observatory show the same dates and flags.
