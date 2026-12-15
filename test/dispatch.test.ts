@@ -10,6 +10,7 @@ import { listAgents, type Agent } from '../src/bus/agents.ts';
 import { claim, listClaims, type Claim } from '../src/bus/claims.ts';
 import { listEvents, type OpsEvent } from '../src/bus/events.ts';
 import { listMessages, post, type Message } from '../src/bus/messages.ts';
+import { recordSpend, setCap, spendStatus, type SpendStatus } from '../src/bus/spend.ts';
 import { LEVELS, Settings, resolve, workVerdict, type Level } from '../src/autonomy/policy.ts';
 import { nextReady } from '../src/matrix/next.ts';
 import { Opportunity } from '../src/matrix/schema.ts';
@@ -51,6 +52,7 @@ const five = [1, 2, 3, 4, 5].map((n) => opp(n));
 const on = (maxAgents: number, over: Partial<DispatchConfig> = {}): DispatchConfig => ({ ...DEFAULT_DISPATCH, maxAgents, ...over });
 const liveClaim = (id: string, agent = 'builder-x'): Claim => ({ opp: id, agent, branch: 'b', claimedAt: minutesAgo(5), heartbeatAt: minutesAgo(5) });
 const launchEvent = (at: string): OpsEvent => ({ id: `e-${at}`, from: 'buddy-d', theater: 'platform', severity: 'info', title: 'dispatch: launching', kind: LAUNCH_EVENT, at });
+const OPEN: SpendStatus = { capSource: 'none', weekStart: '2026-12-14T00:00:00.000Z', weekEnd: '2026-12-21T00:00:00.000Z', spent: {}, paused: false, liftable: false, reason: 'nothing spent this week, no weekly cap is set' };
 const input = (over: Partial<DispatchInput> = {}): DispatchInput => ({
   opps: five,
   claims: [],
@@ -60,6 +62,7 @@ const input = (over: Partial<DispatchInput> = {}): DispatchInput => ({
   policy: resolve({ level: 'guided' }, 'file'),
   heading: {},
   humans: HUMANS,
+  spend: OPEN,
   config: on(2),
   now: NOW,
   ...over,
@@ -471,6 +474,38 @@ test('dashboard dispatch stays a human order: unchanged without the hook, and it
     if (saved === undefined) delete process.env[DISPATCH_CMD_ENV];
     else process.env[DISPATCH_CMD_ENV] = saved;
   }
+});
+
+test('the weekly spend cap pauses dispatch like any pickup: no launch, dry run included, until a human lifts it', async () => {
+  const paused: SpendStatus = { ...OPEN, paused: true, liftable: true, reason: 'pickup is paused: $60.00 spent of the $50.00 a week cap' };
+  const p = planDispatch(input({ spend: paused }));
+  assert.deepEqual([p.launches.length, p.room, p.waiting.length], [0, 0, 0]);
+  assert.match(p.blocked!, /pickup is paused: \$60\.00 spent.*a human `order` does not change that/);
+  // An order written before the cap was reached does not launch past it either.
+  const order: Message = { id: 'm1', from: 'human', to: ['builder'], kind: 'order', opp: 'OPP-0001', body: 'go', at: minutesAgo(9) };
+  assert.equal(planDispatch(input({ spend: paused, messages: [order], policy: resolve({ level: 'manual' }, 'file') })).launches.length, 0);
+
+  // Against the bus: the cap and the spend are read from it on every pass.
+  const { clones: [a] } = makeRemote(1);
+  const opts = { config: on(2), opps: five };
+  setCap(a!, human, { weekly_cap: 50, unit: 'usd' });
+  recordSpend(a!, { id: 'builder-a', role: 'builder' }, { amount: 60, unit: 'usd' });
+  assert.equal(spendStatus(a!, fetchBus(a!), HUMANS).paused, true);
+  const before = fetchBus(a!).commit;
+  const stub = new StubLauncher();
+  const r = await dispatchPass(a!, dispatcher, stub, opts);
+  assert.deepEqual([r.launched.length, r.failed.length, stub.requests.length], [0, 0, 0]);
+  assert.match(r.plan.blocked!, /pickup is paused/);
+  const dry = new DryRunLauncher();
+  assert.equal((await dispatchPass(a!, dispatcher, dry, opts)).launched.length, 0);
+  assert.equal(dry.requests.length, 0, 'a dry run shows no launch either');
+  assert.equal(fetchBus(a!).commit, before, 'a paused pass writes nothing: no slot, no launch event');
+  assert.deepEqual(listSlots(fetchBus(a!)), []);
+
+  // Only a human's cap decision opens it again.
+  setCap(a!, human, { weekly_cap: 500, unit: 'usd' });
+  const open = await dispatchPass(a!, dispatcher, stub, opts);
+  assert.deepEqual(open.launched.map((l) => l.opp), ['OPP-0001', 'OPP-0002']);
 });
 
 // ── the CLI and the guide ─────────────────────────────────────────────────────────────────────

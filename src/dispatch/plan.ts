@@ -5,14 +5,15 @@
  * Dispatch never widens what agents may do. It launches only items `lodestar next` would offer a
  * builder (the same `nextReady`, so the `select` check, the heading, readiness and the
  * human-led exclusion hold), only where a builder may pick up that item itself (the same
- * `workVerdict` that `claim` uses), and only while there is room under the limit and the daily
- * ceiling. The session it starts still claims the item and passes every other check itself.
+ * `workVerdict` that `claim` uses), never while the weekly spend cap pauses pickup (the same
+ * `pickupVerdict`), and only while there is room under the limit and the daily ceiling. The session it starts still claims the item and passes every other check itself.
  */
 import type { Agent } from '../bus/agents.ts';
 import type { BusView } from '../bus/bus.ts';
 import { isStale, type Claim } from '../bus/claims.ts';
 import type { OpsEvent } from '../bus/events.ts';
 import type { Message } from '../bus/messages.ts';
+import { pickupVerdict, type SpendStatus } from '../bus/spend.ts';
 import { workVerdict, type Policy } from '../autonomy/policy.ts';
 import type { Heading } from '../matrix/heading.ts';
 import { nextReady, type Next } from '../matrix/next.ts';
@@ -81,6 +82,8 @@ export interface DispatchInput {
   policy: Policy;
   heading: Heading;
   humans: Set<string>;
+  /** The week's spend and cap (`spendStatus`). While it pauses pickup, nothing is launched. */
+  spend: SpendStatus;
   config: DispatchConfig;
   /** A lower limit for this pass (`--limit`). It never raises the one in lodestar.yaml. */
   limit?: number;
@@ -118,6 +121,14 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   const plan: DispatchPlan = { limit, live, launchedToday, maxPerDay: config.maxPerDay, room, launches: [], waiting: [] };
   if (limit === 0) {
     plan.blocked = config.maxAgents === 0 ? 'dispatch is off: dispatch.max_agents is 0 or not set in lodestar.yaml' : 'this pass was limited to 0 sessions';
+    return plan;
+  }
+  // The weekly spend cap pauses pickup, and a launched session is a pickup: it could not claim
+  // anyway, so starting it would only spend more. A human order does not lift it.
+  const pickup = pickupVerdict(input.spend, SESSION);
+  if (!pickup.ok) {
+    plan.room = 0;
+    plan.blocked = pickup.reason.replace(/\.$/, '');
     return plan;
   }
 

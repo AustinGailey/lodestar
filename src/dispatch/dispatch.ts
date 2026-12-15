@@ -16,6 +16,7 @@ import { identityOf, listAgents, type Agent } from '../bus/agents.ts';
 import { isStale, listClaims } from '../bus/claims.ts';
 import { listEvents, newEvent } from '../bus/events.ts';
 import { listMessages, newMessage } from '../bus/messages.ts';
+import { spendStatus } from '../bus/spend.ts';
 import { currentPolicy } from '../autonomy/policy.ts';
 import { currentHeading } from '../matrix/heading.ts';
 import { loadMatrix } from '../matrix/load.ts';
@@ -76,6 +77,7 @@ function inputFrom(ctx: Context, view: BusView): DispatchInput {
     policy: currentPolicy(ctx.repo, view, humans),
     heading: currentHeading(ctx.repo, view, humans).heading,
     humans,
+    spend: spendStatus(ctx.repo, view, humans, ctx.now),
     config: ctx.config,
     limit: ctx.limit,
     closed: ctx.closed,
@@ -195,7 +197,8 @@ export async function dispatchPass(repo: string, by: Agent, launcher: Launcher, 
   const manualFile = join(repo, 'CLAUDE.md');
   const manual = existsSync(manualFile) ? readFileSync(manualFile, 'utf8') : undefined;
   const result: PassResult = { dryRun: launcher.dryRun, plan: planDispatch(inputFrom(ctx, fetchBus(repo))), launched: [], failed: [], freed: [] };
-  if (result.plan.limit === 0) return result;
+  // Off, or the spend cap pauses pickup: nothing is launched and nothing is written.
+  if (result.plan.limit === 0 || result.plan.blocked) return result;
 
   if (launcher.dryRun) {
     for (const next of result.plan.launches) {

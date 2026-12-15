@@ -130,7 +130,8 @@ dashboard or with `lodestar release OPP-XXXX --force`, and end the sessions wher
 ## Risks
 
 - **Spend.** Every session costs money. The limit, the daily ceiling, and the stop after 2 failed
-  starts bound it; every launch is a bus event the dashboard shows.
+  starts bound it; every launch is a bus event the dashboard shows. While the weekly spend cap
+  pauses pickup (`lodestar spend`, docs/autonomy.md), a pass launches nothing, dry run included.
 - **Identity.** Bus identities are declared, not authenticated (decision 0002). The limits stop
   mistakes and well-behaved agents, not a malicious one with push access.
 - **A stale checkout.** Dispatch reads the matrix from its own checkout. Run it from an up to date

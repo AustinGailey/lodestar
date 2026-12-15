@@ -28,6 +28,8 @@ posts/<ts>-<agent>-<rand>.json     public posts waiting at, or passed through, t
 channels/<channel>/<ts>-<agent>-<rand>.json   one reading of a public channel by `channels check` (docs/channels.md)
 autonomy/<ts>-<agent>-<rand>.json  automation level set by a human; the newest wins (docs/autonomy.md)
 dispatch/<OPP-id>.json     a session slot reserved by `lodestar dispatch`, and its failed starts (docs/dispatch.md)
+spend/<ts>-<agent>-<rand>.json     what a run cost, as the session reported it (docs/autonomy.md)
+spend-control/<ts>-<human>-<rand>.json   a human's cap or pause-lift decision; records from anyone else are ignored
 ```
 
 ## Why it's safe under concurrency
