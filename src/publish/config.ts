@@ -4,6 +4,7 @@
  *  - `legal`:      the legal gate, a party separate from the author and the approver;
  *  - `hold_hours`: per-kind or per-channel hold windows on top of the publish check;
  *  - `adapters`:   how each channel is sent. Adapters name environment variables, never secrets.
+ *                  An entry has the same shape as a channel's `adapter:` in channels.yaml.
  *
  * With no section, nothing changes: no legal gate, the publish check's own hold, a dry run.
  */
@@ -12,13 +13,16 @@ import { join } from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { CONFIG_FILE } from '../autonomy/policy.ts';
+import { isModuleUse } from '../channels/adapters.ts';
+import { AdapterEntry, type AdapterConfig } from '../channels/types.ts';
 import { linkedinPostingConfigErrors } from './linkedin.ts';
 
 export const LEGAL_GATES = ['off', 'agent', 'human'] as const;
 export type LegalGate = (typeof LEGAL_GATES)[number];
-export const BUILTIN_ADAPTERS = ['dry-run', 'webhook', 'linkedin'] as const;
+export const BUILTIN_ADAPTERS = ['dry-run', 'webhook', 'linkedin', 'channel'] as const;
+/** `use: channel`: send through the adapter the post's channel names in channels.yaml. */
+export const CHANNEL_ADAPTER = 'channel';
 
-const EnvName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be the name of an environment variable, not a value');
 const Hours = z.number().min(0).max(24 * 14);
 
 const Legal = z
@@ -33,9 +37,6 @@ const Legal = z
   })
   .strict();
 
-/** `dry-run`, `./my-adapter.mjs`, or `{ use, ...settings }`. Extra keys go to a module adapter's factory. */
-const AdapterEntry = z.union([z.string().min(1), z.looseObject({ use: z.string().min(1), url_env: EnvName.optional(), secret_env: EnvName.optional() })]);
-
 const Publish = z
   .object({
     legal: Legal.optional(),
@@ -43,14 +44,6 @@ const Publish = z
     adapters: z.record(z.string(), AdapterEntry).optional(),
   })
   .strict();
-
-export interface AdapterConfig {
-  /** `dry-run`, `webhook`, or a module path inside the repo (`./tools/my-adapter.mjs`). */
-  use: string;
-  url_env?: string;
-  secret_env?: string;
-  [key: string]: unknown;
-}
 
 export interface PublishConfig {
   legal: { gate: LegalGate; checklist?: string; command?: string; humanKinds: string[] };
@@ -67,7 +60,6 @@ const key = (s: string) => s.trim().toLowerCase();
 /** Kinds and channels are free text from a post: only a key the config itself set counts, never one inherited from Object. */
 const own = <T>(map: Record<string, T>, k: string): T | undefined => (Object.hasOwn(map, k) ? map[k] : undefined);
 const put = <T>(map: Record<string, T>, k: string, v: T) => void Object.defineProperty(map, k, { value: v, enumerable: true, writable: true, configurable: true });
-export const isModuleAdapter = (use: string) => use.startsWith('./') || use.startsWith('../') || use.startsWith('/');
 
 /** Validate a parsed `publish:` value. Throws with every problem named. */
 export function parsePublish(raw: unknown): PublishConfig {
@@ -100,7 +92,7 @@ export function parsePublish(raw: unknown): PublishConfig {
     } else if (a.use === 'linkedin') {
       const problems = linkedinPostingConfigErrors(a);
       if (problems.length) throw new Error(`${where}: ${problems.join('; ')}`);
-    } else if (a.use !== 'dry-run' && !isModuleAdapter(a.use)) {
+    } else if (a.use !== 'dry-run' && a.use !== CHANNEL_ADAPTER && !isModuleUse(a.use)) {
       throw new Error(`${where}: unknown adapter "${a.use}"; use ${BUILTIN_ADAPTERS.join(', ')}, or a module path like ./tools/my-adapter.mjs`);
     }
     put(out.adapters, key(k), a);

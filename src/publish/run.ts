@@ -12,7 +12,8 @@ import { fetchBus } from '../bus/bus.ts';
 import type { Agent } from '../bus/agents.ts';
 import { listPosts, markPublished, recordAttempt, type QueuedPost } from '../bus/posts.ts';
 import { adapterFor, type PublishConfig } from './config.ts';
-import { dryRunAdapter, isUncertain, loadAdapter, SAFE_ID, UNCERTAIN_PREFIX, type PostingAdapter } from './adapters.ts';
+import type { PostingAdapter } from '../channels/types.ts';
+import { dryRunAdapter, isUncertain, loadAdapter, SAFE_ID, UNCERTAIN_PREFIX } from './adapters.ts';
 import { duePosts, legalCleared, scheduleProblem, sendVerdict, stuckPosts } from './rules.ts';
 
 export type RunOutcome = 'published' | 'dry-run' | 'blocked' | 'failed';
@@ -64,7 +65,7 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
     }
     let adapter: PostingAdapter | undefined;
     try {
-      adapter = opts.dryRun ? dryRunAdapter : opts.adapterOf ? await opts.adapterOf(listed) : await loadAdapter(repo, adapterFor(opts.config, listed.channel));
+      adapter = opts.dryRun ? dryRunAdapter : opts.adapterOf ? await opts.adapterOf(listed) : await loadAdapter(repo, adapterFor(opts.config, listed.channel), listed.channel);
       // The list above is a snapshot, and earlier sends took time: a human may have pulled this
       // post, or legal failed it, since. Read it again and decide on what the bus says now.
       const post = listPosts(fetchBus(repo)).find((p) => p.id === listed.id);
@@ -134,7 +135,8 @@ export function describeResult(r: RunResult): string {
     case 'published':
       return `published ${r.id} to ${r.channel}${via}${r.url ? `: ${r.url}` : ''}`;
     case 'dry-run':
-      return `dry run   ${r.id} to ${r.channel}: nothing sent, written to .lodestar/outbox/${r.id}.json`;
+      // Only the built-in dry run writes the outbox file; another adapter that sends nothing (mock) just says so.
+      return r.adapter && r.adapter !== 'dry-run' ? `dry run   ${r.id} to ${r.channel}${via}: nothing sent` : `dry run   ${r.id} to ${r.channel}: nothing sent, written to .lodestar/outbox/${r.id}.json`;
     case 'blocked':
       return `blocked   ${r.id} to ${r.channel}: ${r.detail}`;
     case 'failed':

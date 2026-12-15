@@ -12,7 +12,9 @@ import { attemptTransition, decidePost, decideTransition, DuplicateRef, legalTra
 import { resolve, type Policy } from '../src/autonomy/policy.ts';
 import { adapterFor, DEFAULT_PUBLISH, holdHoursFor, loadPublishConfig, parsePublish, type PublishConfig } from '../src/publish/config.ts';
 import { approveVerdict, duePosts, isDue, legalCleared, legalGateFor, legalRecordVerdict, legalState, scheduleProblem, sendVerdict } from '../src/publish/rules.ts';
-import { dryRunAdapter, loadAdapter, modulePath, signatureOf, webhookAdapter, type PostingAdapter } from '../src/publish/adapters.ts';
+import { modulePath } from '../src/channels/adapters.ts';
+import { dryRunAdapter, loadAdapter, signatureOf, webhookAdapter } from '../src/publish/adapters.ts';
+import type { PostingAdapter } from '../src/channels/types.ts';
 import { describeResult, runDue } from '../src/publish/run.ts';
 import { makeRemote } from './helpers.ts';
 
@@ -348,8 +350,8 @@ test('dry-run adapter writes to the outbox; module adapters load from inside the
   assert.equal(mine.name, 'mine');
   assert.deepEqual(await mine.publish(p, { repo, env: {} }), { url: 'https://example.invalid/p1' });
   assert.equal((await loadAdapter(repo, { use: './tools/factory.mjs', room: 'general' })).name, 'room-general');
-  await assert.rejects(loadAdapter(repo, { use: './tools/wrong.mjs' }), /must default-export a PostingAdapter/);
-  await assert.rejects(loadAdapter(repo, { use: './tools/missing.mjs' }), /does not exist/);
+  await assert.rejects(loadAdapter(repo, { use: './tools/wrong.mjs' }), /must default-export a ChannelAdapter/);
+  await assert.rejects(loadAdapter(repo, { use: './tools/missing.mjs' }), /was not found in the repo/);
   assert.throws(() => modulePath(repo, '../outside.mjs'), /outside the repo/);
   assert.throws(() => modulePath(repo, join(root, 'outside.mjs')), /outside the repo/);
   assert.throws(() => modulePath(repo, './tools/link.mjs'), /points outside the repo/, 'a symlink out of the repo');
