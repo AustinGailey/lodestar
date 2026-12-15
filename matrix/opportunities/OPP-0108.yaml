@@ -1,0 +1,18 @@
+id: OPP-0108
+title: "Publishing: a dry run of posts run reports a send-held post as held, not
+  as a dry run"
+type: build
+pillar: golden-path
+status: candidate
+summary: "In runDue (src/publish/run.ts) the dry-run branch runs before the
+  send-hold check, so `posts run --dry-run` reports an approved post with
+  `sendHeld` (or a local held marker) as `dry run ... nothing sent` and writes
+  its outbox file, while a real run reports it as blocked and held (exit 3
+  since OPP-0091). A dry run should say what a real run would: report it as
+  blocked with the held note and `held: true`. Nothing is sent either way, so
+  this is wording and exit code only. Found while building OPP-0091."
+source:
+  - OPP-0091
+depends_on: []
+agent_mode: agent+review
+acceptance: []
