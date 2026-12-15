@@ -29,7 +29,7 @@ acceptance:
 actuals:
   effort: 1
   completed_at: '2026-12-15'
-  pr: PRURL
+  pr: https://github.com/AustinGailey/lodestar/pull/46
   notes: "Intake of non-blocking review findings on PRs 1, 18, 27, 28, 39, 40, 41, 43 and 44, plus one
     test-run observation. Drafted eight candidates: OPP-0111 to OPP-0118. Skipped two that `lodestar
     similar` matched: the missing self-claim test (OPP-0093, fyi sent to its holder) and the PR-author
