@@ -5,14 +5,17 @@ import { join, resolve as resolvePath } from 'node:path';
 import { parseArgs } from 'node:util';
 import YAML from 'yaml';
 import { git, repoRoot } from './git.ts';
-import { BUS_BRANCH, BusConflict, fetchBus, type BusView } from './bus/bus.ts';
-import { agentPath, ensureRegistered, hello, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
+import { BUS_BRANCH, BusConflict, fetchBus, transact, type BusView } from './bus/bus.ts';
+import { agentPath, ensureRegistered, hello, identityOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
 import { branchFor, claim, claimRefusal, heartbeat, isStale, listClaims, release, type Claim } from './bus/claims.ts';
-import { inbox, markRead, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
+import { inbox, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
 import { loadMatrix, MATRIX_DIR } from './matrix/load.ts';
 import { quickItem } from './matrix/quick.ts';
+import { legacyLine } from './matrix/rationale.ts';
+import { ScoreProposal, applyScores, decide, openQuestions, questionText, scoreRefusal } from './matrix/scoring.ts';
+import { buildMatcher, hasName, loadNames } from './privacy/privacy.ts';
 import { DEFAULT_SIMILAR_LIMIT, DEFAULT_SIMILAR_THRESHOLD, findSimilar, renderSimilar, tokens } from './matrix/similar.ts';
 import { githubBranches, prune } from './branches/prune.ts';
 import { rank } from './matrix/score.ts';
@@ -69,6 +72,11 @@ Matrix (reads matrix/opportunities on your current checkout)
                                    and pillar. --estimate corrects a raw effort guess by that history: scoring reads it
   new --title T --type T --pillar P [--summary S] [--source S] [--mode M]
                                    Reserve an id on the bus and write a candidate file
+  score OPP --from FILE [--dry-run]   Score a candidate from a proposal file (per score: score, why, confidence,
+                                   evidence). Writes all five scores with their rationale and \`status: scored\`, or,
+                                   when any score is uncertain, writes nothing and posts one \`question\` per uncertain
+                                   score (exit 3). Never your own draft or claim, never a human-led item as an agent,
+                                   never anything but a candidate. It does not select, claim or change the heading
   similar --title T [--summary S] [--threshold N] [--limit N] [--json]
                                    Is this idea already in the matrix? Compares its words with every item, finished
                                    and rejected ones too, and lists the nearest. Offline: no model, no network.
@@ -626,6 +634,7 @@ async function main(argv: string[]) {
       since: { type: 'string' },
       amount: { type: 'string' },
       clear: { type: 'boolean' },
+      from: { type: 'string' },
     },
   });
   let parsed: ReturnType<typeof parse>;
@@ -641,7 +650,9 @@ async function main(argv: string[]) {
 
   switch (command) {
     case 'validate': {
-      const { opportunities, errors } = loadMatrix(repo);
+      const { opportunities, errors, legacy } = loadMatrix(repo);
+      // Printed on every run, failing or not, so the exemption cannot be forgotten.
+      if (legacy.length) console.log(legacyLine(legacy));
       errors.push(...loadMilestones(repo).errors);
       try {
         const h = fileHeading(repo);
@@ -772,6 +783,95 @@ async function main(argv: string[]) {
       const file = join(repo, MATRIX_DIR, `${id}.yaml`);
       writeFileSync(file, YAML.stringify(opp));
       return console.log(`reserved ${id}; wrote ${join(MATRIX_DIR, `${id}.yaml`)} (commit it in your PR)`);
+    }
+
+    case 'score': {
+      const agent = requireAgent(repo);
+      const id = positionals[0] ?? fail('score requires an opportunity id: lodestar score OPP-XXXX --from FILE');
+      const from = flags.from ?? fail('score requires --from FILE: the proposal (per score: score, why, confidence, evidence)');
+      const opps = matrixOrDie(repo);
+      const opp = opps.find((o) => o.id === id) ?? fail(`${id} is not in the matrix on this checkout`);
+      // The guards need the bus: no bus, no scoring.
+      const view = fetchBus(repo);
+      const humans = humansOf(view);
+      const claims = listClaims(view);
+      // An identity that declares the human role without being registered as one is treated as an agent.
+      const human = isHumanActor(agent, humans);
+      const actor: Agent = human || agent.role !== 'human' ? agent : { ...agent, role: 'builder' };
+      const refusal = scoreRefusal(opp, { id: agent.id, human }, {
+        reservedBy: view.readJson<{ agent?: string }>(`ids/${id}`)?.agent,
+        claimedBy: claims.find((c) => c.opp === id && c.agent === agent.id)?.agent,
+        work: workVerdict(currentPolicy(repo, view, humans), actor, { humans }),
+      });
+      if (refusal) fail(refusal);
+
+      let raw: unknown;
+      try {
+        raw = YAML.parse(readFileSync(resolvePath(from), 'utf8'));
+      } catch (e) {
+        fail(`could not read the proposal ${from}: ${(e as Error).message.split('\n')[0]}`);
+      }
+      const parsed = ScoreProposal.safeParse(raw);
+      if (!parsed.success) fail(`the proposal is invalid:\n  ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('\n  ')}`);
+      const proposal = parsed.data;
+      const calibration = calibrate(buildVelocity(opps, Date.now()), proposal.effort.raw, { type: opp.type, pillar: opp.pillar });
+      const decision = decide(proposal, {
+        effortSuggestion: calibration.suggested,
+        refExists: (ref, form) =>
+          form === 'opp' ? opps.some((o) => o.id === ref) : form === 'bus' ? view.exists(`messages/${ref.slice('bus:'.length)}.md`) : form === 'path' ? existsSync(join(repo, ref)) : true,
+      });
+      if (decision.kind === 'invalid') fail(`the proposal is invalid; nothing was written:\n  ${decision.problems.join('\n  ')}`);
+
+      // What `score` writes is public: the rationale goes into a tracked file, a question onto the bus.
+      let matcher: RegExp | null;
+      try {
+        matcher = buildMatcher(loadNames().names);
+      } catch {
+        fail('the private name list could not be read, so nothing was written (`lodestar privacy check`)');
+      }
+      const clean = (text: string) => !matcher || !hasName(matcher, text);
+      const dry = flags['dry-run'] ?? false;
+
+      if (decision.kind === 'ask') {
+        const questions = decision.uncertain.map((u) => ({ dimension: u.dimension, body: questionText(id, proposal, u) }));
+        if (!questions.every((q) => clean(q.body))) fail('a question would hold a name from the private list; nothing was posted. Reword the proposal (`lodestar privacy check --stdin`)');
+        // To whoever holds the item, else to the human. A human-led item is never claimed by an agent, so it goes to the human.
+        const holder = opp.agent_mode === 'human-led' ? undefined : claims.find((c) => c.opp === id && !isStale(c))?.agent;
+        const to = [holder ?? 'human'];
+        const drafts = questions.map((q) => ({ ...q, ...newMessage(agent.id, { to, kind: 'question', opp: id, body: q.body }) }));
+        let asked = drafts.filter((d) => !openQuestions(thread(view, id), id).has(d.dimension));
+        if (!dry) {
+          // Decided inside the transaction, so two runs at once still ask each question once.
+          transact(repo, `score: ${asked.length} question(s) about ${id} from ${agent.id}`, identityOf(agent), (v) => {
+            asked = drafts.filter((d) => !openQuestions(thread(v, id), id).has(d.dimension));
+            return asked.map((d) => ({ path: d.path, content: d.content }));
+          });
+        }
+        const sent = new Set(asked.map((d) => d.dimension));
+        console.log(`ASK: ${id} stays ${opp.status}; no score was written. Uncertain: ${decision.uncertain.map((u) => u.dimension).join(', ')}`);
+        for (const u of decision.uncertain) {
+          console.log(`  ${u.dimension}: ${u.reason}`);
+          console.log(sent.has(u.dimension) ? `    ${dry ? 'would post' : 'posted'} a question to ${to.join(', ')}${dry ? '' : ` (${asked.find((d) => d.dimension === u.dimension)!.message.id})`}` : '    a question about it is already open; not asked again');
+        }
+        process.exitCode = 3;
+        return;
+      }
+
+      if (!Object.values(decision.rationale).every(clean)) fail('the rationale would hold a name from the private list; nothing was written. Reword the proposal');
+      const file = join(repo, MATRIX_DIR, `${id}.yaml`);
+      let next: string;
+      try {
+        next = applyScores(readFileSync(file, 'utf8'), decision);
+      } catch (e) {
+        fail(`${(e as Error).message}; nothing was written`);
+      }
+      console.log(`${dry ? 'APPLY (dry run, nothing written)' : 'APPLIED'}: ${id} candidate -> scored`);
+      for (const [k, why] of Object.entries(decision.rationale)) console.log(`  ${k} ${decision.scores[k as keyof typeof decision.scores]}: ${why}`);
+      if (dry) return;
+      writeFileSync(file, next);
+      console.log(`wrote ${join(MATRIX_DIR, `${id}.yaml`)}. Commit it in a PR that holds matrix files only; it reaches main through the review gate.`);
+      console.log('Scoring selects nothing and claims nothing: do not claim or start an item you scored in this run.');
+      return;
     }
 
     case 'similar': {
