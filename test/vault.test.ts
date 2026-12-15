@@ -12,7 +12,9 @@ import { openEmbedded, type Db } from '../src/db/engine.ts';
 import { migrate } from '../src/db/migrate.ts';
 import { linkedinPostingAdapter } from '../src/publish/linkedin.ts';
 import { AuditLog, type AuditEntry } from '../src/vault/audit.ts';
-import { VAULT_KEY_REFUSAL, credential } from '../src/vault/credential.ts';
+import { VAULT_KEY_REFUSAL, credential, isVaultKeyName, refuseVaultKeyName } from '../src/vault/credential.ts';
+import { NOTION_API_ORIGIN, TOKEN_NOT_RELEASED, notionRequest } from '../src/docs/notion.ts';
+import { DocsSourceError } from '../src/docs/types.ts';
 import { VAULT_KEY_ENV, VaultKeyError, VaultOpenError, associatedData, checkedKey, decodeKey, envKeyProvider, seal, unseal, type KeyProvider, type SecretRef } from '../src/vault/crypto.ts';
 import { CredentialDenied, CredentialVault } from '../src/vault/vault.ts';
 
@@ -331,6 +333,67 @@ test('credential helper: the vault key is never handed out as a connector creden
   assert.equal(await auditText(), before, 'refused before the vault is asked: no env.read row claims a release');
 });
 
+test('credential helper: the vault key is refused in any letter case and with surrounding whitespace, by the one shared guard', async () => {
+  // On Windows environment names are not case-sensitive, so each of these reads the key there.
+  const key = newKey().toString('base64');
+  const variants = ['LODESTAR_VAULT_KEY', 'lodestar_vault_key', 'Lodestar_Vault_Key', 'lodestar_VAULT_key', ' LODESTAR_VAULT_KEY', 'LODESTAR_VAULT_KEY ', '\tlodestar_vault_key\n'];
+  for (const name of variants) {
+    assert.equal(isVaultKeyName(name), true, JSON.stringify(name));
+    assert.throws(() => refuseVaultKeyName(name), (e: Error) => e.message === VAULT_KEY_REFUSAL);
+    // The variable is set under exactly this name, as a case-insensitive platform would resolve it.
+    const env = { [name]: key };
+    const err = await credential({ env }, { connector: 'linkedin', scope: 'read', name }).then(() => undefined, (e: unknown) => e);
+    assert.ok(err instanceof Error && err.message === VAULT_KEY_REFUSAL && !err.message.includes(key), JSON.stringify(name));
+  }
+  // Other names pass: the guard is for one variable, not a pattern.
+  for (const name of ['LODESTAR_VAULT_KEY_ID', 'LODESTAR_VAULT_DIR', 'LODESTAR_VAULT_KEYS', 'VAULT_KEY', 'LINKEDIN_ACCESS_TOKEN', '', undefined, 7]) assert.equal(isVaultKeyName(name), false, String(name));
+  assert.equal(await credential({ env: { LODESTAR_VAULT_KEY_ID: 'k2' } }, { connector: 'linkedin', scope: 'read', name: 'LODESTAR_VAULT_KEY_ID' }), 'k2');
+
+  // A configured adapter with a differently cased name gets the refusal, and nothing is sent.
+  let sent = 0;
+  const fetchStub = (async () => {
+    sent++;
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+  const config = { use: 'linkedin', organization: '2414183', token_env: 'lodestar_vault_key' };
+  const channel: Channel = { id: 'linkedin-acme-tea', platform: 'linkedin', purpose: 'Show the tea being made', owner: 'human', status: 'live', adapter: config };
+  await assert.rejects(linkedinAdapter(config, { fetch: fetchStub }).read!(channel, { env: { lodestar_vault_key: key }, repo: '/nowhere' }), (e: Error) => !e.message.includes(key));
+  assert.equal(sent, 0);
+});
+
+test('docs connector: its token goes through the helper, so the vault key is refused, a grant is needed and each request is a row', async () => {
+  const key = newKey().toString('base64');
+  const sent: string[] = [];
+  const fetchStub = (async (_input: string | URL | Request, init: RequestInit = {}) => {
+    sent.push(new Headers(init.headers).get('authorization') ?? '');
+    return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  const search = `${NOTION_API_ORIGIN}/v1/search`;
+
+  // No database: the vault key's name is refused with the fixed text and nothing is sent.
+  await assert.rejects(notionRequest({ fetch: fetchStub, env: { LODESTAR_VAULT_KEY: key }, tokenEnv: 'LODESTAR_VAULT_KEY' }, 'POST', search, {}), (e: Error) => e instanceof DocsSourceError && e.message === VAULT_KEY_REFUSAL && !e.message.includes(key));
+  assert.equal(sent.length, 0);
+
+  // A vault is open: no grant, no token, no request; the environment is no way around it.
+  const { vault } = await fresh();
+  const deps = { fetch: fetchStub, env: { NOTION_TOKEN: 'FAKE-ENV-not-real-0000' }, credentials: vault.source(AGENT) };
+  await assert.rejects(notionRequest(deps, 'POST', search, {}), (e: Error) => e instanceof DocsSourceError && e.message === TOKEN_NOT_RELEASED);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(await last(), { agent_id: AGENT, connector: 'notion', scope: 'read', tool: 'vault.read', status: 'denied' });
+
+  await vault.grant(HUMAN, { agentId: AGENT, connector: 'notion', scope: 'read' });
+  await notionRequest(deps, 'POST', search, {});
+  assert.deepEqual(sent, ['Bearer FAKE-ENV-not-real-0000']);
+  assert.deepEqual(await last(), { agent_id: AGENT, connector: 'notion', scope: 'read', tool: 'env.read', status: 'ok' });
+
+  await vault.put(HUMAN, { connector: 'notion', name: 'NOTION_TOKEN', scope: 'read' }, FAKE);
+  await notionRequest(deps, 'POST', search, {});
+  assert.equal(sent.at(-1), `Bearer ${FAKE}`, 'the vault wins over the environment');
+  assert.deepEqual(await last(), { agent_id: AGENT, connector: 'notion', scope: 'read', tool: 'vault.read', status: 'ok' });
+  const text = await auditText();
+  for (const value of [FAKE, key, 'FAKE-ENV-not-real-0000']) assert.ok(!text.includes(value));
+});
+
 test('adapters: a channel read and a post take their token through the vault, and each use is a row with agent id and scope', async () => {
   const { vault } = await fresh();
   await vault.put(HUMAN, REF, FAKE);
@@ -367,8 +430,8 @@ test('adapters: a channel read and a post take their token through the vault, an
   assert.ok(!(await auditText()).includes(FAKE));
 });
 
-test('coverage: no adapter reads a credential from ctx.env except through the helper', () => {
-  const dirs = ['src/channels', 'src/publish', 'src/runtime', 'src/vault'];
+test('coverage: no adapter or docs connector reads a credential from the environment except through the helper', () => {
+  const dirs = ['src/channels', 'src/publish', 'src/runtime', 'src/vault', 'src/docs'];
   const files = dirs.flatMap((d) => readdirSync(join(REPO, d), { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && /\.(ts|mjs|js)$/.test(e.name)).map((e) => join(e.parentPath, e.name)));
   assert.ok(files.length > 20);
   // A read of one variable out of an environment object: `env[...]`, `ctx.env.NAME`, `process.env.NAME`.
@@ -382,6 +445,8 @@ test('coverage: no adapter reads a credential from ctx.env except through the he
     // The mock adapter's clock, not a credential.
     ['src/channels/adapters.ts', [/LODESTAR_MOCK_NOW/, /mockNow\(ctx\.env\)/]],
     ['src/channels/monitor.ts', [/LODESTAR_MOCK_NOW/]],
+    // Where the vault's database is, not a credential.
+    ['src/docs/cli.ts', [/Object\.hasOwn\(env, VAULT_DIR_ENV\) && env\[VAULT_DIR_ENV\]/]],
   ]);
   const found: string[] = [];
   for (const file of files) {
@@ -397,6 +462,7 @@ test('coverage: no adapter reads a credential from ctx.env except through the he
   // The check can fail: the line this change removed from the adapters is one it catches.
   for (const old of ['const raw = ctx.env[urlEnv];', 'const secret = ctx.env[config.secret_env];', 'const held = Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined;', 'const t = process.env.TOKEN;']) assert.ok(read.test(old), old);
   for (const file of ['src/channels/linkedin.ts', 'src/channels/meta.ts', 'src/publish/linkedin.ts', 'src/publish/adapters.ts']) assert.match(readFileSync(join(REPO, file), 'utf8'), /await credential\(ctx, \{ connector: /, file);
+  assert.match(readFileSync(join(REPO, 'src/docs/notion.ts'), 'utf8'), /await credential\(\{ env: .*\{ connector: 'notion', scope: 'read', name \}\)/);
 });
 
 test('no plaintext at rest: nothing in the database folder or in any table holds the secret, and the scan is proven able to find one', async () => {

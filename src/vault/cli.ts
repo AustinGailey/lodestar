@@ -31,8 +31,8 @@ export const VAULT_HELP = `Vault and audit log (docs/vault.md): secrets encrypte
                                    Without --expect only an inconsistent edit is caught (the chain has no key)
                                    The database is the local folder in --data-dir or ${VAULT_DIR_ENV}. The key is 32 random
                                    bytes in base64 in ${VAULT_KEY_ENV} (${VAULT_KEY_ID_ENV} labels it). No key, no vault.
-                                   With ${VAULT_DIR_ENV} set, \`channels check\` and \`posts run\` take credentials through
-                                   the vault and record each use; without it they read the environment, unrecorded`;
+                                   With ${VAULT_DIR_ENV} set, \`channels check\`, \`posts run\` and \`docs import\` take credentials
+                                   through the vault and record each use; without it they read the environment, unrecorded`;
 
 export interface VaultFlags {
   'data-dir'?: string;

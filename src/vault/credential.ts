@@ -1,6 +1,7 @@
 /**
- * The one place an adapter gets a credential (docs/vault.md). The channel adapters and the posting
- * adapters call `credential` and never read `ctx.env` for one themselves; a test greps for that.
+ * The one place a connector gets a credential (docs/vault.md). The channel adapters, the posting
+ * adapters and the docs connector call `credential` and never read the environment for one
+ * themselves; a test greps for that.
  *
  * Two paths, and only one of them is audited:
  * - `ctx.credentials` is set (a database is open and the vault is unlocked): the agent needs a grant
@@ -37,11 +38,23 @@ const VAULT_KEY_NAME = 'LODESTAR_VAULT_KEY';
 export const VAULT_KEY_REFUSAL = 'LODESTAR_VAULT_KEY is the vault key, not a connector credential: refusing to read it as one';
 
 /**
+ * The one guard for a variable name that is about to be read as a credential. True for the vault
+ * key's name in any letter case and with surrounding whitespace: on Windows environment names are
+ * not case-sensitive, so `lodestar_vault_key` reads the same variable there.
+ */
+export const isVaultKeyName = (name: unknown): boolean => typeof name === 'string' && name.trim().toUpperCase() === VAULT_KEY_NAME;
+
+/** Throws the fixed refusal when `name` names the vault key. Everything that turns a configured or typed variable name into a credential calls this first. */
+export function refuseVaultKeyName(name: unknown): void {
+  if (isVaultKeyName(name)) throw new Error(VAULT_KEY_REFUSAL);
+}
+
+/**
  * The value, or undefined when it is not set anywhere. The caller decides what a missing or malformed value means.
  * The vault key is never a credential: asking for it by name throws before the vault or the environment is consulted.
  */
 export async function credential(ctx: CredentialContext, use: CredentialUse): Promise<string | undefined> {
-  if (use.name === VAULT_KEY_NAME) throw new Error(VAULT_KEY_REFUSAL);
+  refuseVaultKeyName(use.name);
   const fromEnv = () => {
     // hasOwn: a name like __proto__ must read as unset, not as something inherited from Object.
     const held = Object.hasOwn(ctx.env, use.name) ? ctx.env[use.name] : undefined;

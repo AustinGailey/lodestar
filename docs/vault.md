@@ -109,10 +109,26 @@ because a transaction alone lets two writers read the same head.
 
 ## Adapters
 
-The channel adapters (`src/channels/linkedin.ts`, `meta.ts`) and the posting adapters
-(`src/publish/linkedin.ts`, the webhook in `adapters.ts`) get their token, URL and signing secret
-from one helper, `credential(ctx, { connector, scope, name })`, and from nowhere else. A test greps
-`src` for any other read. `name` is the environment variable name from the adapter's config.
+The channel adapters (`src/channels/linkedin.ts`, `meta.ts`), the posting adapters
+(`src/publish/linkedin.ts`, the webhook in `adapters.ts`) and the docs connector
+(`src/docs/notion.ts`, connector `notion`, scope `read`) get their token, URL and signing secret
+from one helper, `credential(ctx, { connector, scope, name })`. A test greps `src/channels`,
+`src/publish`, `src/runtime`, `src/vault` and `src/docs` for any other read; it does not cover the
+rest of `src`. `name` is the environment variable name from the adapter's config or from
+`--token-env`.
+
+**What is and is not covered today**
+
+| Reads a credential | Through the helper | Audited when `LODESTAR_VAULT_DIR` is set |
+|---|---|---|
+| Channel adapters (`channels check`) | Yes | Yes |
+| Posting adapters (`posts run`) | Yes | Yes |
+| Docs connector (`docs import`) | Yes | Yes, one row per request sent |
+| War-room pull request listing (`src/warroom/sources.ts`) and `issues sync` (`src/cli.ts`): `GITHUB_TOKEN`, a fixed name | **No. Read from the environment directly** | **No** |
+| A version-control Discovery connector | Not on main yet; it must use the helper when it lands | n/a |
+
+OPP-0085 routes the version-control reads through the helper. Until then "every connector call is
+recorded" is true of the first three rows only.
 
 | | `LODESTAR_VAULT_DIR` is set | `LODESTAR_VAULT_DIR` is not set |
 |---|---|---|
@@ -121,8 +137,9 @@ from one helper, `credential(ctx, { connector, scope, name })`, and from nowhere
 | Recorded | Yes: `vault.read` or `env.read`, written before the value is handed over | **No. This path is not audited** |
 | No key, or a bad one | The command fails. It does not fall back to the environment | n/a |
 
-`lodestar channels check` and `lodestar posts run` take the audited path when `LODESTAR_VAULT_DIR`
-is set.
+`lodestar channels check`, `lodestar posts run` and `lodestar docs import` take the audited path
+when `LODESTAR_VAULT_DIR` is set. For `docs import` the vault's folder must not be the `--data-dir`
+that holds the imported documents.
 
 ## Threat model
 
@@ -133,8 +150,13 @@ is set.
 - A stored secret cannot be moved to another connector, name, scope or key id.
 - An agent without the grant gets no secret, and with the vault open cannot use the environment
   variable to get around that.
-- The vault key is never a connector credential: the helper refuses the name `LODESTAR_VAULT_KEY`
-  with a fixed message, before the vault or the environment is read.
+- The vault key is never handed out by the helper: one guard (`refuseVaultKeyName` in
+  `src/vault/credential.ts`) refuses the name `LODESTAR_VAULT_KEY` with a fixed message, before the
+  vault or the environment is read. It ignores letter case and surrounding whitespace, because
+  environment names are not case-sensitive on Windows. Every place that turns a configured or typed
+  variable name into a credential goes through it: the helper, and so the channel adapters, the
+  posting adapters and the docs connector (`--token-env` is checked by the same guard as well).
+  The version-control reads above use the fixed name `GITHUB_TOKEN` and take no name from anyone.
 - No secret is released without its audit row.
 
 **Detects, with limits**
@@ -164,4 +186,5 @@ is set.
 ## Not built here
 
 Hosted secret managers, key rotation and an OS keychain provider (OPP-0081), OAuth refresh flows,
-real connectors, and posting the head to the bus (OPP-0080).
+real connectors, posting the head to the bus (OPP-0080), and routing the version-control reads
+through the helper (OPP-0085).

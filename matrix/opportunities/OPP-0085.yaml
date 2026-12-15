@@ -1,0 +1,18 @@
+id: OPP-0085
+title: Route the version-control reads and the Discovery connector through the
+  audited credential helper
+type: build
+pillar: governance
+status: candidate
+summary: The war-room pull request listing and `issues sync` read GITHUB_TOKEN
+  straight from the environment, with no grant and no audit row, and a
+  version-control Discovery connector is not on main yet. Route each of them
+  through `credential()` in src/vault/credential.ts (as the channel adapters,
+  the posting adapters and the docs connector already are), extend the coverage
+  test in test/vault.test.ts to all of src, and update the table in
+  docs/vault.md so that every connector call is recorded when a vault is open.
+source:
+  - OPP-0016
+depends_on: []
+agent_mode: agent+review
+acceptance: []

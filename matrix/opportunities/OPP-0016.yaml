@@ -29,6 +29,6 @@ actuals:
     data binding connector, name, scope, key id and format), key from LODESTAR_VAULT_KEY only, grants
     per connector scope, deny by default, no release without its audit row. Audit log: insert-only
     table, unkeyed SHA-256 chain, so a rewrite or a cut tail is caught only against a recorded head
-    (audit verify --expect). Channel and posting adapters take credentials through one helper; without
+    (audit verify --expect). Channel adapters, posting adapters and the docs connector take credentials through one helper, which refuses the vault key name in any letter case; without
     a vault folder that path reads the environment and is not audited. Migration 0007, decision 0020.
-    No real credential was created or used. Follow-ups: OPP-0080, OPP-0081."
+    No real credential was created or used. Follow-ups: OPP-0080, OPP-0081, OPP-0085."

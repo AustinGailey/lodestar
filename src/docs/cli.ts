@@ -5,6 +5,8 @@ import { migrate } from '../db/migrate.ts';
 import { DEFAULT_OVERLAP, DEFAULT_STALE_DAYS, FLAG_KINDS, FLAG_WORDING, refreshFlags, type Flag } from './flags.ts';
 import { EXIT_PARTIAL, importDocs, isPartial } from './import.ts';
 import { NOTION_TOKEN_ENV, TOKEN_ENV_REFUSED, isEnvName, notionPageId, notionSource } from './notion.ts';
+import { VAULT_DIR_ENV, withCredentials } from '../vault/cli.ts';
+import { VAULT_KEY_REFUSAL, isVaultKeyName, type CredentialSource } from '../vault/credential.ts';
 import { DocsSourceError, type DocsSource } from './types.ts';
 
 export const DOCS_HELP = `Docs connector (docs/docs-connector.md): a company's documents, read-only, into the local database
@@ -12,6 +14,8 @@ export const DOCS_HELP = `Docs connector (docs/docs-connector.md): a company's d
                                    Read the pages shared with the owner's integration (optionally only those under one
                                    page) into sot_docs, each with where it came from. The token is read from the
                                    environment variable NAME (default ${NOTION_TOKEN_ENV}); it is never stored or printed.
+                                   With ${VAULT_DIR_ENV} set it goes through the vault: the agent needs the grant
+                                   notion:read and each use is recorded (docs/vault.md)
                                    Exit ${EXIT_PARTIAL}: a partial run. Some documents could not be read whole; what was
                                    stored for them is kept as it was, and the counts say how many
   docs flags  --embedded --data-dir DIR [--stale-days N] [--overlap N] [--json]
@@ -33,6 +37,8 @@ export interface DocsFlags {
 export interface DocsDeps {
   fetch?: typeof fetch;
   env?: Record<string, string | undefined>;
+  /** The bus identity of whoever runs the command. Asked for only when `LODESTAR_VAULT_DIR` is set: the audit row names the agent. */
+  agentId?: () => string;
   now?: () => Date;
   out?: (line: string) => void;
   err?: (line: string) => void;
@@ -73,7 +79,9 @@ export async function docsCommand(repo: string, sub: string | undefined, flags: 
     return 1;
   }
 
-  let source: DocsSource | undefined;
+  const env = deps.env ?? process.env;
+  const vaultDir = Object.hasOwn(env, VAULT_DIR_ENV) && env[VAULT_DIR_ENV] ? env[VAULT_DIR_ENV] : undefined;
+  let source: ((credentials?: CredentialSource) => DocsSource) | undefined;
   let root: string | undefined;
   let staleDays = DEFAULT_STALE_DAYS;
   let overlap = DEFAULT_OVERLAP;
@@ -93,7 +101,19 @@ export async function docsCommand(repo: string, sub: string | undefined, flags: 
       err(`error: ${TOKEN_ENV_REFUSED}`);
       return 1;
     }
-    source = notionSource({ fetch: deps.fetch, env: deps.env, tokenEnv: flags['token-env'] });
+    if (isVaultKeyName(flags['token-env'])) {
+      err(`error: ${VAULT_KEY_REFUSAL}`);
+      return 1;
+    }
+    if (vaultDir && resolve(vaultDir) === resolve(flags['data-dir'])) {
+      err(`error: --data-dir and ${VAULT_DIR_ENV} name the same folder. The vault is kept apart from imported documents: use two folders`);
+      return 1;
+    }
+    if (vaultDir && !deps.agentId) {
+      err(`error: ${VAULT_DIR_ENV} is set, so the import is recorded under an agent id, and none was given`);
+      return 1;
+    }
+    source = (credentials) => notionSource({ fetch: deps.fetch, env: deps.env, tokenEnv: flags['token-env'], credentials });
   } else {
     if (flags['stale-days'] !== undefined) {
       staleDays = Number(flags['stale-days']);
@@ -122,8 +142,30 @@ export async function docsCommand(repo: string, sub: string | undefined, flags: 
   try {
     await migrate(db);
     if (source) {
-      const s = await importDocs(db, source, { now: now(), root });
-      out(`docs import (${source.name}): ${s.listed} listed, ${s.added.length} added, ${s.changed.length} changed, ${s.unchanged.length} unchanged, ${s.skippedTrashed} in trash skipped${root ? `, ${s.outsideRoot} outside the root` : ''}`);
+      const make = source;
+      let name = 'notion';
+      const run = (credentials?: CredentialSource) => {
+        const from = make(credentials);
+        name = from.name;
+        return importDocs(db, from, { now: now(), root });
+      };
+      let s: Awaited<ReturnType<typeof importDocs>>;
+      if (vaultDir) {
+        // With LODESTAR_VAULT_DIR set the token goes through the vault and each use is recorded (docs/vault.md).
+        let opened = false;
+        try {
+          s = await withCredentials(env as NodeJS.ProcessEnv, deps.agentId!(), (credentials) => {
+            opened = true;
+            return run(credentials);
+          });
+        } catch (e) {
+          if (opened) throw e;
+          // The key's or the engine's own text is not passed on. No fallback to the environment.
+          err(`error: the vault named by ${VAULT_DIR_ENV} could not be opened (its key, its folder, or the agent id). The import does not fall back to the environment; nothing was read`);
+          return 1;
+        }
+      } else s = await run();
+      out(`docs import (${name}): ${s.listed} listed, ${s.added.length} added, ${s.changed.length} changed, ${s.unchanged.length} unchanged, ${s.skippedTrashed} in trash skipped${root ? `, ${s.outsideRoot} outside the root` : ''}`);
       if (s.added.length) out(`  added (local ids)${ids(s.added)}`);
       if (s.changed.length) out(`  changed (local ids)${ids(s.changed)}`);
       if (!isPartial(s)) return 0;

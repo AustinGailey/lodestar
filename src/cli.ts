@@ -1519,7 +1519,7 @@ async function main(argv: string[]) {
       return;
 
     case 'docs':
-      process.exitCode = await docsCommand(repo, positionals[0], flags);
+      process.exitCode = await docsCommand(repo, positionals[0], flags, { agentId: () => requireAgent(repo).id });
       return;
 
     case 'issues': {

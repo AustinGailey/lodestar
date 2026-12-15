@@ -49,7 +49,11 @@ and tells it after. The channel and posting adapters read tokens straight from t
   from whoever starts the run or the command; the connector and scope come from the skill's
   manifest or the adapter's code (`docs/vault.md` has the table).
 - **Adapters take credentials through one helper.** `credential(ctx, ...)` in
-  `src/vault/credential.ts` serves the channel adapters and the posting adapters. With a vault
+  `src/vault/credential.ts` serves the channel adapters, the posting adapters and the docs
+  connector (`notion:read`). The version-control reads (`GITHUB_TOKEN` in the war room and in
+  `issues sync`) still read the environment directly, unaudited; OPP-0085 routes them, and a
+  version-control Discovery connector, through the helper. The helper holds the one guard that
+  refuses the vault key's variable name, in any letter case. With a vault
   open it checks the grant and writes the row, for a vault value and for an environment value
   alike. With no database it reads the environment as before, and that path is not audited and is
   not called audited anywhere.

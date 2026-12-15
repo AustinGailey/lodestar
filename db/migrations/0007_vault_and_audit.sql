@@ -1,7 +1,7 @@
 -- 0007: the credential vault, its grants, and the append-only audit log (docs/vault.md, decision 0020).
 --
--- Numbers 0003 to 0005 are left for work that was open when this was written; migrations apply in
--- name order, so a gap is harmless.
+-- 0003 and 0006 are unused on main (0006 was taken by an open pull request when this was written);
+-- migrations apply in name order, so a gap is harmless.
 
 -- One row per secret. The value is only ever here as AES-256-GCM ciphertext; the key is never in the
 -- database. `nonce`, `ciphertext` and `tag` are standard base64. The cipher's associated data binds

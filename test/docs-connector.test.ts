@@ -4,13 +4,15 @@ import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync }
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { openEmbedded, type Db } from '../src/db/engine.ts';
 import { MIGRATIONS_DIR, migrate } from '../src/db/migrate.ts';
 import { docsCommand } from '../src/docs/cli.ts';
 import { DEFAULT_STALE_DAYS, FLAG_KINDS, FLAG_WORDING, computeFlags, declaredFacts, jaccard, refreshFlags, shingles, type FlagDoc } from '../src/docs/flags.ts';
 import { EXIT_PARTIAL, docPath, importDocs, isPartial, sha256 } from '../src/docs/import.ts';
-import { NOTION_API_ORIGIN, NOTION_API_VERSION, REQUESTS, TOKEN_ENV_REFUSED, assertAllowedRequest, isEnvName, notionPageId, notionRequest, notionSource } from '../src/docs/notion.ts';
+import { NOTION_API_ORIGIN, NOTION_API_VERSION, REQUESTS, TOKEN_ENV_REFUSED, assertAllowedRequest, isEnvName, notionPageId, notionRequest, notionSource, TOKEN_NOT_RELEASED } from '../src/docs/notion.ts';
+import { VAULT_KEY_REFUSAL } from '../src/vault/credential.ts';
 import { DocsSourceError } from '../src/docs/types.ts';
 
 // Everything here runs on invented responses through an injected fetch, and on Postgres inside
@@ -504,6 +506,55 @@ test('cli: bad arguments are refused without echoing them, and a data folder git
   assert.equal(unopened.calls.length, 0);
   // The folder the guide suggests is ignored by git, so what is imported cannot be committed by accident.
   assert.equal(spawnSync('git', ['-C', REPO, 'check-ignore', '-q', '.lodestar/docs-db'], { stdio: 'ignore' }).status, 0);
+});
+
+test('token: the vault key is never the docs token, from the flag or from code, and nothing is sent', async () => {
+  // A stand-in drawn nowhere else: letters and digits shaped like a key, not one.
+  const standIn = 'FAKE-VAULT-KEY-not-real-0000';
+  const env = { ...ENV, LODESTAR_VAULT_KEY: standIn };
+  const f = fake();
+  await assert.rejects(notionSource({ fetch: f.fetch, env, tokenEnv: 'LODESTAR_VAULT_KEY' }).listDocs(), (e: Error) => e instanceof DocsSourceError && e.message === VAULT_KEY_REFUSAL);
+  const r = await run('import', { 'data-dir': join(tmp('vault-key-name'), 'db'), 'token-env': 'LODESTAR_VAULT_KEY' }, f, env);
+  assert.equal(r.code, 1);
+  assert.equal(r.text.trim(), `error: ${VAULT_KEY_REFUSAL}`);
+  assert.ok(!r.text.includes(standIn));
+  // Other letter cases are not names this connector takes at all.
+  for (const name of ['lodestar_vault_key', 'Lodestar_Vault_Key', ' LODESTAR_VAULT_KEY']) {
+    await assert.rejects(notionSource({ fetch: f.fetch, env: { ...env, [name]: standIn }, tokenEnv: name }).listDocs(), (e: Error) => e instanceof DocsSourceError && !e.message.includes(standIn));
+  }
+  assert.equal(f.calls.length, 0);
+});
+
+test('docs import with LODESTAR_VAULT_DIR set takes the audited path: no grant, no token, nothing sent, and no fallback to the environment', async () => {
+  const key = randomBytes(32).toString('base64'); // drawn at run time, exists only in this process
+  const vaultDir = join(tmp('vault'), 'db');
+  const lines: string[] = [];
+  const go = (f: ReturnType<typeof fake>, dataDir: string, env: Record<string, string | undefined>, agentId?: () => string) =>
+    docsCommand(REPO, 'import', { embedded: true, 'data-dir': dataDir }, { fetch: f.fetch, env, agentId, now: () => NOW, out: (l) => lines.push(l), err: (l) => lines.push(l) });
+  const f = fake();
+
+  // The agent has no grant for notion:read: the token in the environment is not used.
+  assert.equal(await go(f, join(tmp('vault-docs'), 'db'), { ...ENV, LODESTAR_VAULT_DIR: vaultDir, LODESTAR_VAULT_KEY: key }, () => 'builder-test'), 1);
+  assert.equal(lines.at(-1), `error: ${TOKEN_NOT_RELEASED}`);
+  // No key: the vault stays closed and the import stops.
+  assert.equal(await go(f, join(tmp('vault-docs'), 'db'), { ...ENV, LODESTAR_VAULT_DIR: vaultDir }, () => 'builder-test'), 1);
+  assert.match(lines.at(-1)!, /could not be opened .* does not fall back to the environment/);
+  // No agent id, or one folder for both: refused before anything is opened.
+  assert.equal(await go(f, join(tmp('vault-docs'), 'db'), { ...ENV, LODESTAR_VAULT_DIR: vaultDir, LODESTAR_VAULT_KEY: key }), 1);
+  assert.match(lines.at(-1)!, /recorded under an agent id/);
+  assert.equal(await go(f, vaultDir, { ...ENV, LODESTAR_VAULT_DIR: vaultDir, LODESTAR_VAULT_KEY: key }, () => 'builder-test'), 1);
+  assert.match(lines.at(-1)!, /name the same folder/);
+  assert.equal(f.calls.length, 0, 'nothing was sent');
+  for (const line of lines) assert.ok(!line.includes(key) && !line.includes(TOKEN));
+
+  // The denied use is on record with the agent id and scope.
+  const vdb = await openEmbedded(vaultDir);
+  try {
+    const rows = (await vdb.query<{ agent_id: string; connector: string; scope: string; status: string }>('SELECT agent_id, connector, scope, status FROM audit_log ORDER BY seq')).rows;
+    assert.deepEqual(rows.at(-1), { agent_id: 'builder-test', connector: 'notion', scope: 'read', status: 'denied' });
+  } finally {
+    await vdb.close();
+  }
 });
 
 // ---- Review round 2: nothing the caller passed is printed, and an incomplete read never replaces stored text
