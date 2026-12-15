@@ -4,6 +4,7 @@
  * It only reads: the matrix on this checkout, the bus, and open review requests.
  */
 import { isStale } from '../bus/claims.ts';
+import { isIncidentEvent, openIncidents, resolutionLine, withoutClosedIncidentAsks } from '../bus/incidents.ts';
 import type { Policy } from '../autonomy/policy.ts';
 import { daysUntil, describeDays, dueItems, type DueItem } from '../matrix/due.ts';
 import { nextReady } from '../matrix/next.ts';
@@ -34,6 +35,8 @@ export interface RepoReport {
   inProgress: { opp: string; title: string; agent: string; heartbeatHoursAgo: number; stale: boolean }[];
   openPrs: { pr: number; opp?: string; state: string }[];
   trouble: { severity: string; title: string; link?: string }[];
+  /** Incidents closed in the period: over, so not under To watch, but the write-up is still owed. */
+  closedIncidents: { id: string; check: string; resolution: string; closedBy: string; writeup: string; owner: string; due: string }[];
   /** Open items with a due date, soonest first. */
   due: DueItem[];
   nextUp: { id: string; title: string; wsjf: number | null; selected: boolean; via: string }[];
@@ -89,6 +92,7 @@ export interface Course {
 export const HEADING_HINT = `set one with \`lodestar heading set --note "..." --pillar ...\` or a \`heading:\` key in ${CONFIG_FILE}`;
 
 const hoursBetween = (from: string, now: number) => Math.max(0, (now - Date.parse(from)) / 3600_000);
+const describeHours = (h: number) => (h < 1 ? `${Math.round(h * 60)}m` : h < 48 ? `${Math.round(h)}h` : `${Math.round(h / 24)}d`);
 
 /**
  * Timestamps must fall inside the window. A date-only value (completed_at '2026-12-14') counts when
@@ -132,8 +136,26 @@ export function buildReport(
     .filter((e) => e.severity === 'warning' || e.severity === 'incident')
     .map((e) => ({ severity: e.severity, title: e.title, ...(e.link ? { link: e.link } : {}) }));
 
+  // Open incidents, straight from the bus: each is listed once, first, for as long as it is open,
+  // however old. The event `incident open` logged is dropped while the incident itself is listed.
+  // A closed incident is over: its event is not shown as trouble and its blocker no longer needs
+  // the human, whether or not its fix item ever reached main (a false alarm never does). The ones
+  // closed in the period get one line of their own, with who owes the write-up.
+  const incidents = openIncidents(input.incidents ?? []);
+  const closedIncidents = (input.incidents ?? []).filter((i) => i.state === 'closed');
+  for (const i of closedIncidents) for (let n = trouble.length - 1; n >= 0; n--) if (isIncidentEvent(i, trouble[n]!)) trouble.splice(n, 1);
+  const paused = spendNow?.paused ?? false;
+  const claimedBy = new Map(input.claims.map((c) => [c.opp, c.agent]));
+  for (const i of [...incidents].reverse()) {
+    const prefix = `incident ${i.id}:`;
+    for (let n = trouble.length - 1; n >= 0; n--) if (isIncidentEvent(i, trouble[n]!)) trouble.splice(n, 1);
+    // An unclaimed fix obeys the spend pause like any other pickup, so say why nobody has it.
+    const fix = opps.get(i.opp)?.status === 'done' ? `${i.opp} is done, close it with \`lodestar incident close ${i.id}\`` : claimedBy.has(i.opp) ? `${i.opp} held by ${claimedBy.get(i.opp)}` : `${i.opp} unclaimed${paused ? ', agent pickup is paused' : ''}`;
+    trouble.unshift({ severity: 'incident', title: `${prefix} the ${i.check} check failed, open for ${describeHours(hoursBetween(i.openedAt, now))} (fix ${fix})`, link: i.url });
+  }
+
   const needsYou: RepoReport['needsYou'] = [];
-  for (const m of openAsks(input.messages, closed, humans)) {
+  for (const m of withoutClosedIncidentAsks(openAsks(input.messages, closed, humans), closedIncidents)) {
     const firstLine = m.body.split('\n').find((l) => l.trim()) ?? '';
     needsYou.push({ what: `${m.kind}${m.opp ? ` on ${m.opp}` : ''} from ${m.from}`, detail: firstLine.slice(0, 160) });
   }
@@ -219,8 +241,8 @@ export function buildReport(
   // What `lodestar next` offers. Where a human selects and nothing selected is ready, the best
   // scored ones instead, so a human can see what to select.
   const selectAuto = policy.checks.select === 'auto';
-  const offered = nextReady(input.opportunities, input.claims, { limit: 3, now, selectAuto, heading: heading.heading });
-  const ready = offered.length || selectAuto ? offered : nextReady(input.opportunities, input.claims, { limit: 3, now, any: true });
+  const offered = nextReady(input.opportunities, input.claims, { limit: 3, now, selectAuto, heading: heading.heading, incidents });
+  const ready = offered.length || selectAuto ? offered : nextReady(input.opportunities, input.claims, { limit: 3, now, any: true, incidents });
   const nextUp = ready.map((r) => ({ id: r.opp.id, title: r.opp.title, wsjf: r.wsjf, selected: r.opp.status === 'selected', via: r.via }));
   // The heading's own picks, in `lodestar next` order, past any items a human selected outright.
   const headingNext = selectAuto
@@ -261,6 +283,9 @@ export function buildReport(
     inProgress,
     openPrs,
     trouble,
+    closedIncidents: closedIncidents
+      .filter((i) => withinWindow(i.closedAt, since, now))
+      .map((i) => ({ id: i.id, check: i.check, resolution: resolutionLine(i), closedBy: i.closedBy ?? '', writeup: i.writeup ?? '', owner: i.owner ?? '', due: i.due ?? '' })),
     due,
     nextUp,
     channels,
@@ -360,9 +385,12 @@ export function renderReport(reports: RepoReport[], { days = 1 } = {}): string {
       '',
       '**To watch**',
       list(r.trouble, (t) => `${t.severity}: ${t.title}${t.link ? ` (${t.link})` : ''}`, 'nothing'),
+      ...(r.closedIncidents.length
+        ? ['', '**Incidents closed**', list(r.closedIncidents, (i) => `${i.id}: the ${i.check} check, closed by ${i.closedBy}: ${i.resolution} (write-up ${i.writeup}, owner ${i.owner}, due ${i.due})`, '')]
+        : []),
       '',
       '**Next up**',
-      list(r.nextUp, (n) => `${n.id} ${n.title}${n.wsjf !== null ? ` (WSJF ${n.wsjf.toFixed(1)})` : ''}${n.via === 'any' ? ' (not selected yet)' : ''}`, r.heading ? 'nothing ready fits the heading' : 'nothing is ready'),
+      list(r.nextUp, (n) => `${n.id} ${n.title}${n.wsjf !== null ? ` (WSJF ${n.wsjf.toFixed(1)})` : ''}${n.via === 'any' ? ' (not selected yet)' : n.via === 'incident' ? ' (fixes an open incident)' : ''}`, r.heading ? 'nothing ready fits the heading' : 'nothing is ready'),
       ...(r.warnings.length ? ['', `_Warnings: ${r.warnings.join('; ')}_`] : []),
     ].join('\n'),
   );

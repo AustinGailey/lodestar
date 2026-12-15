@@ -3,7 +3,7 @@ title: "Incidents reach the bus: a failed check opens an incident, a top-priorit
   message to the human"
 type: automation
 pillar: security-stability
-status: scored
+status: done
 summary: "Today a failed uptime or journey check emails whoever watches the repo and nothing else.
   The bus never hears of it, so an agent finds out at its next scheduled run at the earliest, the
   fix does not jump the queue, and the write-up has no owner. Add `lodestar incident open`: a CI
@@ -38,3 +38,15 @@ acceptance:
     with an owner and a due date"
   - A documented workflow snippet shows a failing uptime or journey job calling the command
   - The morning log lists open incidents under To watch without anyone posting an event by hand
+actuals:
+  effort: 8
+  completed_at: "2026-12-15"
+  pr: https://github.com/AustinGailey/lodestar/pull/1
+  notes: "Bus record in src/bus/incidents.ts; `lodestar incident open|close|list`. The fix item lives
+    whole in the incident record and `claim` writes its yaml on the claimant's checkout, because
+    main only changes by PR. `next` puts open incidents' fix items first at every level (decision
+    0013, docs/autonomy.md); the work check, the heading's exclude and rejected still apply.
+    Guide and workflow snippet: docs/incidents.md. After review: --check is a slug and no
+    caller text enters a suggested command; closing an incident answers and closes its blocker;
+    unseen identities register as builder only; url, detail and the run list are capped. The
+    fix item obeys the weekly spend pause (OPP-0050) like any other pickup."

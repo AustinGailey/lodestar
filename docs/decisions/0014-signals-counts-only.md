@@ -1,4 +1,4 @@
-# 0013: Signals: counts only, declared names, own records on the bus
+# 0014: Signals: counts only, declared names, own records on the bus
 
 - **Status:** accepted
 - **Date:** 2026-12-15

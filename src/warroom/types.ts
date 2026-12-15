@@ -5,6 +5,7 @@ import type { AgentRecord, Agent } from '../bus/agents.ts';
 import type { Claim } from '../bus/claims.ts';
 import type { Message } from '../bus/messages.ts';
 import type { OpsEvent } from '../bus/events.ts';
+import type { Incident } from '../bus/incidents.ts';
 import type { QueuedPost } from '../bus/posts.ts';
 import type { SpendRecord } from '../bus/spend.ts';
 import type { ChannelView } from '../channels/types.ts';
@@ -48,6 +49,8 @@ export interface WarInput {
   messages: Message[];
   events: OpsEvent[];
   posts: QueuedPost[];
+  /** Incidents on the bus, open and closed (docs/incidents.md). Absent means none. */
+  incidents?: Incident[];
   /** The project's public channels with their latest readings (docs/channels.md). Absent means none. */
   channels?: ChannelView[];
   /** Declared product signals with their latest value and change (docs/signals.md). Absent means none. */

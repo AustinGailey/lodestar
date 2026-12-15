@@ -232,4 +232,4 @@ In code, the same data comes from `readSignals`, `recentSignals` and `assessSign
 - Recognise personal data in general. It refuses a name shaped like an email address or an id, it
   bounds the value (it cannot tell a small id from a count), and it has no field for anything else.
 
-Design choices are in [decision 0013](decisions/0013-signals-counts-only.md).
+Design choices are in [decision 0014](decisions/0014-signals-counts-only.md).

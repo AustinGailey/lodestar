@@ -9,6 +9,7 @@ import type { Agent, AgentRecord } from '../bus/agents.ts';
 import type { Claim } from '../bus/claims.ts';
 import { parseMessage, type Message } from '../bus/messages.ts';
 import { listEvents } from '../bus/events.ts';
+import { listIncidents } from '../bus/incidents.ts';
 import { listSpend, type SpendRecord } from '../bus/spend.ts';
 import { listPosts } from '../bus/posts.ts';
 import { channelViews, listSnapshots } from '../channels/monitor.ts';
@@ -230,6 +231,7 @@ export async function readLive(repo: string, me: Agent | null, { reliability = t
     claims: view ? tolerant(view, 'claims', json<Claim>, (c) => str(c.opp) && str(c.agent) && str(c.heartbeatAt) && str(c.claimedAt), warnings) : [],
     messages: view ? safeMessages(view, warnings) : [],
     events: view ? listEvents(view) : [],
+    incidents: view ? listIncidents(view) : [],
     spend: view ? spendRecords(view, warnings) : [],
     posts: view ? listPosts(view) : [],
     channels: channelViews(registry.channels, view ? listSnapshots(view) : [], now),
