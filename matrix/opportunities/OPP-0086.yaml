@@ -2,7 +2,7 @@ id: OPP-0086
 title: "scoring: candidates on main"
 type: skill
 pillar: risks-opportunities
-status: scored
+status: done
 summary: "One-off ask, registered with `lodestar quick`: scoring: candidates on main"
 source:
   - quick:buddy-c4a1
@@ -25,3 +25,8 @@ depends_on: []
 agent_mode: autonomous
 acceptance:
   - "scoring: candidates on main"
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/19
+  notes: "Scoring run. 16 candidates scored with `lodestar score`, each after reading its file, the code and decisions it names, its thread and the nearest finished items (OPP-0025, 0055, 0057, 0058, 0059, 0060, 0064, 0068, 0069, 0070, 0071, 0072, 0074, 0076, 0077, 0084); every effort is the velocity suggestion. OPP-0029 and OPP-0030 stay candidates with questions to the human on the bus (feasibility and effort; effort). OPP-0075 is human-led and was left for a human. Ran over the placeholder 1: nineteen items to dig into is a 3."
