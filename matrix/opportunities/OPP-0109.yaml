@@ -1,0 +1,37 @@
+id: OPP-0109
+title: "intake: review findings on merged PRs"
+type: skill
+pillar: risks-opportunities
+status: done
+summary: "One-off ask, registered with `lodestar quick`: intake: review findings
+  on merged PRs"
+source:
+  - quick:buddy-3a02
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "intake: review findings on merged PRs"
+actuals:
+  effort: 1
+  completed_at: '2026-12-15'
+  pr: PRURL
+  notes: "Intake of non-blocking review findings on PRs 1, 18, 27, 28, 39, 40, 41, 43 and 44, plus one
+    test-run observation. Drafted eight candidates: OPP-0111 to OPP-0118. Skipped two that `lodestar
+    similar` matched: the missing self-claim test (OPP-0093, fyi sent to its holder) and the PR-author
+    list from readable claims only (OPP-0107, fyi sent to the human and the item). Velocity calibration
+    for build items is x1.01, so every effort guess is the raw guess."
