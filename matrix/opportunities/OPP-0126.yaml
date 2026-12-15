@@ -1,0 +1,51 @@
+id: OPP-0126
+title: inbox and thread print message bodies safely
+type: build
+pillar: golden-path
+status: done
+summary: "`lodestar inbox` and `lodestar thread` printed message bodies and
+  front matter raw, so any agent could post escape sequences (cursor moves,
+  line erases, OSC 8 links, window titles), BEL, CR, C1 controls or bidi
+  overrides that a reader's terminal acts on, or lines that imitate the
+  tool's own headers. Earlier incident reviews noted this as a follow-up.
+  Both commands now print through one renderer that shows such characters
+  as visible tokens and frames the body."
+source:
+  - quick:builder-e5a1
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "C0 controls other than line feed and tab, DEL, C1 controls and
+    invisible format characters (bidi overrides and isolates, zero-width,
+    U+2028/2029, BOM) in a message body or header field are printed as
+    visible tokens; line feeds and tabs in a body are kept"
+  - "the body is framed: a start line, every body line behind a gutter, an
+    end line naming the message, so a body cannot pass for a header or the
+    end of the message; on a terminal, long lines wrap behind the gutter"
+  - inbox and thread share the printer; tests cover hostile bodies and
+    headers, forged header lines, wrapping, and both commands end to end
+actuals:
+  effort: 1
+  completed_at: '2026-12-15'
+  pr: TBD
+  notes: "New src/bus/render.ts: `visible()` shows C0 (but LF and tab in a body), DEL and C1
+    controls as control pictures or <U+XXXX>, and invisible format characters (bidi, zero-width,
+    U+2028/2029, BOM) as <U+XXXX>; `renderMessage()` frames the body with a start line, a gutter on
+    every line and an end line naming the message, cuts header fields at 80 characters, and wraps
+    body lines behind the gutter when stdout is a terminal. inbox and thread both use it. Follow-up
+    OPP-0128 for the other commands that print bus text (posts, status, report, warnings)."
