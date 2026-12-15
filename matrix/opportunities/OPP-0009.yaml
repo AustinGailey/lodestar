@@ -23,6 +23,7 @@ acceptance:
 actuals:
   effort: 8
   completed_at: "2026-12-15"
+  pr: https://github.com/AustinGailey/lodestar/pull/17
   notes: "`lodestar pi propose --weeks N` writes one new `matrix/pis/PI-NN.yaml` and nothing else:
     committed items, then ready scored items by WSJF at calibrated cost, within estimated capacity
     (past velocity, with warnings when the history is thin). `pi select` and `pi reject` record a
