@@ -59,6 +59,7 @@ every opportunity file comes back byte for byte. Guide: [docs/database.md](docs/
 **Discovery, read-only.** `npx lodestar discover vcs --org NAME --embedded --data-dir .lodestar/db` inventories an
 organisation's repositories (languages, CI, code owners, deploy configs) and writes Systems and Connections to the local
 database. It only sends GET requests, GitHub first, behind an interface any version control tool can implement.
+A read that fails or is cut short is unknown, never empty: earlier rows are kept and the command exits 2.
 Guide: [docs/discovery.md](docs/discovery.md).
 
 ### The Observatory

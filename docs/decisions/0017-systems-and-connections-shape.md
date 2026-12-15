@@ -32,6 +32,11 @@ GitHub be replaceable by any version control tool. Nothing so far said what a Co
   connections with the same `source` that no longer hold, and leaves rows written by hand or by
   another feed. A repository gone from the tool keeps its row with an old `last_seen_at`; nothing
   is deleted from `systems`.
+- **Unknown is not empty.** A read that failed or was cut short says nothing about what is there.
+  For that part of that repository the feed keeps what it stored before (no delete, no overwrite),
+  adds only what it positively saw, lists the part in `attrs.unknown`, and the command exits 2. A
+  connection is removed only on a complete read that no longer shows it. A connector must throw
+  for anything but a complete answer; "nothing" is returned only when the tool said so.
 - **The tool sits behind `VersionControl` (`src/discovery/vcs.ts`), and the interface is small and
   about files.** List repositories, languages, file paths, read a file, plus where the tool keeps a
   code owners file. CI and deploy detection work on file paths in tool-neutral code, so a new tool

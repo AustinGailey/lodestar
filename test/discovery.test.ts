@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openEmbedded, type Db } from '../src/db/engine.ts';
 import { migrate } from '../src/db/migrate.ts';
-import { discoverCommand } from '../src/discovery/cli.ts';
+import { EXIT_PARTIAL, discoverCommand } from '../src/discovery/cli.ts';
 import { GITHUB_API_ORIGIN, GITHUB_API_VERSION, githubVcs } from '../src/discovery/github.ts';
-import { CI_RULES, DEPLOY_RULES, MAX_EVIDENCE, detect, inventoryOrg, parseCodeowners } from '../src/discovery/inventory.ts';
+import { CI_RULES, DEPLOY_RULES, MAX_EVIDENCE, NETWORK_STOP, detect, inventoryOrg, parseCodeowners } from '../src/discovery/inventory.ts';
 import { recordInventory } from '../src/discovery/record.ts';
 import { VCS_TOOLS } from '../src/discovery/tools.ts';
 import { CONNECTION_KINDS, SYSTEM_KINDS, VcsError, type VcsRepo, type VersionControl } from '../src/discovery/vcs.ts';
@@ -116,7 +116,7 @@ test('github: inventories the organisation: repositories, languages, CI, code ow
   assert.deepEqual(web.ci, [{ id: 'github-actions', label: 'GitHub Actions', files: ['.github/workflows/ci.yml', '.github/workflows/deploy.yaml'], fileCount: 2 }]);
   assert.deepEqual(web.deploy.map((d) => [d.id, d.files]), [['docker', ['Dockerfile']], ['vercel', ['vercel.json']]]);
   assert.deepEqual(web.codeowners, { path: '.github/CODEOWNERS', rules: 3, owners: ['@acme-example/payments', '@acme-example/web-team', '@sam-example', 'docs@acme.example'] });
-  assert.deepEqual(web.notes, []);
+  assert.deepEqual([web.unknown, web.notes], [[], []]);
 
   const api = by.api!;
   assert.equal(api.defaultBranch, 'release/2026');
@@ -131,6 +131,7 @@ test('github: inventories the organisation: repositories, languages, CI, code ow
   assert.deepEqual(api.codeowners, { path: 'CODEOWNERS', rules: 2, owners: ['@acme-example/backend', '@acme-example/platform'] }, 'the root file wins over docs/, CRLF line ends read');
   assert.equal(api.treeTruncated, true);
   assert.match(api.notes.join(' '), /cut short/);
+  assert.deepEqual(api.unknown, ['files'], 'a file list that was cut short is not a complete answer; the code owners file was seen, so that part is known');
 
   const docs = by['docs-site']!;
   assert.equal(docs.archived, true);
@@ -142,13 +143,14 @@ test('github: inventories the organisation: repositories, languages, CI, code ow
   assert.equal(legacy.fork, true);
   assert.equal(legacy.visibility, 'internal');
   assert.deepEqual(legacy.languages, {}, 'a refused read is not guessed');
+  assert.deepEqual(legacy.unknown, ['languages'], 'and it is unknown, not empty');
   assert.equal(legacy.primaryLanguage, undefined);
   assert.deepEqual(legacy.notes, ['languages not read: forbidden'], 'one refused read is noted and the inventory goes on');
   assert.deepEqual([legacy.ci.map((d) => d.id), legacy.deploy.map((d) => d.id)], [['travis-ci'], ['procfile']]);
 
   const empty = by['empty-repo']!;
   assert.equal(empty.visibility, 'private', 'falls back to the `private` flag');
-  assert.deepEqual([empty.languages, empty.ci, empty.deploy, empty.codeowners, empty.notes], [{}, [], [], null, []], 'a repository with no commits is empty, not an error');
+  assert.deepEqual([empty.languages, empty.ci, empty.deploy, empty.codeowners, empty.notes, empty.unknown], [{}, [], [], null, [], []], 'a repository with no commits is empty (GitHub says so: 409), not an error and not unknown');
 });
 
 test('github: strictly read-only: the transport sees only GET requests, without a body, to api.github.com', async () => {
@@ -230,11 +232,60 @@ test('github: failures are plain, typed, and never carry the token or what GitHu
   assert.throws(() => githubVcs({ token: 'two words' }), (e: Error) => /characters a token cannot have/.test(e.message) && !e.message.includes('two words'));
 });
 
-test('github: a code owners file that cannot be read is still reported, with nothing counted', async () => {
-  const inv = await inventoryOrg(github(transport({ '/repos/acme-example/web/contents/.github/CODEOWNERS?ref=main': { status: 500, body: {} } })), ORG, { now: NOW });
-  const web = inv.repos.find((r) => r.name === 'web')!;
-  assert.deepEqual(web.codeowners, { path: '.github/CODEOWNERS', rules: 0, owners: [] });
-  assert.deepEqual(web.notes, ['code owners not read: unexpected']);
+test('github: a read that fails or is not understood is unknown, never empty', async () => {
+  const webOf = async (over: Record<string, Route>) => (await inventoryOrg(github(transport(over)), ORG, { now: NOW })).repos.find((r) => r.name === 'web')!;
+  const owners = '/repos/acme-example/web/contents/.github/CODEOWNERS?ref=main';
+  const tree = '/repos/acme-example/web/git/trees/main?recursive=1';
+  const languages = '/repos/acme-example/web/languages';
+
+  // Code owners: a server error, a file that is listed and then "not there", a file too large to read.
+  for (const [route, note] of [
+    [{ status: 500, body: {} }, 'code owners not read: unexpected'],
+    [{ status: 404, body: {} }, 'code owners not read: the file is listed but the tool did not return it'],
+    [{ text: 'x'.repeat(1_000_001) }, 'code owners not read: unexpected'],
+  ] as [Route, string][]) {
+    const web = await webOf({ [owners]: route });
+    assert.deepEqual([web.codeowners, web.unknown, web.notes], [null, ['codeowners'], [note]]);
+    assert.equal(web.ci.length, 1, 'the parts that were read are still reported');
+  }
+
+  // Files: every answer but 200 and the 409 of an empty repository. A 404 can mean "you may not see this"; a 301 is a renamed repository.
+  for (const [route, kind] of [[{ status: 404, body: {} }, 'not-found'], [{ status: 503, body: {} }, 'unexpected'], [{ status: 301, body: {} }, 'unexpected'], [{ body: { message: 'no tree here' } }, 'unexpected'], [{ text: 'not json' }, 'unexpected']] as [Route, string][]) {
+    const web = await webOf({ [tree]: route });
+    assert.deepEqual([web.ci, web.deploy, web.codeowners], [[], [], null], 'nothing is claimed');
+    assert.deepEqual([web.unknown, web.notes], [['files', 'codeowners'], [`files not read: ${kind}`]], 'and nothing is taken for absent');
+    assert.equal(web.primaryLanguage, 'TypeScript');
+  }
+
+  // Languages: a server error, or an answer that is not a language report.
+  for (const route of [{ status: 502, body: {} }, { body: ['TypeScript'] }] as Route[]) {
+    const web = await webOf({ [languages]: route });
+    assert.deepEqual([web.languages, web.primaryLanguage, web.unknown, web.notes], [{}, undefined, ['languages'], ['languages not read: unexpected']]);
+  }
+
+  // A truncated file list that does not show a code owners file: the file may be there unseen.
+  const cut = await webOf({ [tree]: { body: { truncated: true, tree: [{ path: 'Dockerfile', type: 'blob' }] } } });
+  assert.deepEqual([cut.deploy.map((d) => d.id), cut.codeowners, cut.unknown], [['docker'], null, ['files', 'codeowners']]);
+});
+
+test('github: a tool that cannot be reached stops the inventory; one repository that cannot be reached does not', async () => {
+  const down = (match: (url: string) => boolean): typeof fetch => {
+    const t = transport();
+    return (async (input: string | URL | Request, init?: RequestInit) => {
+      if (match(String(input))) throw new Error(`socket hang up, Bearer ${TOKEN}`);
+      return t.fetch(input, init);
+    }) as typeof fetch;
+  };
+  const one = await inventoryOrg(github({ fetch: down((u) => u.includes('/repos/acme-example/web/')) }), ORG, { now: NOW });
+  assert.deepEqual(one.repos.find((r) => r.name === 'web')!.unknown, ['languages', 'files', 'codeowners']);
+  assert.deepEqual(one.repos.filter((r) => r.unknown.length).map((r) => r.name), ['api', 'legacy-tools', 'web']);
+
+  assert.equal(NETWORK_STOP, 3);
+  const err = await inventoryOrg(github({ fetch: down((u) => u.includes('/repos/')) }), ORG).then(() => null, (e: unknown) => e as VcsError);
+  assert.ok(err instanceof VcsError);
+  assert.equal(err.kind, 'network');
+  assert.match(err.message, /could not be reached for 3 repositories in a row/);
+  assert.ok(!err.message.includes(TOKEN));
 });
 
 // ---- The tool-neutral parts
@@ -265,7 +316,11 @@ test('record: an inventory becomes Systems and Connections rows, and running it 
   const inv = await inventoryOrg(github(transport()), ORG, { now: NOW });
   const summary = await recordInventory(db, inv);
   // 1 organisation + 5 repositories + 4 CI services + 7 deploy tools.
-  assert.deepEqual(summary, { repos: 5, systems: 17, connections: 18, removed: 0 });
+  const partial = [
+    { repo: 'acme-example/api', unknown: ['files'] },
+    { repo: 'acme-example/legacy-tools', unknown: ['languages'] },
+  ];
+  assert.deepEqual(summary, { repos: 5, systems: 17, connections: 18, removed: 0, partial });
 
   const sys = await systems();
   assert.deepEqual(
@@ -287,8 +342,10 @@ test('record: an inventory becomes Systems and Connections rows, and running it 
     default_branch: 'main', visibility: 'private', archived: false, fork: false, description: 'The storefront', pushed_at: '2026-12-01T10:00:00Z',
     languages: { TypeScript: 182340, CSS: 20110, JavaScript: 4020 }, primary_language: 'TypeScript', ci: ['github-actions'], deploy: ['docker', 'vercel'],
     codeowners: { path: '.github/CODEOWNERS', rules: 3, owners: ['@acme-example/payments', '@acme-example/web-team', '@sam-example', 'docs@acme.example'] },
-    tree_truncated: false, notes: [],
+    tree_truncated: false, unknown: [], notes: [],
   });
+  const legacy = sys.find((s) => s.name === 'github:acme-example/legacy-tools')!;
+  assert.deepEqual([legacy.attrs.languages, legacy.attrs.primary_language, legacy.attrs.unknown], [null, null, ['languages']], 'languages that were never read are stored as unknown (null), not as an empty report');
   assert.deepEqual(sys.find((s) => s.name === 'ci:github-actions')!.attrs, { label: 'GitHub Actions' });
 
   const con = await connections();
@@ -348,6 +405,103 @@ test('record: a later inventory updates the rows, drops connections that no long
   assert.deepEqual(seen.map((s) => `${s.name.split('/')[1]} ${s.seen}`), ['api 2026-12-20', 'docs-site 2026-12-15', 'empty-repo 2026-12-20', 'legacy-tools 2026-12-20', 'web 2026-12-20'], 'a repository that is gone keeps its row and its old date');
 });
 
+/** Everything Discovery stored, as one comparable value (ids and dates left out). */
+const stored = async () => ({ systems: await systems(), connections: await connections() });
+/** The fixture with every read made whole, so that a first run stores a complete inventory. */
+const WHOLE: Record<string, Route> = {
+  '/repos/acme-example/legacy-tools/languages': { body: { Perl: 5000, Shell: 300 } },
+  '/repos/acme-example/api/git/trees/release%2F2026?recursive=1': { body: { ...(FIXTURE.routes['/repos/acme-example/api/git/trees/release%2F2026?recursive=1']!.body as object), truncated: false } },
+};
+const perRepo = (url: string) => url.includes('/repos/acme-example/') && !url.includes('/orgs/');
+
+test('record: a second run whose per-repository reads all fail deletes nothing and overwrites nothing', async () => {
+  // The reviewer's scenario on PR 9: the listing succeeds, then every read of a repository fails.
+  for (const [how, failing] of [
+    ['HTTP 503', (t: { fetch: typeof fetch }) => (async (input: string | URL | Request, init?: RequestInit) => (perRepo(String(input)) ? new Response('{}', { status: 503 }) : t.fetch(input, init))) as typeof fetch],
+    ['HTTP 404', (t: { fetch: typeof fetch }) => (async (input: string | URL | Request, init?: RequestInit) => (perRepo(String(input)) ? new Response('{}', { status: 404 }) : t.fetch(input, init))) as typeof fetch],
+  ] as [string, (t: { fetch: typeof fetch }) => typeof fetch][]) {
+    await fresh();
+    const first = await recordInventory(db, await inventoryOrg(github(transport(WHOLE)), ORG, { now: NOW }));
+    assert.deepEqual([first.connections, first.removed, first.partial], [18, 0, []], 'a complete first run');
+    const before = await stored();
+    assert.equal(before.connections.length, 18);
+
+    const later = new Date('2026-12-16T12:00:00.000Z');
+    const inv = await inventoryOrg(github({ fetch: failing(transport(WHOLE)) }), ORG, { now: later });
+    assert.ok(inv.repos.every((r) => r.unknown.includes('languages') && r.unknown.includes('files') && r.unknown.includes('codeowners')), how);
+    const second = await recordInventory(db, inv);
+    assert.equal(second.removed, 0, `${how}: nothing is removed on the strength of a failed read`);
+    assert.deepEqual(second.partial.map((p) => p.repo), ['api', 'docs-site', 'empty-repo', 'legacy-tools', 'web'].map((r) => `acme-example/${r}`), 'every repository is reported');
+    assert.ok(second.partial.every((p) => p.unknown.join() === 'languages,files,codeowners'));
+
+    const after = await stored();
+    assert.equal(after.connections.length, 18, `${how}: all 18 connections survive`);
+    assert.deepEqual(after.connections, before.connections.map((c) => (c.kind === 'data-feed' ? { ...c, attrs: { ...c.attrs, inventoried_at: later.toISOString() } } : c)), 'kind, target and evidence of every connection are as the first run wrote them');
+    // What the first run learned about each repository is still there: only the record of this run changed.
+    const facts = (s: SystemRow) => ({ ...s, attrs: { ...s.attrs, unknown: undefined, notes: undefined } });
+    assert.deepEqual(after.systems.map(facts), before.systems.map(facts));
+    const web = after.systems.find((s) => s.name === 'github:acme-example/web')!;
+    assert.deepEqual(web.attrs.languages, { TypeScript: 182340, CSS: 20110, JavaScript: 4020 });
+    assert.deepEqual([web.attrs.primary_language, web.attrs.ci, web.attrs.deploy, web.attrs.codeowners.rules], ['TypeScript', ['github-actions'], ['docker', 'vercel'], 3]);
+    assert.deepEqual(web.attrs.unknown, ['languages', 'files', 'codeowners'], 'the row says which parts are kept from before');
+    assert.equal(web.attrs.notes.length, 2);
+  }
+});
+
+test('record: one failed read keeps that part and still updates and prunes the parts that were read', async () => {
+  await fresh();
+  await recordInventory(db, await inventoryOrg(github(transport(WHOLE)), ORG, { now: NOW }));
+  const tree = '/repos/acme-example/web/git/trees/main?recursive=1';
+  const webNow = async () => {
+    const all = await stored();
+    return { attrs: all.systems.find((s) => s.name === 'github:acme-example/web')!.attrs, links: all.connections.filter((c) => c.system === 'github:acme-example/web').map((c) => c.name) };
+  };
+
+  // Languages fail, the file list is whole and no longer shows Vercel: languages are kept, Vercel goes.
+  let s = await recordInventory(db, await inventoryOrg(github(transport({ ...WHOLE, '/repos/acme-example/web/languages': { status: 500, body: {} }, [tree]: { body: { truncated: false, tree: [{ path: 'Dockerfile', type: 'blob' }, { path: '.github/workflows/ci.yml', type: 'blob' }] } } })), ORG, { now: NOW }));
+  assert.deepEqual([s.removed, s.partial], [1, [{ repo: 'acme-example/web', unknown: ['languages'] }]], 'a complete read that no longer shows a connection removes it');
+  let web = await webNow();
+  assert.deepEqual([web.attrs.languages, web.attrs.primary_language], [{ TypeScript: 182340, CSS: 20110, JavaScript: 4020 }, 'TypeScript']);
+  assert.deepEqual([web.attrs.deploy, web.attrs.codeowners, web.links], [['docker'], null, ['built-by:ci:github-actions', 'deployed-with:deploy:docker', 'hosted-on:github:acme-example']], 'a whole file list without a code owners file says there is none');
+
+  // The file list fails, languages are read and changed: languages are updated, connections are kept.
+  s = await recordInventory(db, await inventoryOrg(github(transport({ ...WHOLE, '/repos/acme-example/web/languages': { body: { Rust: 9 } }, [tree]: { status: 502, body: {} } })), ORG, { now: NOW }));
+  assert.deepEqual([s.removed, s.partial], [0, [{ repo: 'acme-example/web', unknown: ['files', 'codeowners'] }]]);
+  web = await webNow();
+  assert.deepEqual([web.attrs.languages, web.attrs.primary_language, web.attrs.deploy, web.links.length], [{ Rust: 9 }, 'Rust', ['docker'], 3]);
+
+  // Everything read again: the row is whole and says so.
+  s = await recordInventory(db, await inventoryOrg(github(transport(WHOLE)), ORG, { now: NOW }));
+  web = await webNow();
+  assert.deepEqual([s.partial, web.attrs.unknown, web.attrs.notes, web.attrs.deploy, web.attrs.codeowners.rules], [[], [], [], ['docker', 'vercel'], 3]);
+});
+
+test('record: a truncated file list adds what it shows and removes nothing that fell outside the cut', async () => {
+  await fresh();
+  await recordInventory(db, await inventoryOrg(github(transport(WHOLE)), ORG, { now: NOW }));
+  const before = await stored();
+  const tree = '/repos/acme-example/web/git/trees/main?recursive=1';
+  // Cut short: one workflow is still seen, the Dockerfile, vercel.json and the code owners file fell outside, and a Jenkinsfile is new.
+  const cut = { [tree]: { body: { truncated: true, tree: [{ path: '.github/workflows/ci.yml', type: 'blob' }, { path: 'Jenkinsfile', type: 'blob' }] } } };
+  const summary = await recordInventory(db, await inventoryOrg(github(transport({ ...WHOLE, ...cut })), ORG, { now: NOW }));
+  assert.deepEqual([summary.removed, summary.partial], [0, [{ repo: 'acme-example/web', unknown: ['files', 'codeowners'] }]]);
+
+  const after = await stored();
+  const links = (all: typeof after) => all.connections.filter((c) => c.system === 'github:acme-example/web');
+  assert.deepEqual(links(after).map((c) => c.name), ['built-by:ci:github-actions', 'built-by:ci:jenkins', 'deployed-with:deploy:docker', 'deployed-with:deploy:vercel', 'hosted-on:github:acme-example'], 'what was seen is added; what fell outside the cut stays');
+  assert.deepEqual(links(after).find((c) => c.target === 'ci:github-actions')!.attrs, { files: ['.github/workflows/ci.yml', '.github/workflows/deploy.yaml'], file_count: 2 }, 'the evidence of a connection that is already stored is not replaced by a partial list');
+  assert.deepEqual(links(after).find((c) => c.target === 'ci:jenkins')!.attrs, { files: ['Jenkinsfile'], file_count: 1 });
+  const web = after.systems.find((s) => s.name === 'github:acme-example/web')!;
+  assert.deepEqual([web.attrs.ci, web.attrs.deploy, web.attrs.codeowners.rules, web.attrs.tree_truncated, web.attrs.unknown], [['github-actions', 'jenkins'], ['docker', 'vercel'], 3, true, ['files', 'codeowners']]);
+  assert.deepEqual(after.connections.filter((c) => c.system !== 'github:acme-example/web'), before.connections.filter((c) => c.system !== 'github:acme-example/web'), 'the other repositories are as they were');
+
+  // The same on a database that has nothing yet: what was seen is stored, and marked incomplete.
+  await fresh();
+  await recordInventory(db, await inventoryOrg(github(transport({ ...WHOLE, ...cut })), ORG, { now: NOW }));
+  const firstTime = (await systems()).find((s) => s.name === 'github:acme-example/web')!;
+  assert.deepEqual([firstTime.attrs.ci, firstTime.attrs.deploy, firstTime.attrs.codeowners, firstTime.attrs.unknown], [['github-actions', 'jenkins'], [], null, ['files', 'codeowners']]);
+});
+
 test('record: the kind lists in the migration equal SYSTEM_KINDS and CONNECTION_KINDS, and the database enforces them', async () => {
   await fresh();
   const allowed = async (constraint: string) => {
@@ -405,7 +559,7 @@ test('a second tool: a fake implementation of the interface is inventoried and r
 
   // Both tools into one database: they share the CI and deploy systems and nothing else.
   await recordInventory(db, await inventoryOrg(github(transport()), ORG, { now: NOW }));
-  assert.deepEqual(await recordInventory(db, inv), { repos: 2, systems: 5, connections: 5, removed: 0 });
+  assert.deepEqual(await recordInventory(db, inv), { repos: 2, systems: 5, connections: 5, removed: 0, partial: [] });
   const sys = await systems();
   assert.deepEqual(sys.filter((s) => s.name.startsWith('forge:')).map((s) => [s.name, s.kind, s.source, s.url]), [
     ['forge:acme-labs', 'version-control', 'forge', null],
@@ -447,10 +601,18 @@ test('discover vcs: writes to the local database folder, prints counts only, and
   const run = (flags: Parameters<typeof discoverCommand>[1], env: NodeJS.ProcessEnv) => captured(() => discoverCommand('vcs', flags, { env, fetch: t.fetch, tools, now: NOW }));
 
   const ok = await run({ org: ORG, embedded: true, 'data-dir': dir }, { GITHUB_TOKEN: TOKEN });
-  assert.equal(ok.result, 0, ok.out);
+  assert.equal(EXIT_PARTIAL, 2);
+  assert.equal(ok.result, EXIT_PARTIAL, 'the fixture has a refused languages read and a truncated file list: written, and the exit code says partial');
   assert.match(ok.out, /inventoried 5 repositories read-only: 17 systems and 18 connections written, 0 stale connections removed/);
-  assert.match(ok.out, /2 repositories were read only in part/);
-  for (const secret of [TOKEN, 'acme', 'web', 'storefront', 'payments']) assert.ok(!ok.out.includes(secret), `the output names nothing it found (${secret})`);
+  assert.match(ok.out, /partial: 2 of 5 repositories were not read whole \(languages: 1, files \(CI and deploy configs\): 1\)/);
+  assert.match(ok.out, /nothing was deleted or overwritten/);
+  for (const secret of [TOKEN, 'acme', 'web', 'storefront', 'payments', 'legacy']) assert.ok(!ok.out.includes(secret), `the output names nothing it found (${secret})`);
+  // Asked for, the repositories are named, each with what is unknown.
+  const listed = await run({ org: ORG, embedded: true, 'data-dir': dir, 'list-partial': true }, { GITHUB_TOKEN: TOKEN });
+  assert.equal(listed.result, EXIT_PARTIAL);
+  assert.match(listed.out, /^  acme-example\/api: files \(CI and deploy configs\) unknown$/m);
+  assert.match(listed.out, /^  acme-example\/legacy-tools: languages unknown$/m);
+  assert.ok(!listed.out.includes(TOKEN));
   assert.ok(t.calls.length > 0 && t.calls.every((c) => c.method === 'GET'));
 
   // The same command with the second tool, another variable name, the same database.
@@ -496,4 +658,44 @@ test('discover vcs: refuses before any request when something is missing, and ne
   const got = await captured(() => discoverCommand('vcs', full, { env: { GITHUB_TOKEN: TOKEN }, fetch: refused.fetch }));
   assert.equal(got.result, 1);
   assert.equal(got.out, 'error: GitHub refused the token: it is wrong, expired or revoked');
+});
+
+test('discover vcs: a run with failed reads keeps the earlier rows, reports them and exits 2', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'lodestar-discovery-')), 'db');
+  const tools = { github: { make: (deps: { token: string; fetch?: typeof fetch }) => githubVcs({ ...deps, pageSize: 2 }), tokenEnv: 'GITHUB_TOKEN' } };
+  const run = (doFetch: typeof fetch, flags: Parameters<typeof discoverCommand>[1] = {}) => captured(() => discoverCommand('vcs', { org: ORG, embedded: true, 'data-dir': dir, ...flags }, { env: { GITHUB_TOKEN: TOKEN }, fetch: doFetch, tools, now: NOW }));
+  const whole = transport(WHOLE);
+  const count = async () => {
+    const kept = await openEmbedded(dir);
+    try {
+      return [(await connections(kept)).length, (await systems(kept)).find((s) => s.name === 'github:acme-example/web')!.attrs.languages];
+    } finally {
+      await kept.close();
+    }
+  };
+
+  const first = await run(whole.fetch);
+  assert.equal(first.result, 0, first.out);
+  assert.doesNotMatch(first.out, /partial/);
+  assert.deepEqual(await count(), [18, { TypeScript: 182340, CSS: 20110, JavaScript: 4020 }]);
+
+  // GitHub answers the listing and then 503 for everything else.
+  const failing = (async (input: string | URL | Request, init?: RequestInit) => (perRepo(String(input)) ? new Response('{}', { status: 503 }) : whole.fetch(input, init))) as typeof fetch;
+  const second = await run(failing, { 'list-partial': true });
+  assert.equal(second.result, EXIT_PARTIAL, second.out);
+  assert.match(second.out, /0 stale connections removed/);
+  assert.match(second.out, /partial: 5 of 5 repositories were not read whole \(languages: 5, files \(CI and deploy configs\): 5, code owners: 5\)/);
+  for (const r of ['api', 'docs-site', 'empty-repo', 'legacy-tools', 'web']) assert.ok(second.out.includes(`  acme-example/${r}: languages, files (CI and deploy configs), code owners unknown`), r);
+  assert.match(second.out, /exit 2/);
+  assert.deepEqual(await count(), [18, { TypeScript: 182340, CSS: 20110, JavaScript: 4020 }], 'the first run is intact');
+
+  // The network drops after the listing: the inventory stops, exit 1, nothing is written.
+  const dropped = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (perRepo(String(input))) throw new Error('socket hang up');
+    return whole.fetch(input, init);
+  }) as typeof fetch;
+  const third = await run(dropped);
+  assert.equal(third.result, 1);
+  assert.match(third.out, /^error: GitHub could not be reached for 3 repositories in a row/);
+  assert.deepEqual(await count(), [18, { TypeScript: 182340, CSS: 20110, JavaScript: 4020 }]);
 });

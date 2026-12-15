@@ -618,6 +618,7 @@ async function main(argv: string[]) {
       embedded: { type: 'boolean' },
       'data-dir': { type: 'string' },
       org: { type: 'string' },
+      'list-partial': { type: 'boolean' },
       tool: { type: 'string' },
       weeks: { type: 'string' },
       estimate: { type: 'string' },

@@ -16,7 +16,9 @@
  * author's knowledge of the REST API and has not been run against the live API (no real
  * organisation was inventoried while building). Treat these as assumptions until a live read works:
  * - the trees endpoint takes a branch name where it says `tree_sha`, answers 409 for a repository
- *   with no commits, and lists files as entries with `type: "blob"`;
+ *   with no commits, and lists files as entries with `type: "blob"`. Only that 409 is read as "no
+ *   files". A 404 there can also mean the token may not see the repository, so it is a failed read
+ *   (the files are unknown), like a 301 for a renamed repository and every other status;
  * - `application/vnd.github.raw+json` returns a file's bytes from the contents endpoint;
  * - a rate limit answers 429, or 403 with `x-ratelimit-remaining: 0` or a `retry-after` header;
  * - a code owners file is looked for in `.github/`, then the root, then `docs/`.
@@ -130,19 +132,23 @@ export function githubVcs(deps: VcsDeps & { pageSize?: number }): VersionControl
     async languages(repo) {
       const what = 'reading languages';
       const body = record(await json(await get(`${base(repo)}/languages`, what), what));
+      // Anything but an object is not an answer: unknown, never "no languages".
+      if (!body) throw new VcsError('unexpected', `GitHub sent something that is not a language report (${what})`);
       const out: Record<string, number> = {};
-      for (const [name, bytes] of Object.entries(body ?? {})) if (typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0) out[name] = bytes;
+      for (const [name, bytes] of Object.entries(body)) if (typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0) out[name] = bytes;
       return out;
     },
 
     async tree(repo): Promise<VcsTree> {
       if (!repo.defaultBranch) return { paths: [], truncated: false };
       const what = 'listing files';
-      // 409: the repository has no commits. 404: the default branch is not there (also an empty repository).
-      const res = await get(`${base(repo)}/git/trees/${segment(repo.defaultBranch)}?recursive=1`, what, { allow: [404, 409] });
+      // 409: GitHub says the repository has no commits, the one answer that means "no files". A 404
+      // is not allowed here: it also covers "the token cannot see this", so it throws (unknown).
+      const res = await get(`${base(repo)}/git/trees/${segment(repo.defaultBranch)}?recursive=1`, what, { allow: [409] });
       if (res.status !== 200) return { paths: [], truncated: false };
       const body = record(await json(res, what));
-      const paths = (Array.isArray(body?.tree) ? body.tree : [])
+      if (!Array.isArray(body?.tree)) throw new VcsError('unexpected', `GitHub sent something that is not a file list (${what})`);
+      const paths = body.tree
         .map(record)
         .filter((e) => e?.type === 'blob')
         .map((e) => text(e!.path))
@@ -155,7 +161,9 @@ export function githubVcs(deps: VcsDeps & { pageSize?: number }): VersionControl
       const res = await get(`${base(repo)}/contents/${path.split('/').map(segment).join('/')}${ref}`, 'reading a file', { accept: RAW_TYPE, allow: [404] });
       if (res.status === 404) return null;
       const body = await res.text();
-      return body.length > MAX_FILE_BYTES ? null : body;
+      // Too large to read is not "not there": the caller must not take it for an absent file.
+      if (body.length > MAX_FILE_BYTES) throw new VcsError('unexpected', 'a file on GitHub is too large to read (reading a file)');
+      return body;
     },
   };
 }

@@ -3,14 +3,20 @@ import { migrate } from '../db/migrate.ts';
 import { inventoryOrg } from './inventory.ts';
 import { recordInventory } from './record.ts';
 import { VCS_TOOLS, type VcsTool } from './tools.ts';
-import { VcsError } from './vcs.ts';
+import { FACETS, VcsError } from './vcs.ts';
+
+/** Exit codes: 0 everything was read and written; 1 nothing was written; 2 written, but some parts were not read. */
+export const EXIT_PARTIAL = 2;
 
 export const DISCOVER_HELP = `Discovery (docs/discovery.md): read-only feeds that write Systems and Connections to the local database
-  discover vcs --org NAME --embedded --data-dir DIR [--tool github] [--token-env NAME]
+  discover vcs --org NAME --embedded --data-dir DIR [--tool github] [--token-env NAME] [--list-partial]
                                    Inventory an organisation's repositories (languages, CI, code owners, deploy configs).
                                    Only reads. The token is taken from the environment (GITHUB_TOKEN, or the variable
                                    --token-env names) and is never stored or printed. Results go to the embedded
-                                   database in DIR and nowhere else; the command prints counts only`;
+                                   database in DIR and nowhere else; the command prints counts only.
+                                   Exit 0: all read and written. Exit 1: failed, nothing written. Exit 2: written, but
+                                   some reads failed or were cut short; for those parts the rows stored before are
+                                   kept untouched, nothing is deleted. --list-partial names those repositories`;
 
 export interface DiscoverFlags {
   org?: string;
@@ -18,6 +24,8 @@ export interface DiscoverFlags {
   embedded?: boolean;
   'data-dir'?: string;
   'token-env'?: string;
+  /** Name the repositories that were read only in part. Off by default: the output then holds counts only. */
+  'list-partial'?: boolean;
 }
 
 export interface DiscoverDeps {
@@ -30,14 +38,14 @@ export interface DiscoverDeps {
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** Returns the exit code. Prints counts, never the names of what it found. */
+/** Returns the exit code (0, 1 or `EXIT_PARTIAL`). Prints counts, never the names of what it found, unless `--list-partial` asks. */
 export async function discoverCommand(sub: string | undefined, flags: DiscoverFlags, deps: DiscoverDeps = {}): Promise<number> {
   const fail = (message: string): number => {
     console.error(`error: ${message}`);
     return 1;
   };
   if (sub !== 'vcs') {
-    console.error('usage: lodestar discover vcs --org NAME --embedded --data-dir DIR [--tool github] [--token-env NAME]');
+    console.error('usage: lodestar discover vcs --org NAME --embedded --data-dir DIR [--tool github] [--token-env NAME] [--list-partial]');
     return 1;
   }
   const tools = deps.tools ?? VCS_TOOLS;
@@ -62,21 +70,28 @@ export async function discoverCommand(sub: string | undefined, flags: DiscoverFl
     return fail(e instanceof VcsError ? e.message : 'the inventory failed');
   }
 
+  // A database error can repeat a row's values (inventory data), so its own text is never printed.
   let db;
   try {
     db = await openEmbedded(flags['data-dir']);
-  } catch (e) {
-    return fail((e as Error).message);
+  } catch {
+    return fail('the local database could not be opened: check that --data-dir is a folder this command may write to');
   }
   try {
     await migrate(db);
     const s = await recordInventory(db, inventory);
-    const noted = inventory.repos.filter((r) => r.notes.length).length;
     console.log(`inventoried ${s.repos} repositories read-only: ${s.systems} systems and ${s.connections} connections written, ${s.removed} stale connections removed`);
-    if (noted) console.log(`${noted} repositories were read only in part: see attrs->'notes' on their rows in systems`);
-    return 0;
-  } catch (e) {
-    return fail((e as Error).message);
+    if (!s.partial.length) return 0;
+    const label = { languages: 'languages', files: 'files (CI and deploy configs)', codeowners: 'code owners' } as const;
+    const counts = FACETS.map((f) => [f, s.partial.filter((p) => p.unknown.includes(f)).length] as const).filter(([, n]) => n > 0);
+    console.error(`partial: ${s.partial.length} of ${s.repos} repositories were not read whole (${counts.map(([f, n]) => `${label[f]}: ${n}`).join(', ')})`);
+    console.error("for those parts nothing was deleted or overwritten: what was stored before is kept. See attrs->'unknown' and attrs->'notes' on their rows in systems");
+    if (flags['list-partial']) for (const p of s.partial) console.error(`  ${p.repo}: ${p.unknown.map((f) => label[f]).join(', ')} unknown`);
+    else console.error('run again with --list-partial to name them');
+    console.error(`exit ${EXIT_PARTIAL}: run again to complete the inventory`);
+    return EXIT_PARTIAL;
+  } catch {
+    return fail('writing to the local database failed: nothing was written (one transaction)');
   } finally {
     await db.close();
   }

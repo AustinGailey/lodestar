@@ -8,12 +8,14 @@
  * - one `ci` or `deploy` system per CI service or deploy tool found, shared by every repository
  *   that uses it, with a `built-by` or `deployed-with` connection from each of those repositories.
  *
- * Running it again updates the same rows. A repository's connections that the new inventory no
- * longer shows are removed; a repository that is gone from the tool keeps its row with an old
- * `last_seen_at`. Everything is written in one transaction.
+ * Running it again updates the same rows, in one transaction. Unknown is not empty: for a part of a
+ * repository that was not read this time (`RepoInventory.unknown`), what was stored before stays as
+ * it is. Nothing of it is deleted or overwritten; only what was positively seen is added. A
+ * connection is removed only when the repository's file list was read whole and no longer shows
+ * it. A repository that is gone from the tool keeps its row with an old `last_seen_at`.
  */
 import type { Db } from '../db/engine.ts';
-import type { ConnectionKind, Detected, OrgInventory, SystemKind } from './vcs.ts';
+import type { ConnectionKind, Detected, Facet, OrgInventory, SystemKind } from './vcs.ts';
 
 export interface RecordSummary {
   repos: number;
@@ -21,8 +23,10 @@ export interface RecordSummary {
   systems: number;
   /** Connections written (inserted or updated). */
   connections: number;
-  /** Connections of inventoried repositories that were removed because they no longer hold. */
+  /** Connections removed because a complete read of the repository's files no longer shows them. */
   removed: number;
+  /** The repositories with a part that was not read this time, and which parts. What was stored before for those parts was kept. */
+  partial: { repo: string; unknown: Facet[] }[];
 }
 
 interface SystemRow {
@@ -41,7 +45,7 @@ export const systemName = {
 };
 
 export async function recordInventory(db: Db, inv: OrgInventory): Promise<RecordSummary> {
-  const summary: RecordSummary = { repos: inv.repos.length, systems: 0, connections: 0, removed: 0 };
+  const summary: RecordSummary = { repos: inv.repos.length, systems: 0, connections: 0, removed: 0, partial: [] };
   await db.transaction(async (tx) => {
     const system = async (row: SystemRow, keepAttrs = false): Promise<string> => {
       const { rows } = await tx.query<{ id: string }>(
@@ -55,13 +59,18 @@ export async function recordInventory(db: Db, inv: OrgInventory): Promise<Record
       summary.systems++;
       return rows[0]!.id;
     };
-    const connection = async (systemId: string, name: string, kind: ConnectionKind, targetId: string | null, attrs: Record<string, unknown>): Promise<void> => {
+    /** `addOnly`: a connection that is already there keeps its kind, target and attrs; only its date moves. */
+    const connection = async (systemId: string, name: string, kind: ConnectionKind, targetId: string | null, attrs: Record<string, unknown>, addOnly = false): Promise<void> => {
       await tx.query(
         `INSERT INTO connections (system_id, name, kind, target_system_id, source, attrs, last_seen_at)
          VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
-         ON CONFLICT (system_id, name) DO UPDATE SET kind = EXCLUDED.kind, target_system_id = EXCLUDED.target_system_id, source = EXCLUDED.source,
-           attrs = EXCLUDED.attrs, last_seen_at = EXCLUDED.last_seen_at, updated_at = now()`,
-        [systemId, name, kind, targetId, inv.tool, JSON.stringify(attrs), inv.at],
+         ON CONFLICT (system_id, name) DO UPDATE SET
+           kind = CASE WHEN $8 THEN connections.kind ELSE EXCLUDED.kind END,
+           target_system_id = CASE WHEN $8 THEN connections.target_system_id ELSE EXCLUDED.target_system_id END,
+           source = CASE WHEN $8 THEN connections.source ELSE EXCLUDED.source END,
+           attrs = CASE WHEN $8 THEN connections.attrs ELSE EXCLUDED.attrs END,
+           last_seen_at = EXCLUDED.last_seen_at, updated_at = now()`,
+        [systemId, name, kind, targetId, inv.tool, JSON.stringify(attrs), inv.at, addOnly],
       );
       summary.connections++;
     };
@@ -83,8 +92,19 @@ export async function recordInventory(db: Db, inv: OrgInventory): Promise<Record
     };
 
     for (const repo of inv.repos) {
+      const name = systemName.repo(inv.tool, repo.fullName);
+      const unknown = new Set<Facet>(repo.unknown);
+      if (unknown.size) summary.partial.push({ repo: repo.fullName, unknown: [...repo.unknown] });
+      // What is stored now. For a part that was not read this time it is the truth we keep.
+      const stored = unknown.size ? ((await tx.query<{ attrs: Record<string, unknown> }>('SELECT attrs FROM systems WHERE name = $1', [name])).rows[0]?.attrs ?? {}) : {};
+      const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+      /** Complete file list: exactly what was found. Otherwise: what was stored, plus what was positively seen. */
+      const found = (key: 'ci' | 'deploy'): string[] => {
+        const seen = repo[key].map((d) => d.id);
+        return unknown.has('files') ? [...new Set([...ids(stored[key]), ...seen])] : seen;
+      };
       const repoId = await system({
-        name: systemName.repo(inv.tool, repo.fullName),
+        name,
         kind: 'repository',
         externalId: repo.fullName,
         url: repo.url,
@@ -95,29 +115,37 @@ export async function recordInventory(db: Db, inv: OrgInventory): Promise<Record
           fork: repo.fork,
           description: repo.description ?? null,
           pushed_at: repo.pushedAt ?? null,
-          languages: repo.languages,
-          primary_language: repo.primaryLanguage ?? null,
-          ci: repo.ci.map((d) => d.id),
-          deploy: repo.deploy.map((d) => d.id),
-          codeowners: repo.codeowners,
+          // Never read: null (unknown), not an empty report.
+          languages: unknown.has('languages') ? (stored.languages ?? null) : repo.languages,
+          primary_language: unknown.has('languages') ? (stored.primary_language ?? null) : (repo.primaryLanguage ?? null),
+          ci: found('ci'),
+          deploy: found('deploy'),
+          codeowners: unknown.has('codeowners') ? (stored.codeowners ?? null) : repo.codeowners,
           tree_truncated: repo.treeTruncated,
+          // The parts above that are kept from an earlier run (or never read), and why.
+          unknown: repo.unknown,
           notes: repo.notes,
         },
       });
       const kept: string[] = [];
-      const link = async (name: string, kind: ConnectionKind, targetId: string, attrs: Record<string, unknown>) => {
-        await connection(repoId, name, kind, targetId, attrs);
-        kept.push(name);
+      const link = async (linkName: string, kind: ConnectionKind, targetId: string, attrs: Record<string, unknown>, addOnly = false) => {
+        await connection(repoId, linkName, kind, targetId, attrs, addOnly);
+        kept.push(linkName);
       };
       await link(`hosted-on:${orgName}`, 'hosted-on', orgId, {});
+      // With an incomplete file list a finding is still a fact (the file is there), so it is added,
+      // but its evidence may be partial: a connection that is already stored is not rewritten.
+      const partialFiles = unknown.has('files');
       for (const d of repo.ci) {
         const target = await sharedSystem('ci', d);
-        await link(`built-by:${target.name}`, 'built-by', target.id, { files: d.files, file_count: d.fileCount });
+        await link(`built-by:${target.name}`, 'built-by', target.id, { files: d.files, file_count: d.fileCount }, partialFiles);
       }
       for (const d of repo.deploy) {
         const target = await sharedSystem('deploy', d);
-        await link(`deployed-with:${target.name}`, 'deployed-with', target.id, { files: d.files, file_count: d.fileCount });
+        await link(`deployed-with:${target.name}`, 'deployed-with', target.id, { files: d.files, file_count: d.fileCount }, partialFiles);
       }
+      // Only a complete file list can say a connection no longer holds.
+      if (partialFiles) continue;
       const gone = await tx.query<{ id: string }>('DELETE FROM connections WHERE system_id = $1 AND source = $2 AND NOT (name = ANY($3::text[])) RETURNING id', [repoId, inv.tool, kept]);
       summary.removed += gone.rows.length;
     }

@@ -32,4 +32,5 @@ actuals:
     0003, decision 0017). `lodestar discover vcs` writes to the local embedded database and prints counts only.
     Tests use a synthetic fixture through an injected transport and a second, made-up tool. Not run against a real
     organisation, and GitHub's documentation could not be reached from the build session: the unchecked API
-    assumptions are listed in src/discovery/github.ts. Follow-up: OPP-0074."
+    assumptions are listed in src/discovery/github.ts. Follow-up: OPP-0074. After review: a read that fails or is
+    cut short is unknown, never empty; stored rows for that part are kept, the run reports it and exits 2."

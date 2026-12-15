@@ -24,8 +24,17 @@ npx lodestar discover vcs --org NAME --embedded --data-dir .lodestar/db
 | `--embedded --data-dir DIR` | Required. Results go to the embedded Postgres in that local folder and nowhere else (`.lodestar/` is ignored by git) |
 | `--tool github` | Which tool. `github` is the default and, today, the only one |
 | `--token-env NAME` | The environment variable that holds the token, when it is not `GITHUB_TOKEN`. A name, never a value |
+| `--list-partial` | Name the repositories that were not read whole (see below). Without it the output holds counts only |
 
-The command prints counts only. What it found is in the database, not in the repo, not on the bus
+| Exit code | Meaning |
+|---|---|
+| `0` | Every repository was read whole and written |
+| `1` | It failed and nothing was written |
+| `2` | Partial: written, but some reads failed or were cut short. Nothing stored before was lost. Run it again |
+
+A scheduled job should treat `2` as "run again", not as success.
+
+The command prints counts only (unless `--list-partial` asks for names). What it found is in the database, not in the repo, not on the bus
 and not in the output. **It has not yet been run against a real organisation**: it was built and
 tested on a synthetic fixture, and the assumptions about the GitHub API that could not be checked
 are listed at the top of `src/discovery/github.ts` (OPP-0074 is the first live run).
@@ -40,9 +49,35 @@ are listed at the top of `src/discovery/github.ts` (OPP-0074 is the first live r
 | Deploy configs | File paths: Dockerfile, Docker Compose, Helm, Kustomize, Terraform, Pulumi, Serverless Framework, Vercel, Netlify, Fly.io, Render, Procfile, Cloudflare Workers, Firebase |
 | Code owners | The file where the tool looks for it: its path, how many rules, the distinct owners |
 
-A read that fails for one repository (for example, the token may not read its languages) is noted
-on that repository and the inventory goes on. A refused token or a rate limit stops it, and nothing
-is written.
+## Unknown is not empty
+
+After the repository list, each repository is read in three parts: languages, files (CI and deploy
+configs come from the file list) and code owners. A part is **unknown** when its read failed (a
+network error, a server error, a refused read, an answer that is not understood, a renamed
+repository) or when the tool cut the file list short. An unknown part is never treated as "there is
+nothing":
+
+```mermaid
+flowchart TD
+  R["Read one part of one repository"] --> Q{"Complete answer?"}
+  Q -- "yes" --> W["Write what it says<br/>remove what it no longer shows"]
+  Q -- "no: failed or cut short" --> K["Keep the stored rows untouched<br/>add only what was positively seen"]
+  K --> P["Report the repository<br/>exit 2"]
+```
+
+| The part | When it is unknown, in the database |
+|---|---|
+| Languages | The stored `languages` and `primary_language` stay (`null` if never read) |
+| Files | No connection is removed and none is rewritten. A CI service or deploy tool that was seen in a cut-short list is added. Stored `ci` and `deploy` stay, plus what was seen |
+| Code owners | The stored `codeowners` stays |
+
+The repository's row says which parts are kept from an earlier run in `attrs->'unknown'`, with the
+reasons in `attrs->'notes'`. The command reports how many repositories were partial, per part, and
+exits `2`. A connection is removed only when the file list was read whole and no longer shows it.
+
+Three things stop the inventory before anything is written (exit `1`): a failed repository list, a
+refused token or a rate limit at any point, and a tool that cannot be reached for three repositories
+in a row.
 
 ## What it writes
 
@@ -55,8 +90,10 @@ is written.
 | Each CI service or deploy tool found (`ci:github-actions`, `deploy:docker`), one row however many repositories use it | `systems` | `ci`, `deploy` |
 | Repository to each of those, with the files that show it | `connections` | `built-by`, `deployed-with` |
 
-Running it again updates the same rows in one transaction. A repository's connection that no longer
-holds is removed. A repository that is gone from the tool keeps its row with an old `last_seen_at`.
+Running it again updates the same rows in one transaction. A repository's connection is removed only
+when its file list was read whole and no longer shows it; rows from an earlier run are otherwise
+kept ([unknown is not empty](#unknown-is-not-empty)). A repository that is gone from the tool keeps
+its row with an old `last_seen_at`.
 
 ## Read-only, and how that is kept
 
@@ -65,7 +102,7 @@ holds is removed. A repository that is gone from the tool keeps its row with an 
   redirects. A test hands it a recording transport and asserts that every request, on every path
   including the failures, is a `GET` without a body.
 - The token comes from the environment. It is sent as a header and is not written to the database,
-  the output or an error. Errors never repeat what the tool answered.
+  the output or an error. Errors never repeat what the tool or the database answered.
 - Tests use a synthetic fixture through an injected transport: no network, no token, no real
   organisation. Keep it that way, and keep made-up names in fixtures (`docs/privacy.md`).
 

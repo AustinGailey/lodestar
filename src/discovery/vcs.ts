@@ -44,8 +44,8 @@ export interface VcsTree {
 
 /**
  * Why a read failed, in terms every tool shares. The message never carries a credential or a
- * response body. `auth` and `rate-limit` stop an inventory; the others are noted on the repository
- * they concern and the inventory goes on.
+ * response body. `auth` and `rate-limit` stop an inventory; the others make the part they concern
+ * unknown for that repository (`RepoInventory.unknown`) and the inventory goes on.
  */
 export type VcsErrorKind = 'auth' | 'rate-limit' | 'forbidden' | 'not-found' | 'network' | 'unexpected';
 
@@ -68,11 +68,18 @@ export interface VersionControl {
   readonly codeownersPaths: readonly string[];
   /** Every repository of the organisation that the credential can see. */
   listRepos(org: string): Promise<VcsRepo[]>;
+  /**
+   * A read answers only what the tool positively said. "Nothing" (no languages, no files, no such
+   * file) is returned only when the tool said so on a complete answer; anything else (a failure, an
+   * answer that is not understood, an answer that may mean "you may not see this") throws a
+   * `VcsError`. Discovery deletes what it stored before on the strength of an empty answer, so an
+   * implementation must never turn a failed read into an empty one.
+   */
   /** Language name to size in bytes. Empty when the tool reports none. */
   languages(repo: VcsRepo): Promise<Record<string, number>>;
-  /** File paths on the default branch. Empty for a repository with no commits. */
+  /** File paths on the default branch. Empty for a repository with no commits. `truncated` when the list is not whole. */
   tree(repo: VcsRepo): Promise<VcsTree>;
-  /** A text file on the default branch, or null when it is not there. */
+  /** A text file on the default branch, or null when the tool says it is not there. */
   readFile(repo: VcsRepo, path: string): Promise<string | null>;
 }
 
@@ -105,7 +112,20 @@ export interface CodeownersFound {
   owners: string[];
 }
 
+/**
+ * The parts of a repository's inventory that are read one by one after the listing. `files` is the
+ * file list, which CI and deploy findings come from.
+ */
+export const FACETS = ['languages', 'files', 'codeowners'] as const;
+export type Facet = (typeof FACETS)[number];
+
 export interface RepoInventory extends VcsRepo {
+  /**
+   * The parts that are not known this time: the read failed, or the file list was cut short.
+   * Unknown is not empty. For an unknown part the fields below hold only what was positively seen
+   * (possibly nothing), and the writer leaves what it stored before in place.
+   */
+  unknown: Facet[];
   languages: Record<string, number>;
   /** The language with the most bytes. */
   primaryLanguage?: string;
@@ -114,7 +134,7 @@ export interface RepoInventory extends VcsRepo {
   /** Null when the repository has no code owners file where the tool looks for one. */
   codeowners: CodeownersFound | null;
   treeTruncated: boolean;
-  /** What could not be read for this repository, in plain words. Empty when everything was read. */
+  /** Why each unknown part is unknown, in plain words. Empty when everything was read. */
   notes: string[];
 }
 
