@@ -55,7 +55,8 @@ the reported trigger, the click trail as chain, the reporter's words as the expe
 holder), runs the checks of the release-critical journeys, refuses (exit 2, recorded) if any is red or never ran,
 otherwise runs the publish command, or prints `GO <token>` for a publish that happens outside the process and waits
 for `--done <token>`. Either way it records the version and a changelog line. A crash mid-gate always frees the lock.
-After a publish command that exited 0 it runs the **verify** command (`--verify`, or app.json `release.verify`), up
+Once the release went out (the publish command exited 0, or the caller says so with `--done`) one function,
+`gate.finish`, runs the **verify** command (`--verify`, or app.json `release.verify`), up
 to `--verify-attempts` times, `--verify-wait` seconds apart. Verify passes → `published`, exit 0. Verify keeps failing
 → it runs the **rollback** command (`--rollback`, or `release.rollback`): exit 0 → `rolled-back`, exit 3; non-zero →
 `rollback-failed`, exit 4; none configured → `verify-failed`, exit 4. Each verdict lands in `releases` and the changelog
@@ -65,8 +66,17 @@ does not clear the item). The verify settings are checked before the lock is tak
 command, `--verify-attempts` below 1 or a `--verify-wait` that is negative or not finite is a usage error (exit 1) and
 nothing is published. A publish command that cannot start is `publish-failed`, exit 127. An exception or an interrupt
 after the publish exited 0 still records `verify-failed` (or `rollback-failed` once the rollback had started) with the
-error, before the lock is released. The `GO <token>` / `--done` path does not verify: the publish happened outside the
-process, so its check does too, and the gate prints a warning when a verify or rollback command is configured.
+error, before the lock is released. `--done <token>` is accepted only for a lock that printed `GO` (`stage: go`), needs
+the app to load, takes `locks/<app>.<token>.finishing` so two calls cannot both verify, and never executes a command
+read back from the lock file: a verify or rollback given as a flag on the first call has to be repeated.
+**Timeouts**: the publish, verify and rollback commands each run in their own session with a limit
+(`--publish-timeout` 3600 s, `--verify-timeout` 600 s per attempt, `--rollback-timeout` 900 s, or app.json
+`release.timeouts`). Over the limit the process group gets SIGTERM, then SIGKILL 5 s later, and the command counts
+as failed: `publish-failed` (exit 124), a failed verify attempt, `rollback-failed`. **Signals**: SIGTERM and SIGHUP
+set a flag and pass SIGTERM to the running command's group; once the release went out the gate records the verdict,
+frees the lock, ends the command and exits 128 + the signal number. Version, note and holder reach the commands only
+as environment variables, and every line the gate writes for people is one line without control characters
+(decision 0026).
 `LODESTAR_CANDIDATE=<dir>` makes the adapters judge a candidate copy instead of the working copy. An owner file
 `$LODESTAR_HOME/locks/<app>.owner.json` makes one named session the only publisher.
 
