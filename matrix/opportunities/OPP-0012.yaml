@@ -24,6 +24,7 @@ acceptance:
 actuals:
   effort: 8
   completed_at: 2026-12-15
+  pr: https://github.com/AustinGailey/lodestar/pull/6
   notes: "`lodestar dispatch` behind a Launcher seam (docs/dispatch.md, decision 0013). Ships off:
     max_agents is 0 and no launch command is configured, so nothing launches until a human opts in.
     The session runtime is OPP-0017; a scheduler is OPP-0071."
