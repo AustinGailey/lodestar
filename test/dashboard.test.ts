@@ -677,3 +677,31 @@ test('dashboard charts: a cut bar is labelled at any number of weeks', () => {
   assert.ok(chart.includes('>400</text>'), 'the cut bar carries its value');
   assert.ok(!chart.includes('>3</text>'), 'past 12 weeks the ordinary weeks stay unlabelled');
 });
+
+test('dashboard charts: past 12 weeks, cut-bar labels never print over each other, and the axis never cuts every bar', () => {
+  const chart = (points: number[]) => {
+    const buckets = points.map((p, i) => ({ from: `2026-01-${String((i % 28) + 1).padStart(2, '0')}`, items: p ? 1 : 0, points: p }));
+    const total = points.reduce((a, b) => a + b, 0);
+    return velocitySvg({ weeks: points.length, pointsPerWeek: total / points.length, points: total, items: points.filter(Boolean).length, buckets }).markup;
+  };
+  const labels = (markup: string) => [...markup.matchAll(/<text class="val" x="([\d.]+)%"[^>]*>(\d+)<\/text>/g)].map((m) => ({ x: Number(m[1]), value: Number(m[2]) }));
+  const apart = (ls: { x: number }[]) => ls.every((a, i) => ls.every((b, j) => i === j || Math.abs(a.x - b.x) >= 18));
+  // Adjacent tall weeks at 26: the taller one is labelled, the other is left to the table.
+  const adjacent = Array.from({ length: 26 }, (_, i) => (i === 10 ? 300 : i === 11 ? 400 : 3));
+  const a = labels(chart(adjacent));
+  assert.deepEqual(a.map((l) => l.value), [400]);
+  assert.ok(chart(adjacent).includes('the tallest has its value written above'));
+  // 13 tall weeks in a row out of 104: a few labels, none on top of another.
+  const run = Array.from({ length: 104 }, (_, i) => (i >= 40 && i < 53 ? 200 + i : 2));
+  const r = labels(chart(run));
+  assert.ok(r.length >= 1 && r.length < 13 && apart(r), JSON.stringify(r));
+  // Far-apart tall weeks are all labelled.
+  const far = Array.from({ length: 52 }, (_, i) => (i === 5 ? 300 : i === 45 ? 400 : 3));
+  assert.deepEqual(labels(chart(far)).map((l) => l.value).sort(), [300, 400]);
+  assert.ok(chart(far).includes('with the value written above'));
+  // A long, mostly empty span: the smallest week that has points is still a whole bar.
+  assert.equal(velocityCap([...Array(100).fill(0), 13, 24, 189, 0], 226 / 104), 13);
+  const sparse = chart([...Array(100).fill(0), 13, 24, 189, 0]);
+  assert.ok(count(sparse, /<svg class="brk" aria-hidden="true"/g) < count(sparse, /<rect class="bar"/g), 'not every bar is cut');
+  assert.ok(apart(labels(sparse)));
+});
