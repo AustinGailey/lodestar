@@ -88,6 +88,8 @@ Decisions that should outlive the conversation get written to `docs/decisions/` 
 ## Environment
 `LODESTAR_AGENT` / `LODESTAR_ROLE` override the identity in `.lodestar/agent.json`
 (useful for scripted agents). `LODESTAR_BUS_BRANCH` and `LODESTAR_REMOTE` override the defaults.
+`LODESTAR_INDEX` names the portfolio index, which lets an item depend on an item in another repo
+(`depends_on: [beta/OPP-0003]`, [docs/portfolio.md](portfolio.md)); the bus itself stays per repo.
 
 ## Review gate
 A PR may merge only when an agent **other than its author** has recorded `approve` for the PR's

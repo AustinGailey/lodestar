@@ -257,6 +257,38 @@ test('AC1+AC2: a review request and a plan request each get a reviewer in one pa
   assert.match(second.reviewers!.plan.waiting.map((w) => w.reason).join(' '), /already starting on it/);
 });
 
+test('project-qualified ids: a claim or request on `project/OPP-NNNN` gets no reviewer and never matches the local item', async () => {
+  const { a, d } = scene();
+  const QUALIFIED = `other/${OPP}`;
+  const stranger: Agent = { id: 'builder-q', role: 'builder' };
+  // By hand (the CLI refuses it): a claim, a plan and a review request that name another project's item.
+  claim(a, stranger, QUALIFIED, 'opp/q');
+  post(a, stranger, { to: ['reviewer', 'human'], kind: 'decision-request', opp: QUALIFIED, body: 'plan' });
+  requestReview(a, stranger, { pr: 8, branch: 'opp/q', opp: QUALIFIED });
+
+  const none = new StubLauncher();
+  const first = await pass(d, none, any());
+  assert.equal(none.requests.length, 0, 'an item of another project is not reviewed from here');
+  assert.deepEqual(first.reviewers!.plan.launches, []);
+  assert.deepEqual(fetchBus(d).list(ISSUED_DIR), []);
+
+  // The local item with the same number is matched on its own id, exactly.
+  const plan = askPlan(a);
+  const stub = new StubLauncher();
+  await pass(d, stub, any());
+  assert.deepEqual(stub.requests.map((q) => q.env.LODESTAR_DISPATCH_REVIEW), [`plan-${OPP}`]);
+  const view = fetchBus(d);
+  const local = planTarget(view, listMessages(view), OPP, author.id)!;
+  assert.deepEqual([local.opp, local.request, local.authors], [OPP, plan.id, [author.id]]);
+  const rec = view.readJson<Issuance>(issuancePath(local, stub.requests[0]!.agentId))!;
+  assert.deepEqual(rec.for, { opp: OPP, request: plan.id });
+  // A record for the local plan never counts for the qualified reference, nor the other way round.
+  const foreign: Target = { kind: 'plan', opp: QUALIFIED, request: plan.id, authors: [stranger.id] };
+  assert.notEqual(issuancePath(foreign, rec.reviewer), issuancePath(local, rec.reviewer));
+  assert.deepEqual(issuedFor(view, foreign, any()).valid, []);
+  assert.deepEqual(issuedFor(view, local, any()).valid.map((r) => r.reviewer), [rec.reviewer]);
+});
+
 test('reviewer launches keep every dispatch opt-in: off, not listed, capped, and the daily ceiling', async () => {
   const { a, d } = scene();
   askPlan(a);

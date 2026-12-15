@@ -24,6 +24,7 @@ import { currentPolicy } from '../autonomy/policy.ts';
 import type { ReviewSettings } from '../review/config.ts';
 import { issueIndex, issuedFor, newIssuance, planTarget, prTarget, recordsFor, targetKey, targetLabel, type Issuance, type Target } from '../review/issue.ts';
 import { listReviews, readRequest, type Review } from '../review/review.ts';
+import { OPP_ID } from '../matrix/schema.ts';
 import { humansOf } from '../warroom/settings.ts';
 import type { DispatchConfig } from './config.ts';
 import type { Launcher, LaunchRequest } from './launcher.ts';
@@ -66,7 +67,9 @@ export interface ReviewerResult {
 /** Requests a reviewer could be started for: open review requests and unanswered plans of live claims. */
 export function openTargets(view: BusView, messages: Message[], ctx: ReviewerContext, planAuto: boolean): Target[] {
   const out: Target[] = [];
-  const claims = listClaims(view).filter((c) => !isStale(c, ctx.now) && !ctx.closed.has(c.opp));
+  // Only this repo's own items (`OPP-NNNN`). A project-qualified reference (`project/OPP-NNNN`, decision 0021)
+  // names an item in another project: it is a dependency, never a claim or a review target here.
+  const claims = listClaims(view).filter((c) => OPP_ID.test(c.opp) && !isStale(c, ctx.now) && !ctx.closed.has(c.opp));
   const holder = new Map(claims.map((c) => [c.opp, c.agent]));
   for (const path of view.list('reviews').filter((p) => p.endsWith('/request.json'))) {
     const pr = Number(/pr-(\d+)\/request\.json$/.exec(path)?.[1]);

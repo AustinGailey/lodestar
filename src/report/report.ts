@@ -346,6 +346,33 @@ function spendLines(s: Spend, shipped: number): string[] {
 
 const list = <T>(items: T[], line: (t: T) => string, empty: string) => (items.length ? items.map((i) => `- ${line(i)}`).join('\n') : `- ${empty}`);
 
+/** Warnings that are fixed text plus a count or a bus directory: they can carry nothing of where a project lives. */
+const PLAIN_WARNINGS = [
+  /^matrix has \d+ invalid file\(s\); run `lodestar validate`$/,
+  /^\d+ malformed record\(s\) under [a-z-]+\/ skipped$/,
+  /^review records for PR #\d+ are malformed; skipped$/,
+  /^\d+ spend record\(s\) on the bus cannot be read and are not counted$/,
+];
+
+/**
+ * The warnings of a project that came from the portfolio index (decision 0021). A read that fails
+ * quotes what it tried to read: a git error names the remote URL, a file error the path. So nothing
+ * of the original text survives unless the whole warning matches a fixed form; every other warning
+ * becomes a status with no detail. The report then says that something is wrong, never where the
+ * project lives.
+ */
+export function indexSafeWarnings(warnings: string[]): string[] {
+  const safe = warnings.map((w) => {
+    const line = w.split('\n')[0]!.trim();
+    if (PLAIN_WARNINGS.some((re) => re.test(line))) return line;
+    if (line.startsWith('bus unreachable')) return 'bus unreachable';
+    if (line.startsWith('could not list open PRs')) return 'open PRs could not be listed';
+    if (line.startsWith('reliability platform unavailable')) return 'reliability platform unavailable';
+    return 'a setting or record could not be read';
+  });
+  return [...new Set(safe)];
+}
+
 /** Markdown, written to be read on a phone: what shipped, what needs you, then the rest. */
 export function renderReport(reports: RepoReport[], { days = 1 } = {}): string {
   const title = days >= 7 ? `Weekly report (last ${days} days)` : days === 1 ? 'Morning log (last 24 hours)' : `Report (last ${days} days)`;

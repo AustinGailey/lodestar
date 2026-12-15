@@ -16,6 +16,7 @@ import type { Message } from '../bus/messages.ts';
 import { pickupVerdict, type SpendStatus } from '../bus/spend.ts';
 import { workVerdict, type Policy } from '../autonomy/policy.ts';
 import type { Heading } from '../matrix/heading.ts';
+import type { ExternalDeps } from '../matrix/ids.ts';
 import { nextReady, type Next } from '../matrix/next.ts';
 import type { Opportunity } from '../matrix/schema.ts';
 import { effectiveLimit, type DispatchConfig } from './config.ts';
@@ -89,6 +90,8 @@ export interface DispatchInput {
   limit?: number;
   /** Items done or rejected on `main`, whatever this checkout says. */
   closed?: Set<string>;
+  /** What each cross-repo dependency resolved to. Absent, items with one are never launched. */
+  external?: ExternalDeps;
   now?: number;
 }
 
@@ -132,7 +135,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
     return plan;
   }
 
-  const offered = nextReady(opps, claims, { limit: Infinity, now, selectAuto: policy.checks.select === 'auto', heading });
+  const offered = nextReady(opps, claims, { limit: Infinity, now, selectAuto: policy.checks.select === 'auto', heading, external: input.external });
   for (const next of offered) {
     const id = next.opp.id;
     const slot = slotOf.get(id);

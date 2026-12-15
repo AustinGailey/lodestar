@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEP_REF } from './ids.ts';
 
 export const OPP_ID = /^OPP-\d{4}$/;
 
@@ -57,7 +58,11 @@ export const Opportunity = z
     scores: Scores.optional(),
     /** Why each score is what it is, keyed by score name. */
     rationale: z.record(z.string(), z.string()).optional(),
-    depends_on: z.array(z.string().regex(OPP_ID)).default([]),
+    /**
+     * Items that must be done first: `OPP-NNNN` in this repo, or `project/OPP-NNNN` in another
+     * project of the portfolio index (docs/portfolio.md).
+     */
+    depends_on: z.array(z.string().regex(DEP_REF, 'must look like OPP-0001, or project/OPP-0001 for an item in another project')).default([]),
     agent_mode: z.enum(AGENT_MODES),
     acceptance: z.array(z.string()).default([]),
     /**
