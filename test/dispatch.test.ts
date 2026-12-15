@@ -5,9 +5,9 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchBus } from '../src/bus/bus.ts';
-import { listAgents, type Agent } from '../src/bus/agents.ts';
-import { claim, listClaims, type Claim } from '../src/bus/claims.ts';
+import { fetchBus, transact } from '../src/bus/bus.ts';
+import { identityOf, listAgents, type Agent } from '../src/bus/agents.ts';
+import { claim, claimsHeld, listClaims, type Claim } from '../src/bus/claims.ts';
 import { listEvents, type OpsEvent } from '../src/bus/events.ts';
 import { listMessages, post, type Message } from '../src/bus/messages.ts';
 import { recordSpend, setCap, spendStatus, type SpendStatus } from '../src/bus/spend.ts';
@@ -548,4 +548,17 @@ test('docs: the dispatch guide says how a human stops it at once', () => {
   const end = guide.indexOf('\n## ', start + 1);
   const section = guide.slice(start, end < 0 ? undefined : end);
   for (const way of ['lodestar autonomy set manual', 'lodestar heading set --exclude', 'max_agents: 0']) assert.ok(section.includes(way), `the section names \`${way}\``);
+});
+
+test('pass: an item whose claim record is unreadable gets no session and keeps its slot counted', async () => {
+  const { clones: [a] } = makeRemote(1);
+  const bad = { opp: 'OPP-0001', agent: 'builder-x', branch: 'b', claimedAt: new Date().toISOString() };
+  for (const text of [JSON.stringify(bad), JSON.stringify(bad).slice(0, 20)]) {
+    transact(a!, 'hand edit', identityOf(dispatcher), () => [{ path: 'claims/OPP-0001.json', content: text }]);
+    const plan = planDispatch(input({ claims: claimsHeld(fetchBus(a!), NOW) }));
+    assert.deepEqual(plan.live, { claims: 1, starting: 0 });
+    assert.deepEqual(ids(plan.launches), ['OPP-0002'], 'limit 2, one slot taken by the unreadable claim');
+    const r = await dispatchPass(a!, dispatcher, new DryRunLauncher(), { config: on(2), opps: five });
+    assert.deepEqual(r.launched.map((l) => l.opp), ['OPP-0002']);
+  }
 });

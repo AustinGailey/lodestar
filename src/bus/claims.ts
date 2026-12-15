@@ -30,10 +30,31 @@ const CLAIM_FIELDS = ['opp', 'agent', 'branch', 'claimedAt', 'heartbeatAt'] as c
 
 /**
  * Every readable claim. A malformed file is skipped and reported (src/bus/malformed.ts), never
- * thrown: the item then shows as unclaimed here, while `claim` on it still fails on the bad file.
+ * thrown. Whatever hands out work reads `claimsHeld` instead, where a skipped claim still counts.
  */
 export function listClaims(view: BusView, skipped?: Skipped[]): Claim[] {
   return readRecords<Claim>(view, view.list('claims'), parseJson, (c) => missingString(c, CLAIM_FIELDS), skipped);
+}
+
+/** Who a stand-in claim (`claimsHeld`) is held by. Not a valid agent id, so no agent ever matches it. */
+export const UNREADABLE_HOLDER = '(unreadable claim)';
+
+/**
+ * Claims as everything that hands out work must see them: every readable claim, plus a stand-in
+ * for each claim file that was skipped. Nobody can tell who holds such an item or since when, so
+ * it counts as held and live (never offered by `next`, never launched for by dispatch, a session
+ * slot stays taken) until a human repairs or removes the file.
+ */
+export function claimsHeld(view: BusView, now = Date.now()): Claim[] {
+  const skipped: Skipped[] = [];
+  const claims = listClaims(view, skipped);
+  const at = new Date(now).toISOString();
+  return [...claims, ...unreadableClaims(skipped).map((opp) => ({ opp, agent: UNREADABLE_HOLDER, branch: '', claimedAt: at, heartbeatAt: at }))];
+}
+
+/** The items whose claim file is among `skipped`. */
+export function unreadableClaims(skipped: Skipped[]): string[] {
+  return skipped.flatMap((s) => /^claims\/(.+)\.json$/.exec(s.path)?.[1] ?? []);
 }
 
 export function branchFor(opp: string, title: string): string {

@@ -65,27 +65,6 @@ export function listReviews(view: BusView, pr: number, skipped?: Skipped[]): Rev
   ).sort((a, b) => a.at.localeCompare(b.at));
 }
 
-/**
- * Could the skipped review file at `path` be a verdict on `sha`? When the file parses, its content
- * decides, as it does for a readable verdict: only a `sha` that is a string other than `sha` makes
- * it outdated, anything else (the head, or no usable sha) could be on the head. When it does not
- * parse, the file name is all there is: review files are named
- * `<stamp>-<agent>-<first 12 of the sha>.json`, so one that names another commit is taken as
- * outdated, and a name that does not follow the pattern as if it could be on the head. (A file
- * that neither parses nor keeps the name the CLI gave it is not covered.)
- */
-function mayJudge(view: BusView, path: string, sha: string): boolean {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(view.read(path) ?? '');
-  } catch {
-    const named = /-([0-9a-f]{12})\.json$/.exec(path)?.[1];
-    return named === undefined || sha.startsWith(named);
-  }
-  const said = raw !== null && typeof raw === 'object' ? (raw as { sha?: unknown }).sha : undefined;
-  return typeof said !== 'string' || said === sha;
-}
-
 export interface PrGate {
   request: ReviewRequest | null;
   reviews: Review[];
@@ -96,18 +75,19 @@ export interface PrGate {
 
 /**
  * The gate for one PR at `sha`, read from the bus. Malformed records elsewhere on the bus no longer
- * stop it, but an unreadable verdict on this very head might be a `request-changes`, so it never
- * lets the gate say success: the gate stays pending until that file is repaired or removed, or a
- * new push makes it outdated.
+ * stop it, but a review record of this PR that cannot be read might be a `request-changes` on this
+ * head, and nothing in a damaged record (its `sha`, its file name) is taken on its word to say
+ * otherwise. So any skipped record under the PR's directory keeps the gate from success: it stays
+ * pending, naming the file, until a human repairs or removes it. A new push does not clear it.
  */
 export function gateOf(view: BusView, pr: number, sha: string): PrGate {
   const skipped: Skipped[] = [];
   const request = readRequest(view, pr, skipped);
   const reviews = listReviews(view, pr, skipped);
   let gate = evaluate(request, reviews, sha, authorsOf(view, request));
-  const unread = skipped.filter((s) => !s.path.endsWith('/request.json') && mayJudge(view, s.path, sha));
+  const unread = skipped.filter((s) => !s.path.endsWith('/request.json'));
   if (gate.state === 'success' && unread.length) {
-    gate = { state: 'pending', description: `${unread.length} unreadable review record(s) on ${sha.slice(0, 7)}: ${unread.map((s) => s.path).join(', ')}` };
+    gate = { state: 'pending', description: `${unread.length} unreadable review record(s) of PR #${pr}: ${unread.map((s) => s.path).join(', ')}; a human must repair or remove them on the bus` };
   } else if (!request && skipped.some((s) => s.path.endsWith('/request.json'))) {
     gate = { state: 'pending', description: `The review request is unreadable (${requestPath(pr)}); a human must repair or remove it on the bus` };
   }

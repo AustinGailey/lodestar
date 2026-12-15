@@ -118,34 +118,42 @@ prints what it would do and changes nothing.
 
 Only the CLI writes to the bus, but a hand edit or a bad merge can leave a file that does not parse
 or has the wrong shape. The list functions for claims, presence, messages and review records
-(`src/bus/malformed.ts`) skip such a file instead of throwing, so one bad record no longer stops
-`status`, `next`, `inbox` or the review gate for everyone. Every command that skipped one says so on
-stderr (`warning: skipped malformed bus record <path> (<why>)`), and `lodestar validate --bus` reads
-the whole bus and fails with the list. Plain `validate` stays offline.
+(`src/bus/malformed.ts`) skip such a file instead of throwing. Every command that skipped one says
+so on stderr (`warning: skipped malformed bus record <path> (<why>)`), and `lodestar validate --bus`
+reads the whole bus and fails with the list. Plain `validate` stays offline.
+
+What one bad record stops depends on what it could have said. A malformed claim, message or review
+record no longer stops `status`, `inbox`, `next` or the review gate of other PRs. A presence record
+whose role cannot be read still stops every command that depends on a role or on the automation
+level (`next`, `claim`, `autonomy`, `spend`, `heading`, ...), because nothing in it says whether it
+was a human; `status`, `inbox`, `heartbeat`, `release` and `review status` keep working.
 
 The rule for skipping: it never makes a check answer more permissively than refusing would. It
-never changes who counts as a human or which automation level applies, and it never opens a gate.
-So these cases stay closed:
+never changes who counts as a human or a reviewer or which automation level applies, and it never
+opens a gate. So these cases stay closed:
 
-- A review record that cannot be read might be a `request-changes`. When the file still parses, its
-  content decides, as for any verdict: unless its `sha` names another commit, the gate stays
-  `PENDING` and names the file until it is repaired or removed, or a new push makes it outdated.
-  When it does not parse, only the file name is left (`<stamp>-<agent>-<first 12 of the sha>.json`):
-  a name that carries the head, or no commit at all, keeps the gate `PENDING`. A file that neither
-  parses nor kept the name the CLI gave it is not covered.
+- A review record that cannot be read might be a `request-changes` on the head. Nothing in a
+  damaged record is taken on its word, neither its `sha` nor its file name: any skipped record
+  under `reviews/pr-N/` keeps PR N from `SUCCESS`. The gate says `PENDING` and names the file until
+  a human repairs or removes it; a new push does not clear it. Other PRs are not affected.
 - An unreadable `request.json` reads as "no review requested" and keeps the gate `PENDING`.
   `review request` refuses to write over it: its author cannot be read, so a new request could
   change who the author is. A human repairs or removes it.
-- Who is human decides the automation level, the spend cap, the heading, plan approvals, orders and
-  the publish and legal checks. A skipped presence record that still shows its `id` and a known
-  `role` keeps both, so nothing changes. One that does not could be a human whose settings would
-  stop counting, or another role registered under the id `human`: every command that needs to know
-  who is human (`autonomy`, `next`, `claim`, `spend`, `heading`, `publish`, ...) refuses with
-  `cannot tell who is a human` and the file's path until it is repaired or removed. Commands that
-  do not need it (`status`, `inbox`, `review status`) keep working.
+- Roles come from one list (`rolesOf` in `src/bus/agents.ts`). Who is human decides the automation
+  level, the spend cap, the heading, plan approvals, orders and the publish and legal checks; who
+  is a reviewer decides the plan check where it is `auto`. A skipped presence record that still
+  shows its `id` and a known `role` keeps both, so nothing changes. One that does not could be a
+  human whose settings would stop counting, a reviewer whose "Not yet" would vanish, or another
+  role registered under the id `human`: every command that needs a role refuses with
+  `cannot tell who is a human or a reviewer` and the file's path until it is repaired or removed.
 - `autonomy check plan` never says `GO` while any message on the bus is unreadable: it might be a
   human's "Not yet", or a newer plan.
-- A skipped claim shows its item as unclaimed in lists, but `claim` on that item still fails on the
-  bad file rather than taking it over.
+- A skipped claim still counts as held wherever work is handed out: `next` does not offer its item,
+  dispatch does not launch a session for it and keeps counting it against the session limit, and
+  `claim` on it answers as it did before. `score` reads the item's claim by path, so a
+  holder cannot score an item because their claim was skipped. `branches prune` deletes nothing
+  while a claim is unreadable, since that claim may protect a branch.
+- `inbox --mark-read` does not move the read cursor while a message is unreadable: it may be
+  addressed to you, and would never show as new once repaired.
 
 Repair is by a human or an agent the human asks: fix or delete the named file on `lodestar-bus`.

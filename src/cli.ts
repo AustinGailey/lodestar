@@ -6,8 +6,8 @@ import { parseArgs } from 'node:util';
 import YAML from 'yaml';
 import { git, repoRoot } from './git.ts';
 import { BUS_BRANCH, BusConflict, fetchBus, transact, type BusView } from './bus/bus.ts';
-import { agentPath, ensureRegistered, hello, humansOf, identityOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
-import { branchFor, claim, claimRefusal, heartbeat, isStale, listClaims, release, type Claim } from './bus/claims.ts';
+import { agentPath, ensureRegistered, hello, humansOf, identityOf, reviewersOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
+import { branchFor, claim, claimPath, claimRefusal, claimsHeld, heartbeat, isStale, listClaims, release, type Claim } from './bus/claims.ts';
 import { inbox, listMessages, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
@@ -354,10 +354,6 @@ function parseHoldHours(raw: string): number | Partial<Record<HoldableCheck, num
   return out;
 }
 
-function reviewersOf(view: BusView): Set<string> {
-  return new Set(listAgents(view).filter((a) => a.role === 'reviewer').map((a) => a.id));
-}
-
 function policyOf(repo: string, view: BusView | null): Policy {
   return currentPolicy(repo, view, humansOf(view));
 }
@@ -420,7 +416,7 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
           const unread: Skipped[] = [];
           listMessages(view, unread);
           if (v.ok && unread.length) {
-            v = { ok: false, reason: `unreadable message(s) on the bus might be a decision on this plan: ${unread.map((s) => s.path).join(', ')}. A human must repair or remove them` };
+            v = { ok: false, reason: `unreadable message(s) on the bus might be a decision on this plan: ${unread.map((s) => s.path).join(', ')}. A human must repair or remove them (\`lodestar validate --bus\` lists every one)` };
           }
           break;
         }
@@ -836,7 +832,7 @@ async function main(argv: string[]) {
       if (!pickup.ok) return console.log(`PAUSED: ${pickup.reason}`);
       if (spend.paused) console.log(`PAUSED for agents: ${spend.reason}`);
       const opps = matrixOrDie(repo);
-      const ready = nextReady(opps, listClaims(view), { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index) });
+      const ready = nextReady(opps, claimsHeld(view), { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index) });
       if (selectAuto) console.log(describeHeading(current));
       if (!ready.length) {
         if (flags.any) return console.log('Nothing ready and unclaimed.');
@@ -1085,12 +1081,19 @@ async function main(argv: string[]) {
       const view = fetchBus(repo);
       const humans = humansOf(view);
       const claims = listClaims(view);
+      // Read by path, not from the list: a holder whose claim the list would skip still holds the item.
+      let claimedBy: string | undefined;
+      try {
+        claimedBy = view.readJson<Claim>(claimPath(id))?.agent;
+      } catch {
+        fail(`the claim on ${id} is unreadable (${claimPath(id)}), so nobody can tell whether you hold it; a human must repair or remove it on the bus`);
+      }
       // An identity that declares the human role without being registered as one is treated as an agent.
       const human = isHumanActor(agent, humans);
       const actor: Agent = human || agent.role !== 'human' ? agent : { ...agent, role: 'builder' };
       const refusal = scoreRefusal(opp, { id: agent.id, human }, {
         reservedBy: view.readJson<{ agent?: string }>(`ids/${id}`)?.agent,
-        claimedBy: claims.find((c) => c.opp === id && c.agent === agent.id)?.agent,
+        claimedBy,
         work: workVerdict(currentPolicy(repo, view, humans), actor, { humans }),
       });
       if (refusal) fail(refusal);
@@ -1217,7 +1220,10 @@ async function main(argv: string[]) {
       const slug = process.env.GITHUB_REPOSITORY || fail('GITHUB_REPOSITORY is required (owner/repo)');
       const dryRun = flags['dry-run'] ?? false;
       // No tryBus here: without the bus we cannot see claims, so nothing may be deleted.
-      const claimed = listClaims(fetchBus(repo)).map((c) => c.branch);
+      const unreadable: Skipped[] = [];
+      const claimed = listClaims(fetchBus(repo), unreadable).map((c) => c.branch);
+      // A claim that cannot be read hides the branch it protects.
+      if (unreadable.length) fail(`unreadable claim record(s) on the bus: ${unreadable.map((s) => s.path).join(', ')}. Their branches cannot be told from merged ones, so nothing is deleted until a human repairs or removes them`);
       const result = await prune(githubBranches(token, slug), { busBranch: BUS_BRANCH, claimed, dryRun });
       for (const k of result.keep) console.log(`keep    ${k.branch} (PR #${k.pr} merged, but ${k.reason})`);
       for (const d of result.delete) console.log(`${dryRun ? 'would delete' : 'deleted'}  ${d.branch} (PR #${d.pr} merged)`);
@@ -1366,8 +1372,14 @@ async function main(argv: string[]) {
       messages.forEach(printMessage);
       // Only write when there's something to mark: the old cursor stays correct otherwise.
       if (flags['mark-read'] && view.commit && messages.length) {
-        markRead(repo, agent, view.commit);
-        console.log(`marked ${messages.length} read`);
+        // A skipped message might be addressed to this agent: moving past it would hide it for good once repaired.
+        const unread: Skipped[] = [];
+        listMessages(view, unread);
+        if (unread.length) console.log(`not marked read: ${unread.length} message(s) on the bus are unreadable and may be for you; these show again until a human repairs or removes them`);
+        else {
+          markRead(repo, agent, view.commit);
+          console.log(`marked ${messages.length} read`);
+        }
       }
       return;
     }

@@ -108,13 +108,16 @@ test('review gate: malformed records elsewhere do not stop it; an unreadable ver
   });
   assert.equal(gateOf(fetchBus(a!), 7, SHA).gate.state, 'success');
 
-  // An unreadable verdict that names an older commit is outdated like any other.
+  // An unreadable verdict is never taken as outdated on the word of its file name: main refused here too.
   const old = `reviews/pr-7/20260101T000000000Z-reviewer-s-${OLD.slice(0, 12)}.json`;
   plant(a!, { [old]: '{ "verdict": "request-changes"' });
   let judged = gateOf(fetchBus(a!), 7, SHA);
-  assert.equal(judged.gate.state, 'success');
+  assert.equal(judged.gate.state, 'pending');
+  assert.ok(judged.gate.description.includes(old));
   assert.deepEqual(paths(judged.skipped), [old]);
   assert.deepEqual(listReviews(fetchBus(a!), 7).map((r) => r.reviewer), ['reviewer-r']);
+  remove(a!, old);
+  assert.equal(gateOf(fetchBus(a!), 7, SHA).gate.state, 'success', 'removed: the approval counts again');
 
   // One on this head might be a request-changes: never success while it is there.
   const onHead = `reviews/pr-7/20260102T000000000Z-reviewer-s-${SHA.slice(0, 12)}.json`;

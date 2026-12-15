@@ -1,0 +1,20 @@
+id: OPP-0094
+title: Observatory and report show the review gate as the CLI computes it
+type: build
+pillar: security-stability
+status: candidate
+summary: >-
+  The CLI's review gate (gateOf in src/review/review.ts) keeps a PR at PENDING
+  while any review record under its directory is unreadable. The Observatory
+  (src/warroom/model.ts) and the report (src/report/report.ts) compute the gate
+  themselves with evaluate() from the readable records only, so they can show a
+  PR as approved while `review status` and `autonomy check merge` refuse; they
+  only add a warning that records were skipped. Display only, no check reads it,
+  but it should show the same state and name the file. The Observatory's merge
+  command already goes through gateOf. Found while sweeping OPP-0025 for the
+  second review of PR 23.
+source:
+  - OPP-0025
+depends_on: []
+agent_mode: agent+review
+acceptance: []

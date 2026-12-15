@@ -16,10 +16,11 @@ acceptance:
     not parse or has the wrong shape instead of throwing
   - every CLI command that skipped a record names it on stderr
   - "`lodestar validate --bus` fails and lists every malformed record"
-  - an unreadable review verdict that could be on the current head never lets
-    the gate report success
-  - skipping never changes who counts as human or which level applies, and
-    never opens a gate main would keep closed
+  - any review record of a PR that cannot be read keeps that PR's gate from
+    reporting success until it is repaired or removed
+  - skipping never changes who counts as a human or as a reviewer or which
+    level applies, never frees an item or a session slot whose claim cannot be
+    read, and never opens a gate main would keep closed
   - tests break one file per record kind
 scores:
   value: 5
@@ -48,7 +49,7 @@ rationale:
     Confidence medium. Evidence: src/bus/claims.ts, src/bus/agents.ts,
     src/bus/messages.ts, src/review/review.ts, OPP-0006."
 actuals:
-  effort: 3
+  effort: 5
   completed_at: '2026-12-15'
   pr: https://github.com/AustinGailey/lodestar/pull/23
-  notes: "listClaims, listAgents, listMessages, listReviews and readRequest skip a file that does not parse or has the wrong shape (src/bus/malformed.ts) and take an optional collector. The CLI names each skipped record once on stderr when it exits; `lodestar validate --bus` reads the whole bus and fails with the list, plain validate stays offline. The gate goes through gateOf: an unreadable verdict that could be on the current head keeps it PENDING, since it might be a request-changes. After review, skipping fails closed: a skipped verdict that parses is judged by its content and by its file name only when it does not; humansOf (src/bus/agents.ts, one copy for the CLI, the Observatory and dispatch) keeps the id and role of a skipped presence record that still shows them and otherwise refuses, naming the file, so the automation level, spend cap, heading, plan, order, publish and legal checks never answer without a human they cannot see; the plan check never passes over an unreadable message; review request refuses to write over an unreadable request. Single-record reads by path still throw (OPP-0088). No decision record: the behaviour is written up in docs/collaboration.md. Effort as scored."
+  notes: "listClaims, listAgents, listMessages, listReviews and readRequest skip a file that does not parse or has the wrong shape (src/bus/malformed.ts) and take an optional collector. The CLI names each skipped record once on stderr when it exits; `lodestar validate --bus` reads the whole bus and fails with the list, plain validate stays offline. After two reviews, skipping fails closed everywhere a list feeds a check. Review gate (gateOf): any skipped record under reviews/pr-N/ keeps PR N from SUCCESS until a human repairs or removes it; nothing in a damaged record, neither its sha nor its file name, makes it outdated. Roles: rolesOf (src/bus/agents.ts) is the one source for humansOf and reviewersOf, for the CLI, the Observatory and dispatch; a skipped presence record that still shows id and a known role keeps them, otherwise every check that depends on a role refuses, naming the file. The plan check never passes over an unreadable message. review request refuses to write over an unreadable request. Claims: next and dispatch read claimsHeld, where a skipped claim counts as held and live; score reads the item's claim by path; branches prune deletes nothing while a claim is unreadable. inbox --mark-read does not move the cursor past a skipped message. Trade-off kept: one presence record with an unreadable role still stops every role-dependent command (OPP-0093). Single-record reads by path still throw (OPP-0088); the Observatory and the report still compute the gate for display from readable records only (OPP-0094). No decision record: the behaviour is written up in docs/collaboration.md. Scored 3; the two fix rounds made it 5."

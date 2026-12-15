@@ -11,8 +11,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git } from '../src/git.ts';
 import { BusConflict, fetchBus, transact, type Change } from '../src/bus/bus.ts';
-import { humansOf, identityOf, type Agent } from '../src/bus/agents.ts';
-import { claim } from '../src/bus/claims.ts';
+import { humansOf, identityOf, reviewersOf, type Agent } from '../src/bus/agents.ts';
+import { claim, claimsHeld, isStale, UNREADABLE_HOLDER } from '../src/bus/claims.ts';
 import { post, thread } from '../src/bus/messages.ts';
 import { recordSpend, setCap, spendStatus } from '../src/bus/spend.ts';
 import { currentPolicy, planVerdict, setLevel } from '../src/autonomy/policy.ts';
@@ -20,7 +20,7 @@ import { currentHeading, setHeading } from '../src/matrix/heading.ts';
 import { isHumanActor } from '../src/publish/rules.ts';
 import { humansOf as panelHumansOf } from '../src/warroom/settings.ts';
 import { gateOf, requestReview, submitReview } from '../src/review/review.ts';
-import { makeRemote } from './helpers.ts';
+import { OPP_YAML, makeRemote } from './helpers.ts';
 
 const alice: Agent = { id: 'builder-a', role: 'builder' };
 const rita: Agent = { id: 'reviewer-r', role: 'reviewer' };
@@ -55,18 +55,32 @@ function approvedPr(): { repo: string; head: string } {
   return { repo: a!, head };
 }
 
-test('review gate: a skipped verdict that parses is judged by its content, not its file name', () => {
+test('review gate: any skipped review record of the PR keeps it from success, whatever the record or its name says', () => {
   const { repo, head } = approvedPr();
   assert.equal(gateOf(fetchBus(repo), 7, head).gate.state, 'success');
   assert.match(run(repo, AS_ALICE, 'autonomy', 'check', 'merge', '--pr', '7').stdout, /^GO /);
 
-  // A request-changes on the head, in a file named for another commit, that fails the shape check.
+  // A request-changes in a file named for another commit, that fails the shape check or does not parse.
   const misnamed = 'reviews/pr-7/20270101T000000000Z-reviewer-s-bbbbbbbbbbbb.json';
   const verdict = { pr: 7, sha: head, reviewer: 'reviewer-s', verdict: 'request-changes', blocking: 1, body: 'x', at: '2027-01-01T00:00:00Z' };
   const { reviewer: _r, ...noReviewer } = verdict;
   const { at: _a, ...noAt } = verdict;
-  for (const [what, record] of Object.entries({ 'no reviewer': noReviewer, 'no at': noAt, 'at is a number': { ...verdict, at: 5 }, 'no sha at all': { verdict: 'request-changes' }, 'not an object': null })) {
-    plant(repo, { [misnamed]: JSON.stringify(record) });
+  const cases: Record<string, string> = {
+    'no reviewer': JSON.stringify(noReviewer),
+    'no at': JSON.stringify(noAt),
+    'at is a number': JSON.stringify({ ...verdict, at: 5 }),
+    'no sha at all': JSON.stringify({ verdict: 'request-changes' }),
+    'not an object': 'null',
+    // The second review's fixtures: a damaged record does not get to say it is about another commit.
+    'sha is the first 12 of the head, no reviewer': JSON.stringify({ ...noReviewer, sha: head.slice(0, 12) }),
+    'sha is the head in upper case, at is a number': JSON.stringify({ ...verdict, sha: head.toUpperCase(), at: 1 }),
+    'sha is the head plus a space, no at': JSON.stringify({ ...noAt, sha: `${head} ` }),
+    'sha is "HEAD", no at': JSON.stringify({ ...noAt, sha: 'HEAD' }),
+    'a full sha of another commit, no reviewer': JSON.stringify({ ...noReviewer, sha: 'c'.repeat(40) }),
+    'cut short, file named for another commit': JSON.stringify(verdict).slice(0, 60),
+  };
+  for (const [what, text] of Object.entries(cases)) {
+    plant(repo, { [misnamed]: text });
     const judged = gateOf(fetchBus(repo), 7, head);
     assert.equal(judged.gate.state, 'pending', what);
     assert.ok(judged.gate.description.includes(misnamed), what);
@@ -78,15 +92,9 @@ test('review gate: a skipped verdict that parses is judged by its content, not i
     assert.match(merge.stdout, /^WAIT /, what);
   }
 
-  // The content decides the other way too: a file named for the head whose record is about another commit is outdated.
-  plant(repo, { [misnamed]: JSON.stringify({ ...noReviewer, sha: 'c'.repeat(40) }) });
+  // A record that is readable and about another commit is outdated as always; only repair or removal clears a skipped one.
+  plant(repo, { [misnamed]: JSON.stringify({ ...verdict, sha: head.slice(0, 12) }) });
   assert.equal(gateOf(fetchBus(repo), 7, head).gate.state, 'success');
-  const onHeadName = `reviews/pr-7/20270102T000000000Z-reviewer-s-${head.slice(0, 12)}.json`;
-  plant(repo, { [onHeadName]: JSON.stringify({ ...noReviewer, sha: 'c'.repeat(40) }) });
-  assert.equal(gateOf(fetchBus(repo), 7, head).gate.state, 'success');
-  // Only a file that does not parse falls back to its name.
-  plant(repo, { [onHeadName]: '{ "verdict": "request-changes"' });
-  assert.equal(gateOf(fetchBus(repo), 7, head).gate.state, 'pending');
 });
 
 test('review request: an unreadable request.json is not written over, so its author cannot change', () => {
@@ -117,7 +125,7 @@ test('humans: a skipped presence record that still shows id and role keeps them;
   for (const broken of [truncated(hank), 'null', '[]', JSON.stringify({ id: 'hank' }), JSON.stringify({ id: 'hank', role: 'admin' }), JSON.stringify({ role: 'human' })]) {
     plant(a!, { 'agents/hank.json': broken });
     for (const read of [humansOf, panelHumansOf]) {
-      assert.throws(() => read(fetchBus(a!)), (e: unknown) => e instanceof BusConflict && e.message.includes('agents/hank.json') && /cannot tell who is a human/.test(e.message), broken);
+      assert.throws(() => read(fetchBus(a!)), (e: unknown) => e instanceof BusConflict && e.message.includes('agents/hank.json') && /cannot tell who is a human or a reviewer/.test(e.message), broken);
     }
   }
   assert.deepEqual([...humansOf(null)], ['human'], 'no bus: unchanged');
@@ -142,7 +150,7 @@ test('automation level: a skipped human presence record never lowers the level t
     r = run(repo, AS_ALICE, ...args);
     assert.equal(r.status, 1, `${args.join(' ')}: ${r.stdout}`);
     assert.doesNotMatch(r.stdout, /GO |guided/, args.join(' '));
-    assert.match(r.stderr, /error: cannot tell who is a human: .*agents\/hank\.json/, args.join(' '));
+    assert.match(r.stderr, /error: cannot tell who is a human or a reviewer: .*agents\/hank\.json/, args.join(' '));
   }
   // What does not depend on who is human still answers: the review gate, and the lists.
   assert.equal(run(repo, AS_ALICE, 'review', 'status', '--pr', '7').status, 0);
@@ -207,7 +215,7 @@ test('spend cap, heading, plan approval and publish: a skipped human record chan
   // Without hank the cap, the heading and his "Not yet" would all be ignored (no pause, any item, a
   // plan that passes on its hold window): nothing is answered instead.
   plant(a!, { 'agents/hank.json': truncated(hank) });
-  assert.throws(answers, /cannot tell who is a human: .*agents\/hank\.json/);
+  assert.throws(answers, /cannot tell who is a human or a reviewer: .*agents\/hank\.json/);
   for (const args of [['next'], ['spend'], ['heading'], ['autonomy', 'check', 'plan', '--opp', 'OPP-0001'], ['autonomy', 'check', 'select']]) {
     const r = run(a!, AS_ALICE, ...args);
     assert.equal(r.status, 1, `${args.join(' ')}: ${r.stdout}`);
@@ -235,4 +243,93 @@ test('plan check: a skipped message never lets a plan pass', () => {
   assert.equal(r.status, 1);
   assert.match(r.stdout, /^WAIT .*unreadable message/);
   assert.ok(r.stdout.includes(junk));
+});
+
+test('plan check: a reviewer whose presence record was skipped still counts, so their "Not yet" stands', async () => {
+  const { clones: [a] } = makeRemote(1);
+  const rob: Agent = { id: 'reviewer-b', role: 'reviewer' };
+  register(a!, alice, rita, rob, hank);
+  setLevel(a!, hank, { level: 'autopilot' });
+  const ask = post(a!, alice, { to: ['reviewer'], kind: 'decision-request', opp: 'OPP-0001', body: 'the plan' });
+  await new Promise((r) => setTimeout(r, 20));
+  post(a!, rita, { to: ['builder-a'], kind: 'decision', opp: 'OPP-0001', replyTo: ask.id, body: 'Approved' });
+  await new Promise((r) => setTimeout(r, 20));
+  post(a!, rob, { to: ['builder-a'], kind: 'decision', opp: 'OPP-0001', replyTo: ask.id, body: 'Not yet' });
+  const check = () => run(a!, AS_ALICE, 'autonomy', 'check', 'plan', '--opp', 'OPP-0001');
+  const refused = /^WAIT \(plan: auto, level autopilot\): reviewer-b did not approve/;
+  assert.match(check().stdout, refused);
+
+  // Every message is readable; only the presence record of the reviewer who said no is damaged.
+  for (const [what, record] of Object.entries({ 'lastSeenAt lost': wrongShape(rob), 'startedAt a number': JSON.stringify({ ...presence(rob), startedAt: 5 }) })) {
+    plant(a!, { 'agents/reviewer-b.json': record });
+    assert.deepEqual([...reviewersOf(fetchBus(a!))].sort(), ['reviewer-b', 'reviewer-r'], what);
+    const r = check();
+    assert.equal(r.status, 1, what);
+    assert.match(r.stdout, refused, what);
+  }
+
+  // The role itself unreadable: no check that depends on roles answers.
+  for (const broken of [truncated(rob), JSON.stringify({ id: 'reviewer-b' }), JSON.stringify({ id: 'reviewer-b', role: 'Reviewer' })]) {
+    plant(a!, { 'agents/reviewer-b.json': broken });
+    assert.throws(() => reviewersOf(fetchBus(a!)), (e: unknown) => e instanceof BusConflict && e.message.includes('agents/reviewer-b.json'), broken);
+    const r = check();
+    assert.equal(r.status, 1, broken);
+    assert.doesNotMatch(r.stdout, /^GO /m, broken);
+    assert.match(r.stderr, /cannot tell who is a human or a reviewer/, broken);
+  }
+});
+
+test('claims: a skipped claim still counts as held where work is handed out', () => {
+  const { clones: [a] } = makeRemote(1);
+  register(a!, alice, rita, hank);
+  const next = () => run(a!, AS_ALICE, 'next', '--any');
+  assert.match(next().stdout, /OPP-0001/);
+  const good = { opp: 'OPP-0001', agent: 'builder-z', branch: 'opp/OPP-0001-x', claimedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString() };
+  const { heartbeatAt: _h, ...noBeat } = good;
+  for (const [what, text] of Object.entries({ 'no heartbeatAt': JSON.stringify(noBeat), 'agent a number': JSON.stringify({ ...good, agent: 7 }), 'cut short': JSON.stringify(good).slice(0, 20), null: 'null' })) {
+    plant(a!, { 'claims/OPP-0001.json': text });
+    const held = claimsHeld(fetchBus(a!));
+    assert.deepEqual(held.map((c) => [c.opp, c.agent, isStale(c)]), [['OPP-0001', UNREADABLE_HOLDER, false]], what);
+    const r = next();
+    assert.doesNotMatch(r.stdout, /OPP-0001/, `${what}: next must not offer an item whose claim is unreadable`);
+    assert.match(r.stderr, /skipped malformed bus record claims\/OPP-0001\.json/, what);
+  }
+});
+
+test('score: the holder of a claim the list skipped is still seen as holding the item', () => {
+  const { clones: [a] } = makeRemote(1);
+  register(a!, alice, rita, hank);
+  writeFileSync(join(a!, 'matrix', 'opportunities', 'OPP-0001.yaml'), OPP_YAML.replace('status: selected', 'status: candidate'));
+  writeFileSync(join(a!, 'proposal.yaml'), '{}');
+  const score = () => run(a!, AS_ALICE, 'score', 'OPP-0001', '--from', 'proposal.yaml');
+  // alice holds it, in a record without heartbeatAt.
+  plant(a!, { 'claims/OPP-0001.json': JSON.stringify({ opp: 'OPP-0001', agent: 'builder-a', branch: 'b', claimedAt: '2026-01-01T00:00:00Z' }) });
+  let r = score();
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /you hold the claim on OPP-0001/);
+  plant(a!, { 'claims/OPP-0001.json': '{ "opp": "OPP-0001", "agent": "builder-a"' });
+  r = score();
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /the claim on OPP-0001 is unreadable/);
+});
+
+test('branches prune deletes nothing while a claim is unreadable; inbox --mark-read does not move past a skipped message', () => {
+  const { clones: [a] } = makeRemote(1);
+  register(a!, alice, rita, hank);
+  plant(a!, { 'claims/OPP-0002.json': '{' });
+  const prune = run(a!, { ...AS_ALICE, GITHUB_TOKEN: 'x', GITHUB_REPOSITORY: 'o/r' }, 'branches', 'prune');
+  assert.equal(prune.status, 1);
+  assert.match(prune.stderr, /unreadable claim record\(s\) on the bus: claims\/OPP-0002\.json.*nothing is deleted/);
+
+  post(a!, rita, { to: ['builder-a'], kind: 'question', body: 'a question' });
+  plant(a!, { 'messages/20990101T000000000Z-hank-0001.md': 'junk' });
+  const cursor = () => fetchBus(a!).readJson<{ readCursor: string | null }>('agents/builder-a.json')!.readCursor;
+  let r = run(a!, AS_ALICE, 'inbox', '--mark-read');
+  assert.match(r.stdout, /a question/);
+  assert.match(r.stdout, /not marked read: 1 message/);
+  assert.equal(cursor(), null);
+  transact(a!, 'repair', identityOf(alice), (): Change[] => [{ path: 'messages/20990101T000000000Z-hank-0001.md', delete: true }]);
+  r = run(a!, AS_ALICE, 'inbox', '--mark-read');
+  assert.match(r.stdout, /marked 1 read/);
+  assert.notEqual(cursor(), null);
 });

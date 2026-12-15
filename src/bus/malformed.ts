@@ -9,6 +9,8 @@ import type { BusView } from './bus.ts';
 export interface Skipped {
   path: string;
   why: string;
+  /** What the file parsed into, when it parsed and only its shape is wrong. */
+  value?: unknown;
 }
 
 const seen = new Map<string, string>();
@@ -42,10 +44,12 @@ export function readRecords<T>(
   const out: T[] = [];
   for (const path of paths) {
     let why: string | null;
+    let value: unknown;
     try {
       const text = view.read(path);
       if (text === null) continue; // gone between listing and reading: absent, not malformed
       const record = parse(path, text);
+      value = record;
       why = record !== null && typeof record === 'object' && !Array.isArray(record) ? problem(record) : 'not an object';
       if (why === null) out.push(record);
     } catch (e) {
@@ -53,7 +57,7 @@ export function readRecords<T>(
     }
     if (why !== null) {
       seen.set(path, why);
-      skipped?.push({ path, why });
+      skipped?.push({ path, why, ...(value !== undefined ? { value } : {}) });
     }
   }
   return out;

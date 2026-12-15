@@ -118,36 +118,44 @@ export function listAgents(view: BusView, skipped?: Skipped[]): AgentRecord[] {
 }
 
 /**
- * Who counts as a human: every identity registered with the role, plus the bare id "human" unless
- * something registered under it with another role. The automation level, the spend cap, the
- * heading, plan approvals, orders and the publish and legal checks all read this set, so a skipped
- * presence record must never change it. A skipped record that still shows a string `id` and a known
- * `role` keeps them; one that does not (it does not parse, or the role is unreadable) could be a
- * human whose settings would stop counting, or another role sitting on the id "human": this
- * refuses, naming the file, instead of answering without it.
+ * Who holds which role: id and role of every presence record. Every check that asks "is this a
+ * human?" or "is this a reviewer?" reads this one list, so a skipped presence record must never
+ * change it. A skipped record that still shows a string `id` and a known `role` keeps them; one
+ * that does not (it does not parse, or the role is unreadable) could be a human whose settings
+ * would stop counting, a reviewer whose "no" on a plan would vanish, or another role sitting on the
+ * id "human": this refuses, naming the file, instead of answering without it.
  */
-export function humansOf(view: BusView | null): Set<string> {
+export function rolesOf(view: BusView | null): Agent[] {
   const skipped: Skipped[] = [];
-  const agents: Agent[] = view ? listAgents(view, skipped) : [];
+  const agents: Agent[] = view ? listAgents(view, skipped).map(({ id, role }) => ({ id, role })) : [];
   const unknown: string[] = [];
-  for (const { path } of skipped) {
-    let raw: unknown = null;
-    try {
-      raw = JSON.parse(view!.read(path) ?? 'null');
-    } catch {
-      // unreadable: named below
-    }
-    const { id, role } = (raw !== null && typeof raw === 'object' ? raw : {}) as Partial<Agent>;
+  for (const { path, value } of skipped) {
+    const { id, role } = (value !== null && typeof value === 'object' ? value : {}) as Partial<Agent>;
     if (typeof id === 'string' && ROLES.includes(role as Role)) agents.push({ id, role: role as Role });
     else unknown.push(path);
   }
   if (unknown.length) {
     throw new BusConflict(
-      `cannot tell who is a human: unreadable presence record(s) on the bus: ${unknown.join(', ')}. ` +
-        'Nothing that depends on a human or on the automation level is answered until a human repairs or removes them (`lodestar validate --bus` lists every malformed record).',
+      `cannot tell who is a human or a reviewer: unreadable presence record(s) on the bus: ${unknown.join(', ')}. ` +
+        'Nothing that depends on a role or on the automation level is answered until a human repairs or removes them (`lodestar validate --bus` lists every malformed record).',
     );
   }
+  return agents;
+}
+
+/**
+ * Who counts as a human: every identity registered with the role, plus the bare id "human" unless
+ * something registered under it with another role. The automation level, the spend cap, the
+ * heading, plan approvals, orders and the publish and legal checks all read this set.
+ */
+export function humansOf(view: BusView | null): Set<string> {
+  const agents = rolesOf(view);
   const out = new Set(agents.filter((a) => a.role === 'human').map((a) => a.id));
   if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.add('human');
   return out;
+}
+
+/** Who counts as a reviewer (their newest decision settles a plan where the plan check is auto). */
+export function reviewersOf(view: BusView | null): Set<string> {
+  return new Set(rolesOf(view).filter((a) => a.role === 'reviewer').map((a) => a.id));
 }
