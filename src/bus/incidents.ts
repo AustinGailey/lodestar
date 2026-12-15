@@ -67,7 +67,10 @@ export const MAX_RESOLUTION = 2000;
 const OWNER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** Run urls kept on a record: the first one and the most recent `MAX_URLS - 1`. */
 export const MAX_URLS = 10;
-const URL_OK = /^https?:\/\/[^\s"'<>\`\\$(){}|;]+$/i;
+/** Printable ASCII only: no spaces, no control characters, none of the shell's own characters. */
+const URL_OK = /^https?:\/\/(?:(?!["'<>\`\\$(){}|;])[\x21-\x7e])+$/i;
+/** Control characters (escape sequences included), which a terminal would act on rather than show. */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 const CHECK_RULE = 'letters, digits, ".", "_" and "-" only, starting with a letter or a digit, at most 64 characters (for example `uptime` or `journey-checkout`)';
 const num = (id: string) => Number(id.replace(/^OPP-/, ''));
 
@@ -233,7 +236,8 @@ export function closeIncident(
   o: { resolution: string; owner?: string; due?: string },
   at = new Date().toISOString(),
 ): CloseResult {
-  const resolution = o.resolution.trim();
+  // Line breaks stay for the write-up; every other control character goes.
+  const resolution = o.resolution.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim();
   if (!resolution) throw new Error('incident close needs --resolution: what fixed it, or why it was a false alarm');
   if (o.due !== undefined && !day.safeParse(o.due).success) throw new Error('--due must be a date like 2027-01-04');
   if (resolution.length > MAX_RESOLUTION) throw new Error(`refused the resolution: at most ${MAX_RESOLUTION} characters (got ${resolution.length}); the write-up carries the rest`);
@@ -265,7 +269,7 @@ export function closeIncident(
 }
 
 const oneLine = (text: string, max = 200) => {
-  const flat = text.replace(/`/g, "'").replace(/\s+/g, ' ').trim();
+  const flat = text.replace(CONTROL, ' ').replace(/`/g, "'").replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 

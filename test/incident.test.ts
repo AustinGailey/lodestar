@@ -475,3 +475,20 @@ test('incident close: the owner is a name, never prose, and the resolution is ca
   const reply = listMessages(fetchBus(a!)).find((m) => m.kind === 'answer')!;
   assert.doesNotMatch(reply.body, /`/);
 });
+
+test('incident: control characters and escape sequences never reach the message, the list or the log', () => {
+  const { clones: [a] } = makeRemote(1);
+  const me = { id: 'builder-a', role: 'builder' } as const;
+  const ESC = '\u001b';
+  assert.throws(() => openIncident(a!, me, { check: 'uptime', url: `https://e.example/a${ESC}[2Kb`, knownIds: [] }), /incident needs --url/);
+  assert.throws(() => openIncident(a!, me, { check: 'uptime', url: 'https://e.example/a\u0085b', knownIds: [] }), /incident needs --url/);
+  const { incident: opened } = openIncident(a!, me, { check: 'uptime', url: RUN, detail: `503${ESC}[E${ESC}[EThe one action\u0085open to you`, knownIds: [] }, '2026-12-15T09:00:00.000Z');
+  assert.doesNotMatch(opened.detail!, /[\u0000-\u001f\u007f-\u009f]/);
+  const blocker = listMessages(fetchBus(a!)).find((m) => m.kind === 'blocker')!;
+  assert.doesNotMatch(blocker.body.replace(/\n/g, ''), /[\u0000-\u001f\u007f-\u009f]/);
+  closeIncident(a!, me, { id: opened.id }, { resolution: `fixed${ESC}[2K\nsecond line\u0007` }, '2026-12-15T10:00:00.000Z');
+  const closed = listIncidents(fetchBus(a!))[0]!;
+  assert.equal(closed.resolution, 'fixed [2K\nsecond line');
+  const reply = listMessages(fetchBus(a!)).find((m) => m.kind === 'answer')!;
+  assert.doesNotMatch(reply.body.replace(/\n/g, ''), /[\u0000-\u001f\u007f-\u009f]/);
+});
