@@ -154,11 +154,11 @@ test('review request: an unreadable request.json is not written over, so its aut
 test('humans: a skipped presence record that still shows id and role keeps them; one that does not refuses', () => {
   const { clones: [a] } = makeRemote(1);
   register(a!, alice, hank);
-  assert.deepEqual([...humansOf(fetchBus(a!))].sort(), ['hank', 'human']);
+  assert.deepEqual([...humansOf(fetchBus(a!))].sort(), ['hank'], 'the bare id "human" is not registered, so it is not a human (decision 0061)');
 
   plant(a!, { 'agents/hank.json': wrongShape(hank) });
-  assert.deepEqual([...humansOf(fetchBus(a!))].sort(), ['hank', 'human'], 'still a human');
-  assert.deepEqual([...panelHumansOf(fetchBus(a!))].sort(), ['hank', 'human'], 'the Observatory and dispatch use the same rule');
+  assert.deepEqual([...humansOf(fetchBus(a!))].sort(), ['hank'], 'still a human');
+  assert.deepEqual([...panelHumansOf(fetchBus(a!))].sort(), ['hank'], 'the Observatory and dispatch use the same rule');
 
   for (const broken of [truncated(hank), 'null', '[]', JSON.stringify({ id: 'hank' }), JSON.stringify({ id: 'hank', role: 'admin' }), JSON.stringify({ role: 'human' })]) {
     plant(a!, { 'agents/hank.json': broken });
@@ -166,7 +166,7 @@ test('humans: a skipped presence record that still shows id and role keeps them;
       assert.throws(() => read(fetchBus(a!)), (e: unknown) => e instanceof BusConflict && e.message.includes('agents/hank.json') && /cannot tell who is a human or a reviewer/.test(e.message), broken);
     }
   }
-  assert.deepEqual([...humansOf(null)], ['human'], 'no bus: unchanged');
+  assert.deepEqual([...humansOf(null)], [], 'no bus: no humans');
 });
 
 test('automation level: a skipped human presence record never lowers the level that human set', () => {

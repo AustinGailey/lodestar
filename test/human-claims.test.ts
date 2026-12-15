@@ -47,8 +47,11 @@ const opp = (n: number) =>
   });
 const ids = (xs: { opp: { id: string } }[]) => xs.map((x) => x.opp.id);
 
-/** Writes claims straight onto the bus, heartbeat and all, as if their holders had gone quiet. */
-function plant(repo: string, claims: Claim[], humans: string[] = []): void {
+/**
+ * Writes claims straight onto the bus, heartbeat and all, as if their holders had gone quiet, and
+ * registers `humans` as human identities (the bare id "human" counts only once registered, decision 0061).
+ */
+function plant(repo: string, claims: Claim[], humans: string[] = ['human']): void {
   transact(repo, 'plant claims', identityOf(builder), () => [
     ...humans.map((id) => ({ path: `agents/${id}.json`, content: JSON.stringify({ id, role: 'human', startedAt: hoursAgo(50), lastSeenAt: hoursAgo(50), readCursor: null }) })),
     ...claims.map((c) => ({ path: claimPath(c.opp), content: JSON.stringify(c, null, 2) + '\n' })),
@@ -79,7 +82,7 @@ test('next: an item a human holds is never offered, however quiet the claim; an 
 
 test('claim: a human\'s claim is never taken, with or without --steal; the bus is left as it was', () => {
   const { clones: [a] } = makeRemote(1);
-  plant(a!, [quiet('OPP-0001', 'human', Date.now()), quiet('OPP-0002', 'human-x', Date.now()), quiet('OPP-0003', 'builder-z', Date.now())], ['human-x']);
+  plant(a!, [quiet('OPP-0001', 'human', Date.now()), quiet('OPP-0002', 'human-x', Date.now()), quiet('OPP-0003', 'builder-z', Date.now())], ['human', 'human-x']);
   const tip = busTip(a!);
   for (const [item, holder] of [['OPP-0001', 'human'], ['OPP-0002', 'human-x']] as const) {
     for (const steal of [false, true]) {

@@ -14,7 +14,11 @@ passes six checks, and the automation level says who passes each one.
 
 Each check is in one of three modes:
 
-- **human**: a human identity must act.
+- **human**: a human identity must act. A "human identity" here and below is an id registered on
+  the bus with the human role (`lodestar hello --role human --id <id>`). Declaring the role is not
+  enough, and the bare id `human` gets no pass of its own: it stays a message address (`--to human`
+  reaches every human), but it decides nothing until something registers it as a human
+  ([decision 0061](decisions/0061-a-bare-human-id-is-not-a-registered-human.md)).
 - **hold**: an agent may act once a hold window (default 4 hours) has passed with no human
   objection. Only `plan`, `merge` and `publish` can be on hold.
 - **auto**: an agent may act as soon as the evidence is there. For `select`, the heading selects.
@@ -98,7 +102,8 @@ npx lodestar autonomy set full --check merge=hold,publish=hold --hold-hours merg
 ```
 
 `set` records an override on the bus (`autonomy/` records). The newest one written by a human
-identity wins over the file until the next one. Records from any other identity are ignored.
+identity wins over the file until the next one. Records from any other identity are ignored, and
+`set` refuses to write one from an identity that is not registered as a human.
 
 The same can be done in the [Observatory](observatory.md): the [Course panel](course-panel.md)
 sets the level, the per-check modes and the hold windows, and writes the same records.
@@ -204,7 +209,8 @@ npx lodestar spend cap --clear       # human only: back to lodestar.yaml's cap
 ```
 
 These write spend-control records (`spend-control/`), and only records from a human identity count,
-the same rule as the heading and the automation level. No agent command raises the cap, removes it
+the same rule as the heading and the automation level; `spend cap`, `spend resume` and
+`heading set|clear` refuse an identity that is not registered as a human. No agent command raises the cap, removes it
 or lifts the pause. The other way to change the cap is the `spend:` key itself, in a PR, and that
 is a human's decision too: **a reviewer does not approve an agent's PR that raises or removes the
 cap unless the PR quotes the human's decision and says where it was made.**

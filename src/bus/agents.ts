@@ -146,8 +146,8 @@ export function readAgent(view: BusView, id: string): AgentRecord | null {
  * human?" or "is this a reviewer?" reads this one list, so a skipped presence record must never
  * change it. A skipped record that still shows a string `id` and a known `role` keeps them; one
  * that does not (it does not parse, or the role is unreadable) could be a human whose settings
- * would stop counting, a reviewer whose "no" on a plan would vanish, or another role sitting on the
- * id "human": this refuses, naming the file, instead of answering without it.
+ * would stop counting or a reviewer whose "no" on a plan would vanish: this refuses, naming the
+ * file, instead of answering without it.
  */
 export function rolesOf(view: BusView | null): Agent[] {
   const skipped: Skipped[] = [];
@@ -168,15 +168,28 @@ export function rolesOf(view: BusView | null): Agent[] {
 }
 
 /**
- * Who counts as a human: every identity registered with the role, plus the bare id "human" unless
- * something registered under it with another role. The automation level, the spend cap, the
- * heading, plan approvals, orders and the publish and legal checks all read this set.
+ * Who counts as a human: every identity registered on the bus with the human role, and no one
+ * else. The bare id "human" gets no pass of its own (decision 0061): it is a message address
+ * (`--to human` reaches every human), not an identity, so it counts only once something registers
+ * under it as a human. The automation level, the spend cap, the heading, plan approvals, orders,
+ * PI and sprint decisions and the publish and legal checks all read this set.
  */
 export function humansOf(view: BusView | null): Set<string> {
-  const agents = rolesOf(view);
-  const out = new Set(agents.filter((a) => a.role === 'human').map((a) => a.id));
-  if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.add('human');
-  return out;
+  return new Set(rolesOf(view).filter((a) => a.role === 'human').map((a) => a.id));
+}
+
+/**
+ * Refuse unless `agent` declares the human role and is registered as a human on `view`. Every
+ * human-only write calls this inside its transaction, so a declared role alone (an unregistered
+ * id, or the bare id "human") never writes a record that the readers would then ignore.
+ */
+export function requireHuman(view: BusView, agent: Agent, what: string): void {
+  if (agent.role !== 'human') throw new BusConflict(`only a human can ${what}`);
+  if (!humansOf(view).has(agent.id)) {
+    throw new BusConflict(
+      `only a human can ${what}: ${agent.id} declares the human role but is not registered as a human on the bus. The human registers with \`lodestar hello --role human --id ${agent.id}\`.`,
+    );
+  }
 }
 
 /** Who counts as a reviewer (their newest decision settles a plan where the plan check is auto). */

@@ -158,8 +158,8 @@ the human's chair by accident.
 
 **Every command needs an identity registered as a human on the bus** (decision 0046). Declaring the
 human role with `--as <id>` is not enough: the human registers the id once, on their own machine,
-with `npx lodestar hello --role human --id <id>` (the bare default id `human` counts unless something
-else is registered under it). The server checks this against a fresh read of the bus each time a
+with `npx lodestar hello --role human --id <id>`. That includes the default id `human`: it gets no
+pass of its own until it is registered as a human (decision 0061). The server checks this against a fresh read of the bus each time a
 command runs, before it does anything else: no bus write, no GitHub call or token read, no dispatch
 hook, no checks or release run. This covers dispatch, assign, release, message, decide, merge,
 check and ship, and any command added later; approve and reject keep the same rule in their own

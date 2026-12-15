@@ -1,5 +1,5 @@
 import { transact, BusConflict, type BusView } from './bus.ts';
-import { humansOf, identityOf, type Agent } from './agents.ts';
+import { humansOf, identityOf, requireHuman, type Agent } from './agents.ts';
 import { OPP_ID } from '../matrix/schema.ts';
 import { MalformedRecord, missingString, parseJson, readOne, readRecords, type Skipped } from './malformed.ts';
 
@@ -276,6 +276,7 @@ export function assign(repo: string, human: Agent, opp: string, target: string, 
   if (human.role !== 'human') throw new BusConflict('only a human can assign work to another agent');
   let result!: Claim;
   transact(repo, `assign: ${opp} to ${target} by ${human.id}`, identityOf(human), (view) => {
+    requireHuman(view, human, 'assign work to another agent');
     const now = new Date().toISOString();
     const { held, malformed } = claimForTakeover(view, human, opp);
     const was = malformed ? ` (over the unreadable claim ${malformed.path})` : held && held.agent !== target ? ` (was ${held.agent})` : '';
@@ -301,6 +302,7 @@ export function recall(repo: string, human: Agent, opp: string, expected?: strin
   if (human.role !== 'human') throw new BusConflict('only a human can recall another agent\'s claim');
   let removed: Claim | null = null;
   transact(repo, `recall: ${opp} by ${human.id}`, identityOf(human), (view) => {
+    requireHuman(view, human, 'recall another agent\'s claim');
     removed = null;
     const { held, malformed } = claimForTakeover(view, human, opp);
     if (malformed) {

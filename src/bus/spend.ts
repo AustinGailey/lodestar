@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { BusConflict, transact, type BusView } from './bus.ts';
-import { identityOf, type Agent } from './agents.ts';
+import { identityOf, requireHuman, type Agent } from './agents.ts';
 import { stampOf } from './events.ts';
 
 export const UNITS = ['usd', 'tokens'] as const;
@@ -194,7 +194,10 @@ function writeControl(repo: string, agent: Agent, what: string, body: Pick<Spend
   const at = new Date().toISOString();
   const record: SpendControl = { ...body, by: agent.id, at };
   const path = `${controlDir}/${stampOf(at)}-${agent.id}-${randomBytes(2).toString('hex')}.json`;
-  transact(repo, `spend: ${what} by ${agent.id}`, identityOf(agent), () => [{ path, content: JSON.stringify(record, null, 2) + '\n' }]);
+  transact(repo, `spend: ${what} by ${agent.id}`, identityOf(agent), (view) => {
+    requireHuman(view, agent, what);
+    return [{ path, content: JSON.stringify(record, null, 2) + '\n' }];
+  });
   return record;
 }
 

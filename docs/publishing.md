@@ -142,8 +142,9 @@ for example when a failure could not be recorded because the bus was away.
 
 A human can stand in for the legal reviewer or the approver. An agent can hold only one of the
 three roles for a given post. "A human" means an identity registered on the bus with the human
-role (`lodestar hello --role human`), or the bare id `human`: declaring the role for one command
-under an agent's id does not count, for a legal pass, an approval or a rejection. Bus identities
+role (`lodestar hello --role human`). Declaring the role for one command, under an agent's id or
+under the bare id `human` that nothing registered, does not count
+([decision 0061](decisions/0061-a-bare-human-id-is-not-a-registered-human.md)), for a legal pass, an approval or a rejection. Bus identities
 are declared, not authenticated ([decision 0002](decisions/0002-review-gate.md)), so this guards
 against mistakes and borrowed roles, not against an agent that registers a false identity.
 

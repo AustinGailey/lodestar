@@ -154,8 +154,7 @@ opens a gate. So these cases stay closed:
   level, the spend cap, the heading, plan approvals, orders and the publish and legal checks; who
   is a reviewer decides the plan check where it is `auto`. A skipped presence record that still
   shows its `id` and a known `role` keeps both, so nothing changes. One that does not could be a
-  human whose settings would stop counting, a reviewer whose "Not yet" would vanish, or another
-  role registered under the id `human`: every command that needs a role refuses with
+  human whose settings would stop counting or a reviewer whose "Not yet" would vanish: every command that needs a role refuses with
   `cannot tell who is a human or a reviewer` and the file's path until it is repaired or removed.
 - `autonomy check plan` never says `GO` while any message on the bus is unreadable: it might be a
   human's "Not yet", or a newer plan.

@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BusConflict, fetchBus, transact, type BusView, type Change } from '../bus/bus.ts';
-import { identityOf, listAgents, type Agent } from '../bus/agents.ts';
+import { identityOf, requireHuman, listAgents, type Agent } from '../bus/agents.ts';
 import { claimsHeld, isStaleFor, UNREADABLE_HOLDER } from '../bus/claims.ts';
 import { listEvents, newEvent } from '../bus/events.ts';
 import { listMessages, newMessage } from '../bus/messages.ts';
@@ -251,7 +251,10 @@ export async function dispatchPass(repo: string, by: Agent, launcher: Launcher, 
 /** A human lets dispatch try an item again after its sessions failed to start. */
 export function resetSlot(repo: string, human: Agent, opp: string): boolean {
   if (human.role !== 'human') throw new BusConflict('only a human can reset a dispatch slot');
-  return transact(repo, `dispatch: reset ${opp} by ${human.id}`, identityOf(human), (view) => (view.exists(slotPath(opp)) ? [{ path: slotPath(opp), delete: true }] : [])).changed;
+  return transact(repo, `dispatch: reset ${opp} by ${human.id}`, identityOf(human), (view) => {
+    requireHuman(view, human, 'reset a dispatch slot');
+    return view.exists(slotPath(opp)) ? [{ path: slotPath(opp), delete: true }] : [];
+  }).changed;
 }
 
 /** Longest summary line a scheduler writes (docs/dispatch.md, "Running it on a timer"). */

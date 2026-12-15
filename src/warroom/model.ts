@@ -77,7 +77,7 @@ function unblockCounts(items: { id: string; dependsOn: string[]; open: boolean }
  *    replies to it, or a later one about the same opp. Follow-ups, +1s and an agent's own
  *    "decision" keep it open, so self-approval shows up instead of hiding the ask.
  */
-export function openAsks(messages: Message[], closedOpps: Set<string>, humans: Set<string> = new Set(['human'])): Message[] {
+export function openAsks(messages: Message[], closedOpps: Set<string>, humans: Set<string> = new Set()): Message[] {
   const byId = new Map(messages.map((m) => [m.id, m]));
   const closedBy = new Set<string>();
   const decidedAt = new Map<string, string>();
@@ -252,7 +252,8 @@ export function buildSnapshot(input: WarInput): Snapshot {
   units.sort((a, b) => a.role.localeCompare(b.role) || a.id.localeCompare(b.id));
 
   // ── gates ────────────────────────────────────────────────────────────────
-  const humans = new Set(['human', ...units.filter((u) => u.role === 'human').map((u) => u.id)]);
+  // Registered humans only: the bare id "human" is an address, not an identity (decision 0061).
+  const humans = new Set(units.filter((u) => u.role === 'human').map((u) => u.id));
   // A closed incident's blocker is closed with it, as in the log (docs/incidents.md).
   const asks = withoutClosedIncidentAsks(openAsks(input.messages, closedOpps, humans), input.incidents ?? []);
   const planEntries: GateEntry[] = asks
