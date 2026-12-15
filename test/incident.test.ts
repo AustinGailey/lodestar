@@ -541,9 +541,11 @@ test('docs pin: `autonomy check plan` answers "no plan yet" for a fix item at ev
   run(a!, ['incident', 'open', '--check', 'uptime', '--url', RUN]);
   const out = spawnSync(process.execPath, ['--import', tsx, cli, 'autonomy', 'check', 'plan', '--opp', 'OPP-0002'], { cwd: a!, env: { ...process.env, ...BUILDER }, encoding: 'utf8' });
   assert.equal(out.status, 1);
-  assert.match(out.stdout, /^WAIT \(plan: \w+, level \w+\): no plan yet: /);
+  // One pattern for both: the line the CLI prints and the line the doc quotes.
+  const line = /WAIT \(plan: \w+, level \w+\): no plan yet: /;
+  assert.match(out.stdout, new RegExp(`^${line.source}`));
   const doc = readFileSync(fileURLToPath(new URL('../docs/incidents.md', import.meta.url)), 'utf8');
-  assert.match(doc, /WAIT \(plan: …\): no plan yet/);
+  assert.match(doc, new RegExp(`\`${line.source}`), 'the doc quotes the line as it is printed');
 });
 
 test('docs pin: the heading warns about a fix item that is only on the bus, and its exclude applies all the same', () => {

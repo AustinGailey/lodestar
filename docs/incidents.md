@@ -123,10 +123,11 @@ npx lodestar claim OPP-0061           # writes matrix/opportunities/OPP-0061.yam
 
 **What you may see.** Two answers look like trouble for a fix item and are not:
 
-- `lodestar autonomy check plan --opp OPP-XXXX` prints `WAIT (plan: …): no plan yet`, with how to
-  post one, at every automation level. That check reads the item's thread for a plan and never
-  looks at the item itself. A fix item is `autonomous`, so it needs no plan: ignore the answer.
-  The checks that apply to it are `work` and `select`.
+- `lodestar autonomy check plan --opp OPP-XXXX` prints
+  `WAIT (plan: human, level guided): no plan yet: …` (with this repo's own mode and level), with
+  how to post one, at every automation level. That check reads the item's thread for a plan and
+  never looks at the item itself. A fix item is `autonomous`, so it needs no plan: ignore the
+  answer. The checks that apply to it are `work` and `select`.
 - `lodestar heading set --include OPP-XXXX` or `--exclude OPP-XXXX`, and `lodestar heading show`
   after it, print `warning: not in the matrix on this checkout: OPP-XXXX` while the fix item
   lives only on the bus. The heading is recorded all the same and `--exclude` applies: `lodestar

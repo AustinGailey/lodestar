@@ -15,7 +15,7 @@ import { openAsks } from '../warroom/model.ts';
 import type { WarInput } from '../warroom/types.ts';
 import type { ChannelView } from '../channels/types.ts';
 import { kitPath } from '../channels/kit.ts';
-import { flagTitle, signalLine, type SignalView } from '../signals/signals.ts';
+import { flagTitle, quietTitle, signalLine, type SignalView } from '../signals/signals.ts';
 
 export interface RepoReport {
   source: string;
@@ -229,6 +229,8 @@ export function buildReport(
     for (let i = trouble.length - 1; i >= 0; i--) if (trouble[i]!.severity === 'warning' && trouble[i]!.title.startsWith(prefix)) trouble.splice(i, 1);
     trouble.push({ severity: 'warning', title: flagTitle(v) });
   }
+  // A quiet one too: its last value is old, however healthy it looks. Nothing logs an event for it.
+  for (const v of signals.filter((v) => v.quiet)) trouble.push({ severity: 'warning', title: quietTitle(v) });
 
   const inProgress = input.claims.map((c) => ({
     opp: c.opp,

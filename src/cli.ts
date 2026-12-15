@@ -57,7 +57,7 @@ import { SignalRefused } from './signals/signals.ts';
 import { DB_HELP, dbCommand } from './db/cli.ts';
 import { DISCOVER_HELP, discoverCommand } from './discovery/cli.ts';
 import { DOCS_HELP, docsCommand } from './docs/cli.ts';
-import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS } from './bus/reaper.ts';
+import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS, DEFAULT_SIGNAL_DAYS, MIN_SIGNAL_DAYS, KEEP_PERIODS } from './bus/reaper.ts';
 import { effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
 import { dispatchPass, resetSlot } from './dispatch/dispatch.ts';
 import { DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher } from './dispatch/launcher.ts';
@@ -141,8 +141,10 @@ Observatory (the live 3D star chart of agents, gates and comms; \`warroom\` is a
                                    Serve it on 127.0.0.1 (commands are given as a human)
   observatory --out FILE [--demo]  Write a static, read-only snapshot page (2D, works on a phone)
   observatory --entry [--demo]     Print this project's entry for a portfolio file (JSON)
-  reap [--grace-hours N] [--archive-days N] [--dry-run]   Warn stale claims, release them after the grace
-                                   period (default 24h), archive old messages about finished items (default 30 days)
+  reap [--grace-hours N] [--archive-days N] [--signal-days N] [--dry-run]
+                                   Warn stale claims, release them after the grace period (default 24h), archive
+                                   old messages about finished items (default 30 days) and signal records older
+                                   than --signal-days (default ${DEFAULT_SIGNAL_DAYS}, at least ${MIN_SIGNAL_DAYS}) outside each name's latest ${KEEP_PERIODS} periods
   init [--level LEVEL] [--dry-run]   Put this repo on Lodestar: backlog folder, lodestar.yaml, scripts/lodestar,
                                    review skill, a CLAUDE.md section. Writes only what is missing.
   report [PATH...] [--days N] [--json] [--out FILE] [--index [FILE]]
@@ -646,6 +648,7 @@ async function main(argv: string[]) {
       level: { type: 'string' },
       'grace-hours': { type: 'string' },
       'archive-days': { type: 'string' },
+      'signal-days': { type: 'string' },
       json: { type: 'boolean' },
       soon: { type: 'string' },
       milestone: { type: 'string' },
@@ -1375,11 +1378,16 @@ async function main(argv: string[]) {
       return review(repo, positionals[0], positionals.slice(1), flags);
 
     case 'reap': {
+      const REAP_MAX = 24 * 365;
+      // Checked before anything reads the bus: a bad flag changes nothing and registers no one.
+      const signalFlag = flags['signal-days'];
+      const signalDays = signalFlag === undefined ? DEFAULT_SIGNAL_DAYS : /^[1-9]\d{0,4}$/.test(signalFlag) ? Number(signalFlag) : NaN;
+      if (!(signalDays >= MIN_SIGNAL_DAYS && signalDays <= REAP_MAX)) fail(`--signal-days takes a whole number of days from ${MIN_SIGNAL_DAYS} to ${REAP_MAX}`);
       const agent = requireAgent(repo);
       const num = (flag: string | undefined, name: string, dflt: number) => {
         if (flag === undefined) return dflt;
         const n = Number(flag);
-        if (!(n > 0 && n <= 24 * 365)) fail(`--${name} takes a positive number`);
+        if (!(n > 0 && n <= REAP_MAX)) fail(`--${name} takes a positive number`);
         return n;
       };
       const graceHours = num(flags['grace-hours'], 'grace-hours', DEFAULT_GRACE_HOURS);
@@ -1388,12 +1396,21 @@ async function main(argv: string[]) {
       const humans = humansOf(tryBus(repo));
       // One read of main for both: what is closed there, and what is there at all (null: unreadable).
       const main = matrixOnMain(repo);
-      const plan = reap(repo, agent, { graceHours, archiveDays, dryRun, closed: main?.closed ?? new Set<string>(), onMain: main?.ids, humans });
+      // Without the declarations the limits are unknown, so no name's view can be checked: leave the records.
+      let signals: ReturnType<typeof loadSignalsConfig> | undefined;
+      try {
+        signals = loadSignalsConfig(repo);
+      } catch {
+        console.warn(`warning: the \`signals:\` block in ${CONFIG_FILE} could not be read; signal records are left alone (\`lodestar validate\`)`);
+      }
+      const plan = reap(repo, agent, { graceHours, archiveDays, signalDays, dryRun, closed: main?.closed ?? new Set<string>(), onMain: main?.ids, humans, ...(signals ? { signals } : { skipSignals: true }) });
       const verb = dryRun ? 'would ' : '';
       for (const c of plan.warn) console.log(`${verb}warn ${c.agent}: claim on ${c.opp} is stale (heartbeat ${ago(c.heartbeatAt)})`);
       for (const r of plan.release) console.log(`${verb}release ${r.claim.opp} from ${r.claim.agent} (warned ${ago(r.warnedAt)})`);
       for (const c of plan.keptForHuman) console.log(`kept ${c.opp} (${c.agent}): it carries a human decision`);
       console.log(`${verb}archive ${plan.archive.length} old message(s)`);
+      if (plan.signalsError) fail(`the signal archive step failed, nothing of it was written; the steps above are done: ${plan.signalsError}`);
+      console.log(`${verb}archive ${plan.signals.length} old signal record(s)`);
       return;
     }
 
