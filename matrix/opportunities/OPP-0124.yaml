@@ -1,0 +1,47 @@
+id: OPP-0124
+title: send lock holder text cannot fake a command
+type: build
+pillar: golden-path
+status: done
+summary: "Follow-up from a review of PR #27: the holder of a send lock (`by`) and the time of a
+  send hold (`sendHeld.at`) are written by agents, and they are printed in the held and lock lines
+  next to the paste-ready `lodestar posts published` command. Backticks survived the cleaning, so a
+  hand-written record could print a fake command in that line. Record text now loses every code,
+  quote, markdown and shell character and is shown quoted or as a time this code formats."
+source:
+  - quick:builder-e5a4
+  - "bus: messages/20261215T173406646Z-reviewer-c27c-97d9.md (non-blocking note on rules.ts:165,181)"
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "`lockView.by` has no backticks, quotes or markdown/shell characters, and `lockNote` (fresh and
+    held) and `rejectedLockNote` show it in double quotes, so the only code span in a held line is
+    the command `publishedCommand` builds from a tool-checked id."
+  - "A send hold's time reaches the held line (`heldNote`, the take's `held:` refusal, `posts run`,
+    `heldPosts` for `posts due`, `list` and `reap`) only as a time this code formatted, or as words
+    of the code's own."
+  - "Tests cover the reviewer's reproduction and variants (closing quotes, code fences, shell and
+    markdown characters, curly quotes) in the unit functions and in `posts run` end to end."
+actuals:
+  effort: 1
+  completed_at: '2026-12-15'
+  pr: TBD
+  notes: "Added `recordText` and `heldSince` in src/bus/posts.ts. `lockView` cleans `by` with
+    `recordText`; the lock lines quote it. `heldNote` cleans `since`; the take's refusal,
+    `posts run` and `heldPosts` pass `heldSince`, never the raw `sendHeld.at`. Existing tests now
+    expect the quoted holder; one new test holds the reviewer's reproduction and five variants."

@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BusConflict, fetchBus } from '../bus/bus.ts';
 import type { Agent } from '../bus/agents.ts';
-import { listPosts, markPublished, newSendRun, publishedCommand, recordAttempt, SendLocked, takeSendLock, type QueuedPost } from '../bus/posts.ts';
+import { heldSince, listPosts, markPublished, newSendRun, publishedCommand, recordAttempt, SendLocked, takeSendLock, type QueuedPost } from '../bus/posts.ts';
 import { oneLine } from '../matrix/pi.ts';
 import { adapterFor, type PublishConfig } from './config.ts';
 import type { PostingAdapter } from '../channels/types.ts';
@@ -114,7 +114,7 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
       }
       // An earlier send that may have gone out: sending again could put the post up twice. The
       // hold is on the bus record and in a local marker, in case the bus could not be reached then.
-      const heldAt = listed.sendHeld ? String(listed.sendHeld.at ?? 'time not recorded') : (existsSync(heldMarker(repo, listed.id)) ? 'recorded on this machine only' : undefined);
+      const heldAt = listed.sendHeld ? heldSince(listed.sendHeld) : (existsSync(heldMarker(repo, listed.id)) ? 'recorded on this machine only' : undefined);
       if (heldAt) {
         out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: heldNote(listed.id, heldAt), held: true });
         continue;

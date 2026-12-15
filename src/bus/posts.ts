@@ -239,6 +239,37 @@ export function publishedCommand(id: unknown): string {
   return typeof id === 'string' && id.length <= COMMAND_ID_MAX && SAFE_ID.test(id) ? `\`lodestar posts published ${id}\`` : "`lodestar posts published` and this post's id";
 }
 
+/** The longest piece of record-written text (a lock holder, a time) put into a held or lock line. */
+const RECORD_TEXT_MAX = 100;
+
+/**
+ * Text an agent wrote into a record (who holds a send lock, when a send was held), made safe to sit
+ * next to an instruction: one bounded line with no control or direction-changing characters, and
+ * none of the characters that make a code span, a quote, markdown or a shell command
+ * (`` ` " ' $ | ; & < > \ ( ) [ ] { } * # ~ ``). So it cannot fake the command a held line
+ * suggests, or close the quotes it is shown in; only `publishedCommand` puts a command on screen.
+ */
+export function recordText(text: unknown, max = RECORD_TEXT_MAX): string {
+  if (typeof text !== 'string') return '';
+  return text
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g, ' ')
+    .replace(/[`"'$|;&<>\\()[\]{}*#~\u2018\u2019\u201c\u201d]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max)
+    .trim();
+}
+
+/**
+ * When a send was held, for a held line: the record's time as this code formats it, or words saying
+ * it is not recorded. Never the record's own text.
+ */
+export function heldSince(sendHeld: unknown): string {
+  const at: unknown = sendHeld !== null && typeof sendHeld === 'object' ? (sendHeld as { at?: unknown }).at : undefined;
+  const ms = typeof at === 'string' && at.length <= RECORD_TEXT_MAX ? Date.parse(at) : NaN;
+  return !Number.isNaN(ms) && Math.abs(ms) < 8.64e15 ? new Date(ms).toISOString() : 'time not recorded';
+}
+
 /**
  * Take the send lock for `run`. `allow` is required: it is the whole send gate (`sendVerdict` in
  * src/publish/rules.ts: approval, approver, legal, schedule), asked about the record as it is in
@@ -251,8 +282,7 @@ export function lockTransition(post: QueuedPost, run: string, by: string, at: st
   const v = allow(post);
   if (!v.ok) throw new BusConflict(v.reason);
   if (post.sendHeld !== undefined) {
-    const since = typeof post.sendHeld?.at === 'string' ? post.sendHeld.at : 'time not recorded';
-    throw new BusConflict(`held: an earlier send may have gone out (${since}). Check the channel, then record it with ${publishedCommand(post.id)}, or reject it and queue it again`);
+    throw new BusConflict(`held: an earlier send may have gone out (${heldSince(post.sendHeld)}). Check the channel, then record it with ${publishedCommand(post.id)}, or reject it and queue it again`);
   }
   if (isSendLocked(post)) throw new SendLocked(post);
   return { ...post, sending: { run, by, at } };

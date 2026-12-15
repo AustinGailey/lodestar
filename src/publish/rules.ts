@@ -4,8 +4,7 @@
  * approved it. A human can stand in for either of the last two.
  */
 import type { Agent } from '../bus/agents.ts';
-import { isSendLocked, kindOf, publishedCommand, type QueuedPost } from '../bus/posts.ts';
-import { oneLine } from '../matrix/pi.ts';
+import { heldSince, isSendLocked, kindOf, publishedCommand, recordText, type QueuedPost } from '../bus/posts.ts';
 import { holdVerdict, publishVerdict, type Policy, type Verdict } from '../autonomy/policy.ts';
 import { holdHoursFor, needsHumanLegal, type LegalGate, type PublishConfig } from './config.ts';
 
@@ -145,7 +144,7 @@ export const LOCK_FRESH_MS = 10 * 60_000;
 const LOCK_PART_MAX = 100;
 
 export interface LockView {
-  /** Who took the post, safe to print. */
+  /** Who took the post, safe to print inside double quotes: `recordText`, so no backticks, quotes or command characters. */
   by: string;
   /** When, as an ISO time, or words saying it cannot be read. Safe to print. */
   at: string;
@@ -155,19 +154,24 @@ export interface LockView {
 
 /**
  * The send lock of a post, made safe to show: undefined when there is none. The record is written
- * by agents, so `by` is cut to one bounded line without control or direction-changing characters,
- * and `at` is shown only as a time this code formatted itself. A lock of any other shape still
+ * by agents, so `by` is cut to one bounded line without control or direction-changing characters
+ * and without backticks, quotes or other markdown and command characters (`recordText`), and the
+ * lines below show it in double quotes, as data: it can never fake the command a held line
+ * suggests. `at` is shown only as a time this code formatted itself. A lock of any other shape still
  * counts (`isSendLocked`); it is shown without a name or a time.
  */
 export function lockView(post: { sending?: unknown }, now = Date.now()): LockView | undefined {
   if (!isSendLocked(post)) return undefined;
   const lock = (post.sending !== null && typeof post.sending === 'object' ? post.sending : {}) as { by?: unknown; at?: unknown };
-  const by = oneLine(typeof lock.by === 'string' ? lock.by : '', LOCK_PART_MAX) || 'an agent that is not named';
+  const by = recordText(lock.by, LOCK_PART_MAX) || 'an agent that is not named';
   const ms = typeof lock.at === 'string' && lock.at.length <= LOCK_PART_MAX ? Date.parse(lock.at) : NaN;
   const readable = !Number.isNaN(ms) && Math.abs(ms) < 8.64e15;
   const age = now - ms;
   return { by, at: readable ? new Date(ms).toISOString() : 'a time that cannot be read', fresh: readable && age >= 0 && age < LOCK_FRESH_MS };
 }
+
+/** Who holds a lock, as quoted data; the fallback words are this code's own and are not quoted. */
+const holder = (lock: LockView) => (lock.by === 'an agent that is not named' ? lock.by : `"${lock.by}"`);
 
 /**
  * Why a post that a run took is not sent, in one line: undefined when no run holds it. A young lock
@@ -177,23 +181,24 @@ export function lockView(post: { sending?: unknown }, now = Date.now()): LockVie
 export function lockNote(post: { id: string; sending?: unknown }, now = Date.now()): string | undefined {
   const lock = lockView(post, now);
   if (!lock) return undefined;
-  if (lock.fresh) return `another run is sending it (by ${lock.by}, since ${lock.at})`;
-  return `held: a run by ${lock.by} took this post at ${lock.at} and recorded no result. Check the channel, then record it with ${publishedCommand(post.id)}, or reject it and queue it again`;
+  if (lock.fresh) return `another run is sending it (by ${holder(lock)}, since ${lock.at})`;
+  return `held: a run by ${holder(lock)} took this post at ${lock.at} and recorded no result. Check the channel, then record it with ${publishedCommand(post.id)}, or reject it and queue it again`;
 }
 
 /** The one line a human sees after rejecting a post a run had taken: undefined when no run had. */
 export function rejectedLockNote(post: { sending?: unknown }, now = Date.now()): string | undefined {
   const lock = lockView(post, now);
   if (!lock) return undefined;
-  return `note: a run by ${lock.by} took this post at ${lock.at} and recorded no result, so it may already be out: check the channel. No run will send it now.`;
+  return `note: a run by ${holder(lock)} took this post at ${lock.at} and recorded no result, so it may already be out: check the channel. No run will send it now.`;
 }
 
 /**
  * Why a send hold stops a post, in one line: an earlier send may have gone out and nobody knows.
- * `since` is shown as given; callers pass a time or words, never a raw record field.
+ * Callers pass a time (`heldSince`) or words of their own, never a raw record field; `since` still
+ * goes through `recordText`, so it can never fake the command this line suggests.
  */
 export function heldNote(id: unknown, since: string): string {
-  return `held: an earlier send may have gone out (${since}). Check the channel, then record it with ${publishedCommand(id)}, or reject it and queue it again`;
+  return `held: an earlier send may have gone out (${recordText(since) || 'time not recorded'}). Check the channel, then record it with ${publishedCommand(id)}, or reject it and queue it again`;
 }
 
 /** A post that a human must settle: a run took it and recorded no result, or a send may have gone out. */
@@ -218,8 +223,7 @@ export function heldPosts(posts: QueuedPost[], now = Date.now()): HeldPost[] {
     let note: string | undefined;
     if (lock && !lock.fresh) note = lockNote(p, now);
     else if (p.sendHeld !== undefined) {
-      const at: unknown = (p.sendHeld as { at?: unknown } | null)?.at;
-      note = heldNote(p.id, typeof at === 'string' ? oneLine(at, LOCK_PART_MAX) || 'time not recorded' : 'time not recorded');
+      note = heldNote(p.id, heldSince(p.sendHeld));
     }
     if (note) out.push({ id: p.id, channel: p.channel, note });
   }
