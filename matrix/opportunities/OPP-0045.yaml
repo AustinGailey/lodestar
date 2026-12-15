@@ -39,7 +39,7 @@ acceptance:
 actuals:
   effort: 8
   completed_at: 2026-12-15
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/13
   notes: "`lodestar dispatch` issues reviewers for open review and plan requests and records each
     on the bus (`issued/`); `review.reviewers: issued` makes the gate and the plan check count only
     those, plus humans (docs/dispatch.md, decision 0018). Ships off: no `review:` key, no issuers,
