@@ -2,7 +2,7 @@ id: OPP-0091
 title: "Publishing: reap and posts run flag a send lock nobody finished"
 type: build
 pillar: golden-path
-status: candidate
+status: scored
 summary: "A send lock with no result never expires (decision 0025) and is
   reported as blocked, which does not change the exit code of posts run, so a
   scheduler does not flag it and a human sees it only in posts due or posts
@@ -16,3 +16,27 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 4
+  feasibility: 8
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "A held post reaches a human without anyone opening posts due or posts
+    list; decision 0025 names exactly this as the follow-up. Confidence medium.
+    Evidence: docs/decisions/0025-publish-send-lock.md, src/publish/run.ts."
+  time_criticality: "Unfinished locks need a lost answer or an unrecordable
+    failure; every post also waits on a human approval, who sees posts list.
+    Confidence medium. Evidence: docs/decisions/0025-publish-send-lock.md."
+  risk_reduction: "A post silently stuck forever (an announcement that never goes
+    out) gets flagged; the lock itself still never expires, so no double send is
+    risked. Confidence medium. Evidence: src/publish/run.ts, src/bus/posts.ts."
+  feasibility: "The lock age is already computed for the blocked detail (lockNote)
+    and reap already warns about stale claims; one more check in each.
+    Confidence high. Evidence: src/publish/run.ts, src/bus/reaper.ts."
+  effort: "A reap warning, a summary line or exit code from posts run (a
+    scheduler-visible change, so a doc line in docs/publishing.md), tests on a
+    temp bus. Confidence medium. Evidence: src/bus/reaper.ts,
+    src/publish/run.ts, docs/publishing.md, OPP-0059."

@@ -22,3 +22,21 @@ agent_mode: agent+review
 acceptance:
   - inventories a sandbox account read-only
   - maps resources to Terraform state where present
+rationale:
+  value: "The second Discovery feed after version control and the one that
+    reads what the company actually runs; the Existing Systems report waits on
+    it; 8 like the version-control connector. Confidence high. Evidence:
+    docs/vision.md, OPP-0018, OPP-0022."
+  risk_reduction: "Surfaces IAM shape and drift between infrastructure and its
+    Terraform state, which is where unlisted risk sits; read-only, so it
+    reports risk rather than removing it, 5 and not 6. Confidence medium.
+    Evidence: docs/decisions/0017-systems-and-connections-shape.md, OPP-0022."
+  feasibility: "The connector pattern exists (an interface, GET-only reads,
+    systems and connections rows), but there is no account to read: sandbox
+    access is a human-led item that itself waits on a project plan, so 4 and
+    not 6. Confidence medium. Evidence: src/discovery/vcs.ts,
+    src/discovery/record.ts, OPP-0019, OPP-0030."
+  effort: "Many services and IAM, plus mapping resources to Terraform state, is
+    larger than either finished connector (5 and 8 actual); velocity suggests
+    8 for a data feed. Confidence medium. Evidence: OPP-0018, OPP-0021,
+    src/discovery/inventory.ts."
