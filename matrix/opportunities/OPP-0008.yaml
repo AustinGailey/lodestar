@@ -3,7 +3,7 @@ title: "Opportunity Buddy: scoring rationale and dig-deeper"
 type: skill
 pillar: risks-opportunities
 milestone: M2
-status: scored
+status: done
 summary: Buddy scores candidates with a written rationale per dimension, and investigates (reads
   code, asks via the bus) when feasibility or effort is uncertain.
 source:
@@ -20,3 +20,12 @@ agent_mode: agent+review
 acceptance:
   - every scored item has rationale for each score
   - low-confidence scores produce a `question` message instead of a guess
+actuals:
+  effort: 8
+  completed_at: "2026-12-15"
+  notes: "`lodestar score OPP --from FILE` applies all five scores with a reason each or, when any
+    is uncertain, writes nothing and posts one question per uncertain score. `validate` now fails
+    an open scored item without a reason for each score, except the nine ids in
+    matrix/rationale-legacy.yaml, which only shrinks (OPP-0077 empties it). Ran over the estimate
+    of 5: the rule also had to cover the scored items the CLI creates itself (`quick`, incident
+    fixes) and the shared test fixture."

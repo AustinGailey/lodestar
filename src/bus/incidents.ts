@@ -109,7 +109,10 @@ export function fixItem(oppId: string, incident: { id: string; check: string; ur
     source: [`incident:${incident.id}`],
     scores: { value: 9, time_criticality: 10, risk_reduction: 9, feasibility: 8, effort: 3, toil_hours_per_week: 0 },
     rationale: {
+      value: 'A placeholder set by `lodestar incident open`: a failing check blocks whatever it guards.',
       time_criticality: 'A check that guards real users is failing now.',
+      risk_reduction: 'A placeholder: until the check passes, nothing says the path it guards works.',
+      feasibility: 'A placeholder: the check ran before, so the path to green exists.',
       effort: 'A placeholder: nobody has looked at the cause yet. Record the real effort in actuals.',
     },
     depends_on: [],
