@@ -1,8 +1,0 @@
-{
-  "opp": "OPP-0083",
-  "agent": "builder-1ebb",
-  "branch": "opp/OPP-0083-review-gate-workflow-drop-the-pull-reque",
-  "claimedAt": "2026-12-15T05:04:47.041Z",
-  "heartbeatAt": "2026-12-15T05:13:42.364Z",
-  "note": "quick: review-gate workflow: drop the pull request trigger GitHub blocks on public rep…"
-}
