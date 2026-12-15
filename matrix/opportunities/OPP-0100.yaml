@@ -2,7 +2,7 @@ id: OPP-0100
 title: "Observatory: hold every page command to a registered human identity"
 type: build
 pillar: golden-path
-status: scored
+status: done
 summary: OPP-0060 holds the Observatory's approve-post and reject-post to a
   registered human identity, the same rule as `posts approve|reject` in the CLI.
   Its other commands (merge, dispatch, assign, release-claim, decide, message)
@@ -15,7 +15,12 @@ source:
   - OPP-0060
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "Each of merge, dispatch, assign, release-claim, decide, message, check-app and ship from the Observatory refuses for an identity that is not registered as a human on the bus, checked from a fresh bus read when the command runs, and writes nothing (bus, GitHub, dispatch hook, reliability subprocess) when it refuses. The check is deny-by-default at the top of every command."
+  - "An unreadable presence record makes those commands refuse with the reason (fail closed)."
+  - "The page shows those actions disabled, with the reason as visible text, for an unregistered identity; a registered human sees them enabled."
+  - "Tests cover each command against a real bus remote, refused and allowed."
+  - "approve-post and reject-post behave exactly as before; `npm run check` passes."
 scores:
   value: 5
   time_criticality: 3
@@ -40,3 +45,8 @@ rationale:
   effort: "OPP-0060 took 3 for two commands with page state and tests; six
     commands, each with a disabled reason on the page and a test against a real
     bus remote. Confidence medium. Evidence: OPP-0060, src/warroom/commands.ts."
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/40
+  notes: "Deny-by-default check at the top of LiveCommander.dispatchCommand: every command but approve-post/reject-post (which keep OPP-0060's own rule and messages) needs `me` in humansOf of a fresh bus read, before any argument lookup, bus write, GitHub call or token read, dispatch hook or reliability subprocess; unreadable presence refuses. ship and check-app included at the plan reviewer's request. Model: humanBlock (publishBlock now a thin wrapper, wording unchanged), Snapshot.commandBlock, every server-built action disabled with it; the page uses it for its own actions, the existing .why line, and the command bar/chart (send refuses). Decision 0046, a paragraph in docs/observatory.md. Tests in test/warroom-human.test.ts against a real bus remote."

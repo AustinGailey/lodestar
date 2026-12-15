@@ -156,6 +156,17 @@ is `human`, else `human`. If this checkout is registered as an agent, it refuses
 `--as` (except with `--demo` or `--out`, which change nothing on the bus), so an agent can't take
 the human's chair by accident.
 
+**Every command needs an identity registered as a human on the bus** (decision 0046). Declaring the
+human role with `--as <id>` is not enough: the human registers the id once, on their own machine,
+with `npx lodestar hello --role human --id <id>` (the bare default id `human` counts unless something
+else is registered under it). The server checks this against a fresh read of the bus each time a
+command runs, before it does anything else: no bus write, no GitHub call or token read, no dispatch
+hook, no checks or release run. This covers dispatch, assign, release, message, decide, merge,
+check and ship, and any command added later; approve and reject keep the same rule in their own
+words ([The publish gate](#the-publish-gate)). If the presence records can't be read, every command
+is refused with the reason. An unregistered identity still opens the page, with the command buttons
+switched off and the reason as text under them, and the command bar refuses with the same reason.
+
 The Oracle keeps a decision-request open until a human identity answers it with a `decision`
 (a reply to it, or a later one about the same item). Follow-ups, +1s from other agents and an agent's own "decision" don't close it. A question or
 blocker closes when anyone other than the asker replies with an `answer` or a `decision`. Publish-gate

@@ -631,7 +631,7 @@ function renderOracle() {
       <h4><span class="sev ${x.severity}">${esc(x.severity)}</span><span>${esc(x.title)}</span>${x.kind === 'post' ? postChips(publishEntry(x.id)?.post) : ''}<span class="sp"></span></h4>
       <div style="display:flex;gap:6px;align-items:center;font-size:11.5px" class="mute">${thChip(x.theater)}<span>${esc(ago(x.since))}</span></div>
       <p>${esc(x.detail)}</p>${x.kind === 'post' ? postNote(publishEntry(x.id)?.post) : ''}
-      <div class="acts">${actionsHtml(x.actions)}</div>${x.kind === 'post' ? whyHtml(x.actions) : ''}
+      <div class="acts">${actionsHtml(x.actions)}</div>${x.kind === 'post' ? whyHtml(x.actions) : blockHtml(x.actions)}
     </div>`).join('') : '<div class="empty">Nothing needs you. The agents know their heading.</div>';
   $('oracleAt').textContent = hhmm(S.at);
 }
@@ -642,7 +642,7 @@ const COMMAND_NAMES = ['message', 'decide', 'dispatch', 'assign', 'release-claim
 function actionsHtml(list) {
   return (list || []).map((a) => {
     const k = ACTIONS.push(a) - 1;
-    const dis = a.disabled || (!S.canCommand ? 'read-only view' : '');
+    const dis = a.disabled || (!S.canCommand ? 'read-only view' : S.commandBlock || '');
     return `<button class="btn ${a.danger ? 'danger' : a.label.match(/^(Approve|Squash|Ship)/) ? 'primary' : ''}" data-act="${k}" ${dis ? `disabled title="${esc(dis)}"` : ''}>${esc(a.label)}</button>`;
   }).join('');
 }
@@ -664,12 +664,16 @@ function postNote(info) {
   if (info.legal === 'pass' && info.legalNote) return `<div class="pnote mute">Legal: pass by ${esc(info.legalBy)}: "${esc(info.legalNote)}"</div>`;
   return '';
 }
+// Why no command runs from this identity (not registered as a human on the bus), as visible text.
+function blockHtml(actions) {
+  return S.canCommand && S.commandBlock && (actions || []).length ? `<div class="why">${esc(S.commandBlock)}</div>` : '';
+}
 function whyHtml(actions) {
   return [...new Set((actions || []).map((a) => a.disabled).filter((d) => d && d !== 'read-only view'))].map((d) => `<div class="why">${esc(d)}</div>`).join('');
 }
 const publishEntry = (id) => (S.gates.find((g) => g.id === 'publish')?.entries || []).find((e) => e.ref === id);
 function gateCard(e) {
-  return `<div class="card"><h4><span class="st ${e.state}">${esc(e.state)}</span><span>${esc(e.label)}</span>${postChips(e.post)}</h4><div class="mute" style="font-size:11.5px">${thChip(e.theater)} ${esc(ago(e.since))}</div><p>${esc(e.detail)}</p>${postNote(e.post)}<div class="acts">${actionsHtml(e.actions)}</div>${e.post ? whyHtml(e.actions) : ''}</div>`;
+  return `<div class="card"><h4><span class="st ${e.state}">${esc(e.state)}</span><span>${esc(e.label)}</span>${postChips(e.post)}</h4><div class="mute" style="font-size:11.5px">${thChip(e.theater)} ${esc(ago(e.since))}</div><p>${esc(e.detail)}</p>${postNote(e.post)}<div class="acts">${actionsHtml(e.actions)}</div>${e.post ? whyHtml(e.actions) : blockHtml(e.actions)}</div>`;
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
@@ -722,6 +726,7 @@ $('mGo').onclick = () => {
 };
 async function send(cmd, args) {
   if (!S.canCommand || !TOKEN) return toast('This view is read-only.', false);
+  if (S.commandBlock && cmd !== 'approve-post' && cmd !== 'reject-post') return toast(S.commandBlock, false);
   try {
     const res = await fetch('/api/command', { method: 'POST', headers: { 'content-type': 'application/json', 'x-war-token': TOKEN }, body: JSON.stringify({ cmd, args }) });
     const r = await res.json();
@@ -861,7 +866,7 @@ function renderDrawer() {
       <dt>Depends on</dt><dd>${i.dependsOn.map((d) => `<a href="#" data-open-item="${esc(d)}">${esc(d)}</a>`).join(', ') || '–'}</dd>
       <dt>Unblocks</dt><dd>${i.unblocks} open item(s)</dd></dl>
       <p class="mute" style="font-size:13px;white-space:pre-wrap">${esc(i.summary)}</p>
-      <div class="acts" style="margin:12px 0">${actionsHtml(acts)}${locateBtn('item', i.id)}</div>
+      <div class="acts" style="margin:12px 0">${actionsHtml(acts)}${locateBtn('item', i.id)}</div>${blockHtml(acts)}
       <h2 style="font-size:11px;letter-spacing:.12em;color:var(--mute);margin:16px 0 4px">TRAFFIC</h2>${msgsAbout((e) => e.opp === i.id || e.to.includes(i.id))}`;
   } else if (kind === 'unit') {
     const u = S.units.find((x) => x.id === id); if (!u) return closeDrawer();
@@ -874,7 +879,7 @@ function renderDrawer() {
     body = `<dl class="kv"><dt>Role</dt><dd>${esc(u.role)}</dd><dt>State</dt><dd>${esc(u.state)}</dd><dt>Area</dt><dd>${thChip(u.theater)}</dd>
       <dt>Holds</dt><dd>${u.holds.map((o) => `<a href="#" data-open-item="${esc(o)}">${esc(o)}</a>`).join(', ') || '–'}</dd><dt>Last seen</dt><dd>${esc(ago(u.lastSeenAt))}</dd>
       <dt>Sent (24h)</dt><dd>${u.sent24h}</dd><dt>Note</dt><dd>${esc(u.note || '–')}</dd></dl>
-      <div class="acts" style="margin:12px 0">${actionsHtml(acts)}</div>
+      <div class="acts" style="margin:12px 0">${actionsHtml(acts)}</div>${blockHtml(acts)}
       ${u.role !== 'human' && ready.length ? `<h2 style="font-size:11px;letter-spacing:.12em;color:var(--mute);margin:16px 0 6px">SEND ONTO</h2><div class="acts">${actionsHtml(ready.slice(0, 8).map((i) => ({ cmd: 'dispatch', label: `${i.id} (${i.wsjf?.toFixed(1)})`, args: { opp: i.id, to: u.id }, ...(S.canCommand ? {} : { disabled: 'read-only view' }) })))}</div>` : ''}
       <h2 style="font-size:11px;letter-spacing:.12em;color:var(--mute);margin:16px 0 4px">TRAFFIC</h2>${msgsAbout((e) => e.from === u.id || e.to.includes(u.id) || (u.role && e.to.includes(u.role)))}`;
   } else if (kind === 'category') {
