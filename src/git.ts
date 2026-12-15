@@ -12,6 +12,8 @@ export class GitError extends Error {
 export interface GitOptions {
   input?: string;
   env?: NodeJS.ProcessEnv;
+  /** `env` is the child's whole environment: nothing is inherited from this process. */
+  exactEnv?: boolean;
   /** Keep trailing whitespace (needed when reading file contents). */
   raw?: boolean;
   /** Give up after this many milliseconds (the process is killed). No limit when absent. */
@@ -23,7 +25,7 @@ export function git(cwd: string, args: string[], opts: GitOptions = {}): string 
     const out = execFileSync('git', args, {
       cwd,
       input: opts.input,
-      env: { ...process.env, ...opts.env },
+      env: opts.exactEnv ? { ...opts.env } : { ...process.env, ...opts.env },
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'pipe'],
       maxBuffer: 64 * 1024 * 1024,

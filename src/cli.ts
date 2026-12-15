@@ -13,7 +13,7 @@ import { reserveId } from './bus/ids.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
 import { crossCheckExternal, loadMatrix, MATRIX_DIR } from './matrix/load.ts';
 import { resolveExternal } from './matrix/external.ts';
-import { blockLabel, type ExternalDeps } from './matrix/ids.ts';
+import { blockLabel, isQualified, type ExternalDeps } from './matrix/ids.ts';
 import { INDEX_ENV, loadIndex } from './matrix/index.ts';
 import type { Opportunity } from './matrix/schema.ts';
 import { quickItem } from './matrix/quick.ts';
@@ -41,7 +41,7 @@ import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, leg
 import { describeResult, runDue } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
 import { readLive } from './warroom/sources.ts';
-import { buildReport, renderReport } from './report/report.ts';
+import { buildReport, indexSafeWarnings, renderReport } from './report/report.ts';
 import { init, pinWarning } from './init/init.ts';
 import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
 import { loadChannels } from './channels/registry.ts';
@@ -981,6 +981,8 @@ async function main(argv: string[]) {
 
     case 'release': {
       const oppId = positionals[0] ?? fail('release requires an opportunity id');
+      // A claim is on an item of this repo. Another project's item is claimed and released on that project's bus.
+      if (isQualified(oppId)) fail(`release takes an item of this repo (OPP-NNNN). ${oppId} is an item in another project: release it in that project's checkout`);
       release(repo, requireAgent(repo), oppId, { force: flags.force });
       return console.log(`released ${oppId}`);
     }
@@ -1085,13 +1087,24 @@ async function main(argv: string[]) {
         paths = local.map((p) => p.path!);
         local.forEach((p) => names.set(p.path!, p.id));
       }
-      const reports = [];
-      for (const path of paths) {
+      const one = async (path: string, id: string | undefined) => {
         if (!existsSync(join(path, MATRIX_DIR))) fail(`${path} has no ${MATRIX_DIR}: is it a Lodestar repo?`);
-        const view = tryBus(path);
+        // For a project from the index a git error is never repeated: it quotes the remote's URL.
+        let view: BusView | null = null;
+        if (id === undefined) view = tryBus(path);
+        else {
+          try {
+            view = fetchBus(path);
+          } catch {
+            console.error(`warning: project ${id}: bus unreachable`);
+          }
+        }
         const humans = humansOf(view);
         const input = await readLive(path, null, { reliability: false });
-        if (names.has(path)) input.source = names.get(path)!;
+        if (id !== undefined) {
+          input.source = id;
+          input.warnings = indexSafeWarnings(input.warnings);
+        }
         const heading = currentHeading(path, view, humans);
         // A file heading carries no date of its own: the last commit to lodestar.yaml is the nearest thing.
         if (heading.source === 'file') {
@@ -1102,7 +1115,25 @@ async function main(argv: string[]) {
             // not a git checkout, or the file is not committed yet: the report says where, not when
           }
         }
-        reports.push(buildReport(input, currentPolicy(path, view, humans), humans, { days, heading, spend: spendStatus(path, view, humans, input.now) }));
+        return buildReport(input, currentPolicy(path, view, humans), humans, { days, heading, spend: spendStatus(path, view, humans, input.now) });
+      };
+      const reports = [];
+      for (const path of paths) {
+        const id = names.get(path);
+        if (id === undefined) {
+          reports.push(await one(path, undefined));
+          continue;
+        }
+        // Whatever goes wrong while reading a project from the index, the message is its id and nothing else:
+        // an error from git or the file system names the remote or the path.
+        let report;
+        try {
+          report = await one(path, id);
+        } catch {
+          report = null;
+        }
+        if (!report) fail(`report --index: project ${id} could not be read`);
+        reports.push(report);
       }
       const text = flags.json ? JSON.stringify(reports, null, 2) + '\n' : renderReport(reports, { days });
       if (flags.out) {

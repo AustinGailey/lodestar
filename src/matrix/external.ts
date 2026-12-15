@@ -28,8 +28,11 @@ export function qualifiedDeps(opps: Pick<Opportunity, 'depends_on'>[]): string[]
   return [...new Set(opps.flatMap((o) => o.depends_on.filter(isQualified)))];
 }
 
-/** The raw text of each asked-for item file in one project (null: no such file), or null when the project cannot be read. */
-export type ProjectReader = (project: Project, ids: string[]) => Map<string, string | null> | null;
+/**
+ * The raw text of each asked-for item file in one project (null: no such file; `UNREADABLE`: there,
+ * but it could not be read), or null when the project cannot be read.
+ */
+export type ProjectReader = (project: Project, ids: string[]) => Map<string, string | null | typeof UNREADABLE> | null;
 
 /** The arguments of the one fetch made per project. Exported so a test can hold them to the rules. */
 export function fetchArgs(project: Pick<Project, 'repo' | 'matrix'>): string[] {
@@ -42,11 +45,73 @@ export function fetchArgs(project: Pick<Project, 'repo' | 'matrix'>): string[] {
   ];
 }
 
+/** An item file larger than this is not read: it counts as `invalid`. Real item files are a few kilobytes. */
+export const MAX_ITEM_BYTES = 1024 * 1024;
+
+/** Stands for an item file that is there but could not be read (too large, or not a file): `invalid`, not `unknown-item`. */
+export const UNREADABLE = Symbol('unreadable item file');
+
+/**
+ * The only `GIT_*` variables a read of another project inherits: the ones that say how to reach
+ * and authenticate to a remote, or which git installation and which user or system config file to
+ * use. Every other `GIT_*` variable is dropped (see `readerEnv`).
+ */
+const KEPT_GIT_VARS = new Set([
+  // The user's own ssh command (keys, jump hosts) and credential prompt program.
+  'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_SSH_VARIANT', 'GIT_ASKPASS',
+  // Which user and system config file git reads: credential helpers, proxies and CA bundles live there.
+  'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM',
+  // Where the git installation keeps its programs.
+  'GIT_EXEC_PATH',
+]);
+/** `GIT_SSL_*` and `GIT_HTTP_*`: certificates, proxy authentication and timeouts of the https transport. */
+const KEPT_GIT_PREFIXES = ['GIT_SSL_', 'GIT_HTTP_'];
+
+/**
+ * The environment of every git command the reader runs, built from `base` (this process's).
+ *
+ * `GIT_DIR` and its relatives outrank the working directory, and git sets them for hooks (always
+ * so in a linked work tree), so an inherited one would send the "throwaway" fetch into the current
+ * repo. Hence an allowlist: of the `GIT_*` variables only `KEPT_GIT_VARS` and `KEPT_GIT_PREFIXES`
+ * survive. That drops everything that says where a repository, its objects or its refs are
+ * (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
+ * `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_NAMESPACE`, `GIT_CEILING_DIRECTORIES`,
+ * `GIT_DISCOVERY_ACROSS_FILESYSTEM`, `GIT_SHALLOW_FILE`, `GIT_GRAFT_FILE`, `GIT_REPLACE_REF_BASE`,
+ * `GIT_QUARANTINE_PATH`, `GIT_PREFIX`), config injected for some other git command (`GIT_CONFIG`,
+ * `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` with its `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`),
+ * `GIT_ALLOW_PROTOCOL` and `GIT_PROTOCOL_FROM_USER` (they outrank the `protocol.*.allow=never`
+ * the fetch passes), `GIT_TEMPLATE_DIR`, the `GIT_TRACE*` family (a trace file would record the
+ * URL), and any location variable a later git adds. Variables that are not git's (`PATH`, `HOME`,
+ * `SSH_AUTH_SOCK`, proxies) pass through. Access that depends on per-command config in the
+ * environment fails closed ("unreachable"); a credential helper or the user's config file is the
+ * way to give it.
+ *
+ * `gitDir`, once the scratch repo exists, pins every command to it by name.
+ */
+export function readerEnv(base: NodeJS.ProcessEnv, gitDir?: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (value === undefined) continue;
+    const name = key.toUpperCase();
+    if (name.startsWith('GIT_') && !KEPT_GIT_VARS.has(name) && !KEPT_GIT_PREFIXES.some((p) => name.startsWith(p))) continue;
+    env[key] = value;
+  }
+  env.GIT_TERMINAL_PROMPT = '0';
+  env.GCM_INTERACTIVE = 'never';
+  // ssh must not stop to ask for a passphrase or a host key either, unless the user chose their own ssh command.
+  if (!env.GIT_SSH_COMMAND && !env.GIT_SSH) env.GIT_SSH_COMMAND = 'ssh -oBatchMode=yes';
+  if (gitDir) env.GIT_DIR = gitDir;
+  return env;
+}
+
 /**
  * Reads item files from a project's repo with one shallow fetch into a throwaway bare repo. The
  * index schema already refuses unsafe values; they are checked again here, at the call, so a
  * `Project` built any other way cannot reach git either. Never throws and never reports why: a git
  * error quotes the URL, so the caller learns only "could not be read".
+ *
+ * Every git command here runs with `readerEnv`: the repository is named outright (`GIT_DIR` is the
+ * scratch repo) and nothing inherited can point git at this checkout.
  */
 export const gitReader: ProjectReader = (project, ids) => {
   if (repoProblem(project.repo) || refProblem(project.matrix.ref) || dirProblem(project.matrix.dir)) return null;
@@ -54,19 +119,25 @@ export const gitReader: ProjectReader = (project, ids) => {
   try {
     scratch = mkdtempSync(join(tmpdir(), 'lodestar-project-'));
     const bare = join(scratch, 'repo.git');
-    git(scratch, ['init', '--quiet', '--bare', bare]);
-    const env: NodeJS.ProcessEnv = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
-    // ssh must not stop to ask for a passphrase or a host key either, unless the user chose their own ssh command.
-    if (!process.env.GIT_SSH_COMMAND && !process.env.GIT_SSH) env.GIT_SSH_COMMAND = 'ssh -oBatchMode=yes';
-    git(bare, fetchArgs(project), { env, timeout: FETCH_TIMEOUT_MS });
-    const out = new Map<string, string | null>();
+    git(scratch, ['init', '--quiet', '--bare', bare], { env: readerEnv(process.env), exactEnv: true });
+    const pinned = { env: readerEnv(process.env, bare), exactEnv: true };
+    git(bare, fetchArgs(project), { ...pinned, timeout: FETCH_TIMEOUT_MS });
+    const out = new Map<string, string | null | typeof UNREADABLE>();
     for (const id of ids) {
       if (!/^OPP-\d{4}$/.test(id)) continue;
       const blob = `FETCH_HEAD:${project.matrix.dir}/${id}.yaml`;
+      let size: number;
       try {
-        out.set(id, git(bare, ['cat-file', 'blob', blob], { raw: true }));
+        size = Number(git(bare, ['cat-file', '-s', blob], pinned));
       } catch {
-        out.set(id, null);
+        out.set(id, null); // no such file
+        continue;
+      }
+      // It is there. Too large, or not something that reads as a file: invalid, which is truer than "unknown item".
+      try {
+        out.set(id, Number.isFinite(size) && size <= MAX_ITEM_BYTES ? git(bare, ['cat-file', 'blob', blob], { ...pinned, raw: true }) : UNREADABLE);
+      } catch {
+        out.set(id, UNREADABLE);
       }
     }
     return out;
@@ -133,7 +204,7 @@ export function resolveExternal(opps: Pick<Opportunity, 'depends_on'>[], opts: R
   const read = opts.reader ?? gitReader;
   for (const [id, items] of byProject) {
     const project = lookup.index.projects.find((p) => p.id === id);
-    let files: Map<string, string | null> | null = null;
+    let files: ReturnType<ProjectReader> = null;
     if (project) {
       try {
         files = read(project, items);
@@ -143,7 +214,7 @@ export function resolveExternal(opps: Pick<Opportunity, 'depends_on'>[], opts: R
     }
     for (const item of items) {
       const text = files?.get(item);
-      statuses.set(`${id}/${item}`, !project ? 'unknown-project' : !files ? 'unreachable' : text === undefined || text === null ? 'unknown-item' : statusOfFile(text, item));
+      statuses.set(`${id}/${item}`, !project ? 'unknown-project' : !files ? 'unreachable' : text === undefined || text === null ? 'unknown-item' : text === UNREADABLE ? 'invalid' : statusOfFile(text, item));
     }
     if (project && !files) warnings.push(`project ${id} could not be read (unreachable): items that depend on it stay blocked`);
   }

@@ -48,11 +48,39 @@ helper, ssh agent) decides what can be read.
   beta could not be read (unreachable)" and nothing more. A schema error names the field
   (`projects.0.repo`) and the reason, never the value. A test holds a failed resolve to that, on
   stdout and stderr.
+- **`report --index` keeps to the same rule.** A project that came from the index is read
+  through the same code as any other, whose warnings repeat git and file errors. For such a
+  project nothing of that text is passed on: a warning is kept only when the whole of it matches a
+  fixed form (a count of malformed records, say), "bus unreachable" stands for a bus that could
+  not be read, and anything else becomes a status with no detail. An error while reading the
+  project is "project beta could not be read". Tests hold both, on stdout, stderr and in `--json`.
 - **A warning is printed when the index file sits inside the work tree and git does not ignore
   it**, because one `git add .` would publish it.
 - **Another project's objects never enter this repo.** Each project is fetched into a throwaway
   bare repo in the temp dir, which is removed before the command returns. A read-only command
   writes no refs here, and a private project leaves nothing in a public clone.
+- **The fetch is pinned to that throwaway repo, whatever the environment says.** `GIT_DIR` and
+  its relatives outrank the working directory, and git sets them for hooks (always so in a linked
+  work tree), so an inherited one would send the fetch into the current repo and mark it shallow.
+  Every git command of the read therefore runs with `GIT_DIR` set to the throwaway repo and with
+  an environment from which all `GIT_*` variables are dropped except an allowlist: `GIT_SSH`,
+  `GIT_SSH_COMMAND`, `GIT_SSH_VARIANT`, `GIT_ASKPASS`, `GIT_SSL_*` and `GIT_HTTP_*` (how the user
+  reaches and authenticates to a remote), `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` and
+  `GIT_CONFIG_NOSYSTEM` (which user and system config file is read: credential helpers, proxies
+  and CA bundles live there, and a config file cannot move a repository), and `GIT_EXEC_PATH`
+  (the git installation). An allowlist rather than a list of what to drop, so that a location
+  variable a later git adds is dropped too. What goes: every variable that says where a
+  repository, its objects, its index or its refs are (`GIT_DIR`, `GIT_WORK_TREE`,
+  `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`,
+  `GIT_NAMESPACE`, `GIT_CEILING_DIRECTORIES`, `GIT_SHALLOW_FILE` and the rest); config injected
+  for one command (`GIT_CONFIG`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` with its keys and
+  values), because it was meant for some other git command and can carry anything;
+  `GIT_ALLOW_PROTOCOL`, which outranks the `protocol.*.allow=never` the fetch passes;
+  `GIT_TEMPLATE_DIR`; and the `GIT_TRACE*` family, which could write the URL to a file. The cost:
+  access that depends on per-command config in the environment reads as `unreachable`, which
+  blocks. A credential helper or the user's config file is the way to give access. Tests run
+  `validate` and `rank` with `GIT_DIR` naming the current repo, and from a hook in a linked work
+  tree, and hold the current repo's refs, object count and `shallow` file unchanged.
 
 ### Resolution, failing closed
 For each distinct qualified dependency, the project's `matrix.ref` is fetched once (shallow) and
@@ -64,7 +92,7 @@ For each distinct qualified dependency, the project's `matrix.ref` is fetched on
 | `open` | it exists and is not done | no | error only if the depending item is itself `done` |
 | `unknown-project` | the index does not list the project | no | error |
 | `unknown-item` | the project has no such item file | no | error |
-| `invalid` | the file does not parse, is not an item, or carries another id | no | warning |
+| `invalid` | the file does not parse, is not an item, carries another id, is larger than 1 MiB or cannot be read | no | warning |
 | `unreachable` | the project could not be read | no | warning |
 | `no-index` | there is no index at all | no | warning |
 | `bad-index` | an index was named or found and could not be used | no | error |

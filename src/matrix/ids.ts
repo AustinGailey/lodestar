@@ -27,7 +27,7 @@ export const isQualified = (s: string): boolean => QUALIFIED_ID.test(s);
 
 /**
  * What a cross-repo dependency resolved to. Only `done` meets it. `open`: the item exists and is
- * not finished. `invalid`: its file does not parse as an item, or carries another id.
+ * not finished. `invalid`: its file does not parse as an item, carries another id, or is too large or unreadable.
  * `unreachable`: the project could not be read. `no-index`: there is no portfolio index.
  * `bad-index`: an index was named or found and could not be used.
  */

@@ -40,4 +40,7 @@ actuals:
     (--index, LODESTAR_INDEX, ~/.lodestar/index.yaml). Resolution fails closed and fetches into a
     throwaway bare repo. Took migration 0004 and decision 0021, the numbers no open PR held.
     Smaller than estimated: readiness already blocked on any dependency it could not find, so
-    unwired callers were safe without changes."
+    unwired callers were safe without changes. Review found two leaks, both fixed: an inherited
+    GIT_DIR sent the throwaway fetch into the current repo (the read now pins GIT_DIR and drops
+    every GIT_* variable outside an allowlist), and report --index repeated git errors that quote
+    a remote (warnings for an index project are now fixed text)."

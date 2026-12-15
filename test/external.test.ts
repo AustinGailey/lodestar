@@ -9,7 +9,7 @@ import { resolve as policy } from '../src/autonomy/policy.ts';
 import { DEFAULT_DISPATCH } from '../src/dispatch/config.ts';
 import { planDispatch, type DispatchInput } from '../src/dispatch/plan.ts';
 import { git } from '../src/git.ts';
-import { FETCH_TIMEOUT_MS, fetchArgs, gitReader, qualifiedDeps, resolveExternal, statusOfFile } from '../src/matrix/external.ts';
+import { FETCH_TIMEOUT_MS, MAX_ITEM_BYTES, UNREADABLE, fetchArgs, gitReader, qualifiedDeps, readerEnv, resolveExternal, statusOfFile } from '../src/matrix/external.ts';
 import { EXTERNAL_STATUSES, blockLabel, parseRef, type ExternalStatus } from '../src/matrix/ids.ts';
 import { INDEX_ENV, PortfolioIndex, Project, dirProblem, indexIsExposed, loadIndex, refProblem, repoProblem } from '../src/matrix/index.ts';
 import { crossCheck, crossCheckExternal } from '../src/matrix/load.ts';
@@ -467,4 +467,158 @@ test('cli: next, the select check and dispatch hold an item back until its cross
   assert.equal(select.status, 0, select.stdout + select.stderr);
   assert.match(run(index, 'dispatch').stdout, /would launch builder-[0-9a-f]{4} for OPP-0001/);
   assert.match(run(undefined, 'dispatch', '--index', index).stdout, /would launch builder-[0-9a-f]{4} for OPP-0001/);
+});
+
+// ---- The read stays in its throwaway repo, whatever the environment says
+
+/** What a fetch into the wrong repo would change: refs, objects, FETCH_HEAD and the shallow file. */
+function footprint(repo: string, gitDirs: string[] = [join(repo, '.git')]) {
+  return {
+    refs: git(repo, ['for-each-ref']),
+    objects: git(repo, ['count-objects', '-v']),
+    files: gitDirs.flatMap((d) => ['shallow', 'FETCH_HEAD'].map((f) => `${f}:${existsSync(join(d, f))}`)),
+  };
+}
+const has = (repo: string, sha: string) => spawnSync('git', ['cat-file', '-e', sha], { cwd: repo }).status === 0;
+
+test('the reader environment: git location and per-command config variables are dropped, access variables kept, the repo pinned', () => {
+  const dropped = {
+    GIT_DIR: '/x/.git', GIT_WORK_TREE: '/x', GIT_INDEX_FILE: '/x/.git/index', GIT_OBJECT_DIRECTORY: '/x/.git/objects',
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: '/y/objects', GIT_COMMON_DIR: '/x/.git', GIT_NAMESPACE: 'ns', GIT_CEILING_DIRECTORIES: '/',
+    GIT_DISCOVERY_ACROSS_FILESYSTEM: '1', GIT_SHALLOW_FILE: '/x/.git/shallow', GIT_PREFIX: 'sub/', GIT_QUARANTINE_PATH: '/q',
+    GIT_CONFIG: '/x/config', GIT_CONFIG_PARAMETERS: "'core.worktree=/x'", GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'protocol.ext.allow', GIT_CONFIG_VALUE_0: 'always',
+    GIT_ALLOW_PROTOCOL: 'ext', GIT_PROTOCOL_FROM_USER: '1', GIT_TEMPLATE_DIR: '/t', GIT_TRACE: '/tmp/trace', GIT_TRACE_CURL: '1', GIT_SOME_FUTURE_LOCATION: '/z',
+    git_dir: '/x/.git',
+  };
+  const kept = {
+    PATH: '/usr/bin', HOME: '/home/me', SSH_AUTH_SOCK: '/run/agent', HTTPS_PROXY: 'http://proxy.example.invalid:8080',
+    GIT_SSH_COMMAND: 'ssh -i key', GIT_SSH_VARIANT: 'ssh', GIT_ASKPASS: '/usr/bin/askpass', GIT_SSL_CAINFO: '/ca.pem', GIT_HTTP_LOW_SPEED_LIMIT: '1',
+    GIT_CONFIG_GLOBAL: '/home/me/.gitconfig', GIT_CONFIG_SYSTEM: '/etc/gitconfig', GIT_CONFIG_NOSYSTEM: '1', GIT_EXEC_PATH: '/usr/lib/git-core',
+  };
+  assert.deepEqual(readerEnv({ ...dropped, ...kept, UNSET: undefined }), { ...kept, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' });
+  // Pinned to the scratch repo by name, and ssh told not to ask when the user chose no ssh command.
+  assert.deepEqual(readerEnv({ GIT_DIR: '/x/.git', PATH: '/usr/bin' }, '/tmp/scratch/repo.git'), {
+    PATH: '/usr/bin', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: 'ssh -oBatchMode=yes', GIT_DIR: '/tmp/scratch/repo.git',
+  });
+  // An inherited "prompt me" does not survive either.
+  assert.equal(readerEnv({ GIT_TERMINAL_PROMPT: '1' }).GIT_TERMINAL_PROMPT, '0');
+});
+
+test('with GIT_DIR (and its relatives) naming the current repo, validate and rank leave its refs, objects and shallow file alone', () => {
+  const beta = project('beta', BETA_FILES);
+  const betaHead = git(beta, ['rev-parse', 'HEAD']);
+  const alpha = project('alpha', { 'OPP-0001.yaml': yaml(item('OPP-0001', { depends_on: ['beta/OPP-0001'] })) });
+  const index = writeIndex([{ id: 'beta', repo: beta }]);
+  const dotGit = join(alpha, '.git');
+  // `rank` reads this repo's own bus, which leaves an empty FETCH_HEAD here: run it once, with no index, before looking.
+  assert.equal(lodestar(alpha, ['rank']).status, 0);
+  const before = footprint(alpha);
+  const readyOf = (out: string) => out.split('\n').find((l) => l.startsWith('OPP-0001'))!.split(/\s{2,}/)[3];
+
+  const environments: Record<string, string>[] = [
+    { GIT_DIR: dotGit },
+    { GIT_DIR: dotGit, GIT_WORK_TREE: alpha, GIT_INDEX_FILE: join(dotGit, 'index'), GIT_OBJECT_DIRECTORY: join(dotGit, 'objects'), GIT_COMMON_DIR: dotGit },
+    { GIT_OBJECT_DIRECTORY: join(dotGit, 'objects') },
+    { GIT_DIR: dotGit, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'fetch.writeCommitGraph', GIT_CONFIG_VALUE_0: 'true' },
+  ];
+  for (const env of environments) {
+    const v = lodestar(alpha, ['validate'], { [INDEX_ENV]: index, ...env });
+    assert.equal(v.status, 0, v.stderr);
+    assert.equal(v.stderr, '', 'the dependency was read: no warning');
+    // The read itself still works: the dependency resolves as done.
+    assert.equal(readyOf(lodestar(alpha, ['rank'], { [INDEX_ENV]: index, ...env }).stdout), 'yes', JSON.stringify(env));
+    assert.deepEqual(footprint(alpha), before, JSON.stringify(env));
+    assert.equal(has(alpha, betaHead), false, 'none of the other project\'s objects are here');
+  }
+
+  // The reader itself, called from a process whose own environment names this repo.
+  const saved = process.env.GIT_DIR;
+  process.env.GIT_DIR = dotGit;
+  try {
+    assert.equal(statusOfFile(gitReader(Project.parse({ id: 'beta', repo: beta }), ['OPP-0001'])!.get('OPP-0001') as string, 'OPP-0001'), 'done');
+  } finally {
+    if (saved === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = saved;
+  }
+  assert.deepEqual(footprint(alpha), before);
+  assert.equal(has(alpha, betaHead), false);
+});
+
+test('from a hook in a linked work tree (git sets GIT_DIR there), validate and rank leave the repo alone', () => {
+  const beta = project('beta', BETA_FILES);
+  const betaHead = git(beta, ['rev-parse', 'HEAD']);
+  const alpha = project('alpha', { 'OPP-0001.yaml': yaml(item('OPP-0001', { depends_on: ['beta/OPP-0001'] })) });
+  const index = writeIndex([{ id: 'beta', repo: beta }]);
+  const linked = join(tmp('linked'), 'tree');
+  git(alpha, ['worktree', 'add', '--quiet', '-b', 'work', linked]);
+  const log = join(tmp('hook'), 'hook.log');
+  // The hook runs the two commands, writes down what it saw, and refuses the commit, so that the commit itself changes nothing.
+  writeFileSync(
+    join(alpha, '.git', 'hooks', 'pre-commit'),
+    `#!/bin/sh
+{ echo "GIT_DIR=$GIT_DIR"; "${process.execPath}" "${CLI}" validate; echo "validate=$?"; "${process.execPath}" "${CLI}" rank; echo "rank=$?"; } > "${log}" 2>&1
+exit 1
+`,
+  );
+  chmodSync(join(alpha, '.git', 'hooks', 'pre-commit'), 0o755);
+  writeFileSync(join(linked, 'note.txt'), 'a change\n');
+  git(linked, ['add', 'note.txt']);
+
+  const linkedGitDir = git(linked, ['rev-parse', '--absolute-git-dir']);
+  const dirs = [join(alpha, '.git'), linkedGitDir];
+  const tryCommit = (indexFile: string) => {
+    const commit = spawnSync('git', ['commit', '--quiet', '-m', 'try'], { cwd: linked, encoding: 'utf8', env: { ...process.env, ...ident, HOME: EMPTY_HOME, [INDEX_ENV]: indexFile } });
+    assert.notEqual(commit.status, 0, 'the hook refused the commit');
+  };
+  // The baseline: the same refused commit and the same two commands, with the other project out of reach. That
+  // leaves what git and this repo's own bus read write here (a tree for the staged files, an empty FETCH_HEAD).
+  tryCommit(writeIndex([{ id: 'beta', repo: join(tmp('gone'), 'not-a-repo-anywhere') }]));
+  assert.match(readFileSync(log, 'utf8'), /beta\/OPP-0001 \(unreachable\)/);
+  const before = footprint(alpha, dirs);
+  // Now with the other project readable.
+  tryCommit(index);
+
+  const seen = readFileSync(log, 'utf8');
+  assert.match(seen, /^GIT_DIR=.+/m, 'git did set GIT_DIR for the hook');
+  assert.match(seen, /^validate=0$/m, seen);
+  assert.match(seen, /^rank=0$/m, seen);
+  assert.match(seen, /^OPP-0001\s.*\byes\b/m, 'the dependency was read and is done');
+  assert.doesNotMatch(seen, /could not be read|unreachable|cannot be checked/);
+  assert.deepEqual(footprint(alpha, dirs), before);
+  assert.equal(has(alpha, betaHead), false, 'none of the other project\'s objects are here');
+  assert.equal(has(linked, betaHead), false);
+});
+
+test('an item file that is there but too large, or not a file, is invalid (it blocks), not an unknown item', () => {
+  const beta = project('beta', {
+    // A finished item, padded past the limit with a comment.
+    'OPP-0001.yaml': `${yaml(item('OPP-0001', DONE))}# ${'x'.repeat(MAX_ITEM_BYTES)}\n`,
+    'OPP-0002.yaml': yaml(item('OPP-0002', DONE)),
+  });
+  // A directory where the item file should be.
+  mkdirSync(join(beta, 'matrix', 'opportunities', 'OPP-0003.yaml'));
+  writeFileSync(join(beta, 'matrix', 'opportunities', 'OPP-0003.yaml', 'inside'), 'x\n');
+  git(beta, ['add', '.']);
+  git(beta, ['commit', '--quiet', '-m', 'a directory'], { env: ident });
+
+  const files = gitReader(Project.parse({ id: 'beta', repo: beta }), ['OPP-0001', 'OPP-0002', 'OPP-0003', 'OPP-0004'])!;
+  assert.equal(files.get('OPP-0001'), UNREADABLE);
+  assert.equal(typeof files.get('OPP-0002'), 'string');
+  assert.equal(files.get('OPP-0003'), UNREADABLE);
+  assert.equal(files.get('OPP-0004'), null);
+
+  const deps = ['beta/OPP-0001', 'beta/OPP-0002', 'beta/OPP-0003', 'beta/OPP-0004'];
+  const r = resolveExternal([opp('OPP-0001', { depends_on: deps })], { flag: writeIndex([{ id: 'beta', repo: beta }]), env: {}, home: EMPTY_HOME });
+  assert.deepEqual(Object.fromEntries(r.statuses), { 'beta/OPP-0001': 'invalid', 'beta/OPP-0002': 'done', 'beta/OPP-0003': 'invalid', 'beta/OPP-0004': 'unknown-item' });
+  assert.equal(readiness(opp('OPP-0001', { depends_on: ['beta/OPP-0001'] }), new Map(), r.statuses).ready, false);
+});
+
+test('cli: release refuses an item of another project', () => {
+  const alpha = project('alpha', { 'OPP-0001.yaml': yaml(item('OPP-0001')) });
+  for (const args of [['release', 'beta/OPP-0001'], ['release', 'beta/OPP-0001', '--force']]) {
+    const r = lodestar(alpha, args);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /^error: release takes an item of this repo \(OPP-NNNN\)\. beta\/OPP-0001 is an item in another project/);
+  }
 });
