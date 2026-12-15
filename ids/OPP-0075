@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0075",
+  "agent": "builder-b021",
+  "title": "Docs connector: verify the Notion source against a real workspace, read-only, with an owner-supplied token",
+  "at": "2026-12-15T04:16:51.494Z"
+}
