@@ -3,7 +3,7 @@ title: "PR privacy check: use the pull_request trigger, which GitHub allows on
   public r…"
 type: build
 pillar: golden-path
-status: scored
+status: done
 summary: "One-off ask, registered with `lodestar quick`: PR privacy check: use
   the pull_request trigger, which GitHub allows on public repos"
 source:
@@ -28,3 +28,8 @@ agent_mode: autonomous
 acceptance:
   - "PR privacy check: use the pull_request trigger, which GitHub allows on
     public repos"
+actuals:
+  effort: 1
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/15
+  notes: The pull request job had never started; the startup failure only shows on the run page. Found when the secret was first set.
