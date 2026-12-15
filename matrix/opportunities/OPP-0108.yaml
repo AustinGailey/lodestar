@@ -3,16 +3,38 @@ title: "Publishing: a dry run of posts run reports a send-held post as held, not
   as a dry run"
 type: build
 pillar: golden-path
-status: candidate
+status: scored
 summary: "In runDue (src/publish/run.ts) the dry-run branch runs before the
   send-hold check, so `posts run --dry-run` reports an approved post with
   `sendHeld` (or a local held marker) as `dry run ... nothing sent` and writes
-  its outbox file, while a real run reports it as blocked and held (exit 3
-  since OPP-0091). A dry run should say what a real run would: report it as
-  blocked with the held note and `held: true`. Nothing is sent either way, so
-  this is wording and exit code only. Found while building OPP-0091."
+  its outbox file, while a real run reports it as blocked and held (exit 3 since
+  OPP-0091). A dry run should say what a real run would: report it as blocked
+  with the held note and `held: true`. Nothing is sent either way, so this is
+  wording and exit code only. Found while building OPP-0091."
 source:
   - OPP-0091
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 2
+  time_criticality: 1
+  risk_reduction: 2
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "posts run --dry-run would say what a real run does for a send-held post
+    (blocked, held), so a rehearsal stops promising a send. Confidence high.
+    Evidence: src/publish/run.ts, OPP-0091."
+  time_criticality: "Needs a post with a send hold, which only follows an
+    unfinished send; nothing is sent either way. Confidence high. Evidence:
+    OPP-0091."
+  risk_reduction: "A dry run that hides a held post can lead a person to expect a
+    send that will be refused; wording and exit code only. Confidence medium.
+    Evidence: src/publish/run.ts."
+  feasibility: "In runDue the held check (sendHeld or the local marker, heldNote)
+    already exists after the dry-run branch; move it ahead or repeat it there.
+    Confidence high. Evidence: src/publish/run.ts."
+  effort: "Reorder one check in runDue and add a dry-run test for a held post.
+    Confidence high. Evidence: src/publish/run.ts."

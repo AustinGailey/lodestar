@@ -1,0 +1,18 @@
+id: OPP-0118
+title: "Decision 0043: say that the dispatch sweep fails closed on an unreadable
+  presence record"
+type: build
+pillar: governance
+status: candidate
+summary: Docs only. Since PR 43 the dispatch sweep in src/dispatch/dispatch.ts
+  calls humansOf, so an unreadable presence record makes the sweep throw where
+  it used to succeed. That fails closed and is intended, but decision 0043 does
+  not mention it (review of PR 43). Add one sentence to the decision's
+  consequences.
+source:
+  - pr:#43
+rationale:
+  effort: "Provisional 1 (raw guess 1; `lodestar velocity` x1.01 for build items). One sentence in a decision record."
+depends_on: []
+agent_mode: autonomous
+acceptance: []

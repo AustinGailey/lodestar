@@ -2,7 +2,7 @@ id: OPP-0106
 title: "Matrix dashboard: a human's quiet claim is not marked stale"
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: From OPP-0090 (decision 0043). The static Matrix dashboard
   (src/dashboard/model.ts holderOf and its claims list) marks a human's quiet
   claim stale with isStale alone. Pass the human identities (humansOf) and use
@@ -12,3 +12,25 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 2
+  time_criticality: 1
+  risk_reduction: 2
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "The static Matrix dashboard stops marking a person's quiet claim stale,
+    matching the CLI and report. Confidence high. Evidence:
+    src/dashboard/model.ts,
+    docs/decisions/0043-a-humans-claim-is-never-stale.md."
+  time_criticality: "A wrong stale marker on a published page; nothing waits on
+    it. Confidence medium. Evidence: OPP-0090."
+  risk_reduction: "A false stale marker can prompt someone to steal or chase a
+    person's claim; display only. Confidence medium. Evidence:
+    src/dashboard/model.ts."
+  feasibility: "The model already reads bus agents with roles (agentLabels picks
+    out humans), so holderOf and the claims list just call isStaleFor.
+    Confidence high. Evidence: src/dashboard/model.ts, src/bus/claims.ts."
+  effort: "Two call sites and a test in test/dashboard.test.ts. Confidence high.
+    Evidence: src/dashboard/model.ts, test/dashboard.test.ts."

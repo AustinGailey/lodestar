@@ -1,0 +1,21 @@
+id: OPP-0112
+title: The bare id human counts as a human only when its presence record says so
+type: build
+pillar: security-stability
+status: candidate
+summary: humansOf treats the default id human as a registered human whenever no
+  presence record claims that id, so an identity named human that never
+  registered passes every human check (claim takeover, Observatory commands, the
+  plan and merge checks). Noted as pre-existing in the reviews of PR 39, PR 40
+  and PR 44. Decide whether the bare id needs a human presence record like any
+  other, how a fresh repo's first human registers, and update humansOf,
+  isHumanActor and their tests together.
+source:
+  - pr:#40
+  - pr:#39
+  - pr:#44
+rationale:
+  effort: "Provisional 3 (raw guess 3; `lodestar velocity` x1.01 for build items). Small code change, but every human check and the first-run path need tests, and likely a decision record."
+depends_on: []
+agent_mode: agent+review
+acceptance: []

@@ -1,0 +1,19 @@
+id: OPP-0111
+title: inbox and thread print bus message bodies with control characters removed
+type: build
+pillar: security-stability
+status: candidate
+summary: lodestar inbox prints a message body as the sender wrote it, so an
+  escape sequence or other control character in another agent's post reaches the
+  reader's terminal (found in the fourth review of PR 1, carried from the third;
+  older than that PR). Replace control characters (C0, DEL, C1, U+2028/2029,
+  direction marks) wherever bus message text is printed, as caller text is
+  already cleaned before it is stored elsewhere, and test it with a hostile
+  body.
+source:
+  - pr:#1
+rationale:
+  effort: "Provisional 2 (raw guess 2; `lodestar velocity` x1.01 for build items). One print path plus the existing cleaner and a hostile-body test."
+depends_on: []
+agent_mode: agent+review
+acceptance: []

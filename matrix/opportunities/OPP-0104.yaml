@@ -2,7 +2,7 @@ id: OPP-0104
 title: release --force of a human's claim needs a human
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: From OPP-0090 (decision 0043). A human's claim is never stale and claim
   --steal cannot take it, but lodestar release OPP-X --force by any agent still
   deletes it (src/bus/claims.ts release). Make release --force of a claim held
@@ -13,3 +13,28 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 5
+  feasibility: 8
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "Closes the one path left by which any agent can remove a person's claim,
+    which decision 0043 otherwise protects from steal and the reaper. Confidence
+    high. Evidence: src/bus/claims.ts,
+    docs/decisions/0043-a-humans-claim-is-never-stale.md."
+  time_criticality: "Human claims via --for-human are in use now, so the gap is
+    live, but no misuse seen. Confidence medium. Evidence: OPP-0090."
+  risk_reduction: "An agent's --force silently drops the human's hold and lets
+    another agent claim the item; the refusal makes that a human's call.
+    Confidence high. Evidence: src/bus/claims.ts, src/cli.ts."
+  feasibility: "release already reads the claim inside one transaction and
+    humanClaimRefusal exists; it needs the human identities in that view and
+    must fail closed when presence cannot be read. Confidence high. Evidence:
+    src/bus/claims.ts, src/bus/agents.ts."
+  effort: "A guard in release, the human-identity read with a fail-closed path,
+    the refusal text, tests for agent, human and unreadable presence; the order
+    exception may add a step. Confidence medium. Evidence: src/bus/claims.ts,
+    OPP-0090."
