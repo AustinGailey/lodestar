@@ -4,6 +4,7 @@ import { openEmbedded } from '../db/engine.ts';
 import { migrate } from '../db/migrate.ts';
 import { DEFAULT_OVERLAP, DEFAULT_STALE_DAYS, FLAG_KINDS, FLAG_WORDING, refreshFlags, type Flag } from './flags.ts';
 import { EXIT_PARTIAL, importDocs, isPartial } from './import.ts';
+import { CONFLUENCE_EMAIL_ENV, CONFLUENCE_SITE_ENV, CONFLUENCE_TOKEN_ENV, ENV_NAME_REFUSED, confluencePageId, confluenceSource, isSpaceKey } from './confluence.ts';
 import { NOTION_TOKEN_ENV, TOKEN_ENV_REFUSED, isEnvName, notionPageId, notionSource } from './notion.ts';
 import { DocsSourceError, type DocsSource } from './types.ts';
 
@@ -12,6 +13,11 @@ export const DOCS_HELP = `Docs connector (docs/docs-connector.md): a company's d
                                    Read the pages shared with the owner's integration (optionally only those under one
                                    page) into sot_docs, each with where it came from. The token is read from the
                                    environment variable NAME (default ${NOTION_TOKEN_ENV}); it is never stored or printed.
+  docs import --embedded --data-dir DIR --source confluence --space KEY [--root PAGE_ID]
+              [--site-env NAME] [--email-env NAME] [--token-env NAME]
+                                   Read the current pages of one Confluence Cloud space. The site (<name>.atlassian.net),
+                                   account email and API token are read from environment variables (default
+                                   ${CONFLUENCE_SITE_ENV}, ${CONFLUENCE_EMAIL_ENV}, ${CONFLUENCE_TOKEN_ENV}); none is stored or printed.
                                    Exit ${EXIT_PARTIAL}: a partial run. Some documents could not be read whole; what was
                                    stored for them is kept as it was, and the counts say how many
   docs flags  --embedded --data-dir DIR [--stale-days N] [--overlap N] [--json]
@@ -24,6 +30,9 @@ export interface DocsFlags {
   'data-dir'?: string;
   source?: string;
   'token-env'?: string;
+  space?: string;
+  'site-env'?: string;
+  'email-env'?: string;
   root?: string;
   'stale-days'?: string;
   overlap?: string;
@@ -78,22 +87,46 @@ export async function docsCommand(repo: string, sub: string | undefined, flags: 
   let staleDays = DEFAULT_STALE_DAYS;
   let overlap = DEFAULT_OVERLAP;
   if (sub === 'import') {
-    if ((flags.source ?? 'notion') !== 'notion') {
-      err('error: the only docs source so far is notion');
+    const kind = flags.source ?? 'notion';
+    if (kind !== 'notion' && kind !== 'confluence') {
+      err('error: --source takes notion or confluence');
       return 1;
     }
-    if (flags.root !== undefined) {
-      root = notionPageId(flags.root) ?? undefined;
-      if (!root) {
-        err('error: --root takes a Notion page id');
+    if (kind === 'confluence') {
+      if (!isSpaceKey(flags.space)) {
+        err('error: --source confluence needs --space KEY, a Confluence space key (letters, digits, _ ~ : -, at most 128)');
         return 1;
       }
+      if (flags.root !== undefined) {
+        root = confluencePageId(flags.root) ?? undefined;
+        if (!root) {
+          err('error: --root takes a Confluence page id (digits)');
+          return 1;
+        }
+      }
+      if ([flags['site-env'], flags['email-env'], flags['token-env']].some((n) => n !== undefined && !isEnvName(n))) {
+        err(`error: ${ENV_NAME_REFUSED}`);
+        return 1;
+      }
+      source = confluenceSource({ space: flags.space, fetch: deps.fetch, env: deps.env, siteEnv: flags['site-env'], emailEnv: flags['email-env'], tokenEnv: flags['token-env'] });
+    } else {
+      if (flags.space !== undefined || flags['site-env'] !== undefined || flags['email-env'] !== undefined) {
+        err('error: --space, --site-env and --email-env are for --source confluence');
+        return 1;
+      }
+      if (flags.root !== undefined) {
+        root = notionPageId(flags.root) ?? undefined;
+        if (!root) {
+          err('error: --root takes a Notion page id');
+          return 1;
+        }
+      }
+      if (flags['token-env'] !== undefined && !isEnvName(flags['token-env'])) {
+        err(`error: ${TOKEN_ENV_REFUSED}`);
+        return 1;
+      }
+      source = notionSource({ fetch: deps.fetch, env: deps.env, tokenEnv: flags['token-env'] });
     }
-    if (flags['token-env'] !== undefined && !isEnvName(flags['token-env'])) {
-      err(`error: ${TOKEN_ENV_REFUSED}`);
-      return 1;
-    }
-    source = notionSource({ fetch: deps.fetch, env: deps.env, tokenEnv: flags['token-env'] });
   } else {
     if (flags['stale-days'] !== undefined) {
       staleDays = Number(flags['stale-days']);

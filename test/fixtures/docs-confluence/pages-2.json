@@ -1,0 +1,43 @@
+{
+  "results": [
+    {
+      "id": "9100005",
+      "status": "current",
+      "title": "Listed ZEBRA-MARKER-7731 9100005",
+      "spaceId": "7731001",
+      "parentId": "9100001",
+      "parentType": "page",
+      "position": 0,
+      "authorId": "invented-author",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "version": {
+        "number": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z"
+      },
+      "_links": {
+        "webui": "/spaces/ZEBRA-MARKER-7731/pages/9100005"
+      }
+    },
+    {
+      "id": "9100006",
+      "status": "current",
+      "title": "Listed ZEBRA-MARKER-7731 9100006",
+      "spaceId": "7731001",
+      "parentId": null,
+      "parentType": null,
+      "position": 0,
+      "authorId": "invented-author",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "version": {
+        "number": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z"
+      },
+      "_links": {
+        "webui": "/spaces/ZEBRA-MARKER-7731/pages/9100006"
+      }
+    }
+  ],
+  "_links": {
+    "base": "https://zebra-marker-7731.atlassian.net/wiki"
+  }
+}

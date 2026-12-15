@@ -1,8 +1,9 @@
 # The Course panel
 
-The place in the dashboard where a human sets the course: the [heading](autonomy.md#the-heading),
-the [automation level](autonomy.md#the-dial) with its per-check modes, and the hold windows. It
-shows what applies now, where it came from, and what agents will pick next.
+The place in the [Observatory](observatory.md) where a human sets the course: the
+[heading](autonomy.md#the-heading), the [automation level](autonomy.md#the-dial) with its per-check
+modes, and the hold windows. It shows what applies now, where it came from, and what agents will
+pick next.
 
 ```bash
 npx lodestar hello --role human --id <your-id>   # once: register your identity as a human
@@ -15,7 +16,7 @@ Or open `http://127.0.0.1:4680/settings` for the panel on a page by itself.
 
 ```mermaid
 flowchart LR
-  page["Dashboard page<br/>&lt;lodestar-course&gt;"] -->|"GET, POST + x-war-token"| api["/api/settings"]
+  page["Observatory page<br/>&lt;lodestar-course&gt;"] -->|"GET, POST + x-war-token"| api["/api/settings"]
   api --> gate{"human identity?"}
   gate -->|"no: 403, panel is read-only"| page
   gate -->|yes| mods["heading module<br/>policy module"]
@@ -42,7 +43,7 @@ ids that are not in the matrix are listed as unknown. The preview writes nothing
 ## Who can change things
 
 Only a human identity. Register one with `npx lodestar hello --role human --id <id>` and start
-the dashboard with `--as <id>`. An agent, or any identity that is not a human, gets the same
+the Observatory with `--as <id>`. An agent, or any identity that is not a human, gets the same
 panel read-only, with the reason shown, and the server refuses its changes with 403.
 
 What [never changes at any level](autonomy.md#what-never-changes-at-any-level) is not on the
@@ -50,7 +51,7 @@ panel: the review gate, the human veto and the release gate's journeys have no s
 
 ## API
 
-All routes answer on localhost only, with the same checks as the dashboard's command route.
+All routes answer on localhost only, with the same checks as the Observatory's command route.
 
 | Route | Body | Returns |
 |---|---|---|
@@ -75,7 +76,7 @@ the preview included. Errors are `{ ok: false, message }`:
 ## Embedding it in another page
 
 The panel is one custom element with no dependencies and no external assets. A page served by the
-dashboard adds one script tag carrying the page's nonce:
+Observatory adds one script tag carrying the page's nonce:
 
 ```html
 <script nonce="PAGE_NONCE" src="/settings/panel.js"></script>
@@ -95,7 +96,7 @@ or place it in the page flow:
 
 | Attribute | Default | Use |
 |---|---|---|
-| `token` | `window.__WAR__?.token` | The dashboard token sent as `x-war-token` |
+| `token` | `window.__WAR__?.token` | The Observatory's token sent as `x-war-token` |
 | `api` | `''` (same origin) | Base URL in front of `/api/settings` |
 | `inline` | off | Render in the page flow instead of as a drawer |
 

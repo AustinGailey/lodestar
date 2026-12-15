@@ -8,8 +8,8 @@ import { git } from '../git.ts';
 import { BusConflict, transact, type BusView } from '../bus/bus.ts';
 import { identityOf, type Agent } from '../bus/agents.ts';
 import { post } from '../bus/messages.ts';
-import { claimPath, type Claim } from '../bus/claims.ts';
-import { missingString, parseJson, readRecords, type Skipped } from '../bus/malformed.ts';
+import { readClaim } from '../bus/claims.ts';
+import { MalformedRecord, missingString, parseJson, readRecords, type Skipped } from '../bus/malformed.ts';
 
 export const VERDICTS = ['approve', 'request-changes', 'comment'] as const;
 export type Verdict = (typeof VERDICTS)[number];
@@ -86,10 +86,20 @@ export function gateOf(view: BusView, pr: number, sha: string): PrGate {
   const skipped: Skipped[] = [];
   const request = readRequest(view, pr, skipped);
   const reviews = listReviews(view, pr, skipped);
-  let gate = evaluate(request, reviews, sha, authorsOf(view, request));
-  const unread = skipped.filter((s) => !s.path.endsWith('/request.json'));
-  if (gate.state === 'success' && unread.length) {
-    gate = { state: 'pending', description: `${unread.length} unreadable review record(s) of PR #${pr}: ${unread.map((s) => s.path).join(', ')}; a human must repair or remove them on the bus` };
+  let authors: string[] | MalformedRecord;
+  try {
+    authors = authorsOf(view, request);
+  } catch (e) {
+    if (!(e instanceof MalformedRecord)) throw e;
+    authors = e;
+  }
+  let gate = evaluate(request, reviews, sha, authors instanceof MalformedRecord ? [] : authors);
+  const unread = skipped.filter((s) => !s.path.endsWith('/request.json')).map((s) => s.path);
+  if (authors instanceof MalformedRecord) {
+    // Fail closed: the claim's holder counts as an author and cannot be read, so it might be the reviewer.
+    if (gate.state !== 'failure') gate = { state: 'pending', description: `The claim on ${request!.opp} is unreadable, so its holder (an author) is unknown: ${authors.message}` };
+  } else if (gate.state === 'success' && unread.length) {
+    gate = withUnreadable(gate, pr, unread);
   } else if (!request && skipped.some((s) => s.path.endsWith('/request.json'))) {
     gate = { state: 'pending', description: `The review request is unreadable (${requestPath(pr)}); a human must repair or remove it on the bus` };
   }
@@ -97,12 +107,24 @@ export function gateOf(view: BusView, pr: number, sha: string): PrGate {
 }
 
 /**
+ * gateOf's rule for unreadable review records, for every place that shows the gate (the
+ * Observatory, the report): a `success` with any unreadable review record of the PR stays pending,
+ * naming the files. Other states are returned as they are. `unreadable` holds bus paths of review
+ * records only, never request.json.
+ */
+export function withUnreadable(gate: Gate, pr: number, unreadable: readonly string[]): Gate {
+  if (gate.state !== 'success' || !unreadable.length) return gate;
+  return { state: 'pending', description: `${unreadable.length} unreadable review record(s) of PR #${pr}: ${unreadable.join(', ')}; a human must repair or remove them on the bus` };
+}
+
+/**
  * Everyone who counts as an author of the PR, and so can't review it: whoever requested
- * review, plus the current holder of the opportunity's claim.
+ * review, plus the current holder of the opportunity's claim. A malformed claim throws
+ * `MalformedRecord`: its holder is unknown and might be the reviewer.
  */
 export function authorsOf(view: BusView, request: ReviewRequest | null): string[] {
   if (!request) return [];
-  const holder = request.opp ? view.readJson<Claim>(claimPath(request.opp))?.agent : undefined;
+  const holder = request.opp ? readClaim(view, request.opp)?.agent : undefined;
   return [request.author, ...(holder && holder !== request.author ? [holder] : [])];
 }
 
@@ -143,7 +165,7 @@ export function requestReview(
     if (existing && existing.author !== agent.id) {
       throw new BusConflict(`PR #${req.pr} review was requested by ${existing.author}; only the author re-requests`);
     }
-    const holder = view.readJson<Claim>(claimPath(req.opp))?.agent;
+    const holder = readClaim(view, req.opp)?.agent;
     if (!holder) throw new BusConflict(`${req.opp} isn't claimed; claim it before requesting review`);
     if (holder !== agent.id) {
       throw new BusConflict(`${req.opp} is claimed by ${holder}; only the claim holder requests review`);

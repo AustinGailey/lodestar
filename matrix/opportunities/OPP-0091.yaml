@@ -2,7 +2,7 @@ id: OPP-0091
 title: "Publishing: reap and posts run flag a send lock nobody finished"
 type: build
 pillar: golden-path
-status: scored
+status: done
 summary: "A send lock with no result never expires (decision 0025) and is
   reported as blocked, which does not change the exit code of posts run, so a
   scheduler does not flag it and a human sees it only in posts due or posts
@@ -15,7 +15,18 @@ source:
   - OPP-0059
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "`lodestar reap` (and `--dry-run`) prints one line per approved post held by
+    a send lock older than ten minutes, an unreadable lock or a send hold, and
+    writes nothing to any post."
+  - "`lodestar posts run` prints a summary line and exits 3 when at least one
+    post is held and none failed; a failure still exits 1; a fresh lock and
+    other blocked posts keep exit 0."
+  - "No lock expires, no command clears or frees a lock, and no post is sent
+    again by this change (tests prove the post record is unchanged)."
+  - "docs/publishing.md documents exit 3 and the reap line; decision 0045
+    records the choice."
+  - "`npm run check` passes."
 scores:
   value: 4
   time_criticality: 2
@@ -40,3 +51,8 @@ rationale:
     scheduler-visible change, so a doc line in docs/publishing.md), tests on a
     temp bus. Confidence medium. Evidence: src/bus/reaper.ts,
     src/publish/run.ts, docs/publishing.md, OPP-0059."
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/38
+  notes: "heldPosts() in src/publish/rules.ts lists approved posts with a non-fresh send lock (old, unreadable or future time) or a send hold, using the existing lockNote words. RunResult gains `held: true`, set at the three held sites in runDue (old lock from SendLocked, the dry-run lock note, sendHeld or the local held marker), never on a fresh lock; `posts run` prints a summary line and exits 3 via runExitCode (failed wins with 1). reap computes the list from the same view as the claims step and prints one oneLine-cleaned line per held post; it writes nothing about posts (tests check bytes and the bus commit). Decision 0045. Follow-up filed: OPP-0108 (a dry run reports a send-held post as a dry run, not held). No reap bus message to a human, per the plan review."

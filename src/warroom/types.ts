@@ -36,6 +36,11 @@ export interface PrState {
   reviews: Review[];
   /** Current head commit, if the remote could be read. */
   head: string | null;
+  /**
+   * Bus paths of this PR's review records that could not be read (never request.json). The gate
+   * shown for the PR stays pending while any are listed, as `review status` decides (withUnreadable).
+   */
+  unreadable?: string[];
 }
 
 /** Everything the model needs, from the real repo or from the demo world. */
@@ -77,8 +82,9 @@ export interface WarInput {
   publishError?: string;
   /**
    * The registered human identities (`humansOf` on the bus), so the page can say when its identity
-   * may not decide a post. Absent means not checked. When they could not be read, `humansError`
-   * says why and the publish actions are disabled. The server checks again on every command.
+   * may not give commands (OPP-0100) or decide a post (OPP-0060). Absent means not checked. When they
+   * could not be read, `humansError` says why and every action is disabled. The server checks again
+   * on every command.
    */
   humans?: string[];
   humansError?: string;
@@ -286,6 +292,12 @@ export interface Snapshot {
   source: string;
   me: Agent | null;
   canCommand: boolean;
+  /**
+   * Why no command runs from this identity, when it may command but is not registered as a human on
+   * the bus (or who is can't be read). The page disables the actions it builds itself with this as the
+   * reason; the server's own actions already carry it. Advisory: every command re-checks it.
+   */
+  commandBlock?: string;
   /** This project as a star system: the AI at the centre, a planet per category. */
   project: ProjectView;
   /** Every venture and project in view. Without a portfolio file: this project alone. */

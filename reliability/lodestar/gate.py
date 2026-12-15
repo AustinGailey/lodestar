@@ -26,12 +26,15 @@ fails its check after publishing is rolled back, whether this process published 
        verify output tail and the rollback return code), and release the lock
 
   --done <token>: the app must load (LODESTAR_APPS_PATH set as for the first call) and the token must be the lock's;
-  otherwise exit 1, nothing runs and the lock is kept. It is refused while the lock belongs to a release that runs its
-  own publish command (only a lock that printed GO is finished with --done). With no verify command (flag or app.json)
-  it records "published" and exits 0 as it always did. With one, it takes $LODESTAR_HOME/locks/<app>.<token>.finishing
-  (O_EXCL, so two --done calls cannot both verify), checks the lock again, then does step 5 and 6. A --verify or
-  --rollback given as a flag on the first call is not stored (no command is ever read back from the lock file): the
-  lock only notes that the flag was given, and --done exits 1 until the flag is repeated or app.json supplies one.
+  otherwise exit 1, nothing runs and the lock is kept. With no lock it always exits 1 and nothing is run or recorded: a
+  token that already finished says so, any other token (a typo, another app's token) gets "no release in progress"
+  (decision 0041). --done and --abort given without a token (no value, or an empty one) are usage errors, exit 1,
+  before any lock, record or command. --done is refused while the lock belongs to a release that runs its own publish
+  command (only a lock that printed GO is finished with --done). With no verify command (flag or app.json) it records
+  "published" and exits 0 as it always did. With one, it takes $LODESTAR_HOME/locks/<app>.<token>.finishing (O_EXCL,
+  so two --done calls cannot both verify), checks the lock again, then does step 5 and 6. A --verify or --rollback
+  given as a flag on the first call is not stored (no command is ever read back from the lock file): the lock only
+  notes that the flag was given, and --done exits 1 until the flag is repeated or app.json supplies one.
   --abort <token> removes the lock and a .finishing marker; a --done that was still running records its own verdict
   as well, and both rows say so.
 
@@ -785,6 +788,9 @@ def evaluate(app):
 def release(app, who, note, version=None, cmd=None, done=None, abort=None, force_reason=None, verify=None, rollback=None,
             verify_attempts=1, verify_wait=10, publish_timeout=None, verify_timeout=None, rollback_timeout=None):
     no_nul(app=app, __who=who, __note=note, __version=version)
+    for flag, token in (("--done", done), ("--abort", abort)):   # given at all, it needs a token: never True or "" (0041)
+        if token is not None and token is not False and not (isinstance(token, str) and token):
+            raise SystemExit("release: %s needs a token (nothing was published)" % flag)
     if abort and not done:
         return _abort(app, who, note, version, abort)
     old = _install()
@@ -838,10 +844,9 @@ def _done(app, who, note, version, token, verify, rollback, attempts, wait, publ
         if seen is not None:   # this token already finished (a repeated --done, e.g. a re-run CI step): never overwrite it
             raise SystemExit("release --done refused: this token already finished: %s at %s. Nothing was run or recorded. A new "
                              "release needs a new GO." % (one_line(seen["verdict"], 40), one_line(seen["at"], 40)))
-        # a token never seen: as before this is recorded as published; nothing is run
-        record(app, who, version, note or "", "published", {"token": token})
-        snapshot(app)
-        return 0
+        # a token never seen (a typo, another app's token): nothing to finish here, so nothing is run or recorded (0041)
+        raise SystemExit("release --done refused: no release in progress for %s (no lock, and this token has no verdict). Nothing was "
+                         "run or recorded. Take a GO first, or check the token." % one_line(app, 80))
     if L.get("token") != token:
         raise SystemExit("lock token mismatch: held by %s (%s)" % (one_line(L.get("who"), 80), one_line(L.get("token"), 40)))
     if L.get("stage") not in (None, "go"):   # a lock from before `stage` existed counts as a GO lock

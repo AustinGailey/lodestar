@@ -26,6 +26,8 @@ import { reap } from '../src/bus/reaper.ts';
 import { resolve } from '../src/autonomy/policy.ts';
 import { buildReport } from '../src/report/report.ts';
 import type { WarInput } from '../src/warroom/types.ts';
+import { readLive } from '../src/warroom/sources.ts';
+import { buildSnapshot } from '../src/warroom/model.ts';
 import { OPP_YAML, makeRemote } from './helpers.ts';
 
 const alice: Agent = { id: 'builder-a', role: 'builder' };
@@ -101,6 +103,36 @@ test('review gate: any skipped review record of the PR keeps it from success, wh
   // A record that is readable and about another commit is outdated as always; only repair or removal clears a skipped one.
   plant(repo, { [misnamed]: JSON.stringify({ ...verdict, sha: head.slice(0, 12) }) });
   assert.equal(gateOf(fetchBus(repo), 7, head).gate.state, 'success');
+});
+
+test('Observatory and report: an unreadable review record shows the gate as gateOf computes it, naming the file', async () => {
+  const { repo, head } = approvedPr();
+  const bad = 'reviews/pr-7/20270101T000000000Z-reviewer-s-bbbbbbbbbbbb.json';
+  register(repo, hank); // only a registered human sees the Observatory's actions enabled (OPP-0100)
+  plant(repo, { [bad]: JSON.stringify({ verdict: 'request-changes' }) });
+  const policy = resolve({ level: 'autopilot' }, 'file');
+
+  const live = await readLive(repo, hank, { reliability: false });
+  assert.deepEqual(live.prs.map((p) => [p.request.pr, p.head, p.unreadable]), [[7, head, [bad]]]);
+  assert.ok(live.warnings.includes('review records for PR #7 are malformed; skipped'), 'the warning stays');
+  const cli = gateOf(fetchBus(repo), 7, head).gate;
+  assert.equal(cli.state, 'pending');
+  const entry = buildSnapshot(live).gates.find((g) => g.id === 'review')!.entries[0]!;
+  assert.deepEqual([entry.state, entry.detail], ['waiting', cli.description]);
+  assert.equal(entry.actions.find((x) => x.cmd === 'merge')!.disabled, 'review gate: pending');
+  const state = buildReport(live, policy, new Set(['hank'])).openPrs[0]!.state;
+  assert.equal(state, 'waiting for review (1 review record(s) unreadable)');
+  assert.ok(!state.includes('reviews/'), 'the report names no path');
+
+  // Repaired: every display agrees with the CLI again.
+  plant(repo, { [bad]: JSON.stringify({ pr: 7, sha: 'c'.repeat(40), reviewer: 'reviewer-s', verdict: 'request-changes', blocking: 1, body: 'x', at: '2027-01-01T00:00:00Z' }) });
+  const fixed = await readLive(repo, hank, { reliability: false });
+  assert.equal(fixed.prs[0]!.unreadable, undefined);
+  assert.equal(gateOf(fetchBus(repo), 7, head).gate.state, 'success');
+  const clear = buildSnapshot(fixed).gates.find((g) => g.id === 'review')!.entries[0]!;
+  assert.equal(clear.state, 'clear');
+  assert.equal(clear.actions.find((x) => x.cmd === 'merge')!.disabled, undefined);
+  assert.equal(buildReport(fixed, policy, new Set(['hank'])).openPrs[0]!.state, 'approved, ready to merge');
 });
 
 test('review request: an unreadable request.json is not written over, so its author cannot change', () => {
@@ -354,15 +386,16 @@ test('score: the holder of a claim the list skipped is still seen as holding the
   writeFileSync(join(a!, 'matrix', 'opportunities', 'OPP-0001.yaml'), OPP_YAML.replace('status: selected', 'status: candidate'));
   writeFileSync(join(a!, 'proposal.yaml'), '{}');
   const score = () => run(a!, AS_ALICE, 'score', 'OPP-0001', '--from', 'proposal.yaml');
-  // alice holds it, in a record without heartbeatAt.
+  // alice holds it, in a record without heartbeatAt: the claim read by path has the list's shape
+  // check (OPP-0088), so it refuses naming the file rather than trusting the damaged record's holder.
   plant(a!, { 'claims/OPP-0001.json': JSON.stringify({ opp: 'OPP-0001', agent: 'builder-a', branch: 'b', claimedAt: '2026-01-01T00:00:00Z' }) });
   let r = score();
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /you hold the claim on OPP-0001/);
+  assert.match(r.stderr, /malformed bus record claims\/OPP-0001\.json: "heartbeatAt" is missing.*Nobody can tell whether you hold OPP-0001/);
   plant(a!, { 'claims/OPP-0001.json': '{ "opp": "OPP-0001", "agent": "builder-a"' });
   r = score();
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /the claim on OPP-0001 is unreadable/);
+  assert.match(r.stderr, /malformed bus record claims\/OPP-0001\.json: .*Nobody can tell whether you hold OPP-0001/);
 });
 
 test('branches prune deletes nothing while a claim is unreadable; inbox --mark-read does not move past a skipped message', () => {

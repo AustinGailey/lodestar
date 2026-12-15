@@ -11,11 +11,11 @@ import type { Agent } from '../src/bus/agents.ts';
 import { attemptTransition, decidePost, decideTransition, DuplicateRef, isSendLocked, legalTransition, listPosts, lockTransition, markPublished, newSendRun, publishedCommand, publishTransition, queuePost, recordAttempt, recordLegal, SendLocked, takeSendLock, type QueuedPost } from '../src/bus/posts.ts';
 import { resolve, type Policy } from '../src/autonomy/policy.ts';
 import { adapterFor, DEFAULT_PUBLISH, holdHoursFor, loadPublishConfig, parsePublish, type PublishConfig } from '../src/publish/config.ts';
-import { approveVerdict, duePosts, isDue, legalCleared, legalGateFor, legalRecordVerdict, legalState, LOCK_FRESH_MS, lockNote, lockView, rejectedLockNote, scheduleProblem, sendVerdict } from '../src/publish/rules.ts';
+import { approveVerdict, duePosts, heldPosts, isDue, legalCleared, legalGateFor, legalRecordVerdict, legalState, LOCK_FRESH_MS, lockNote, lockView, rejectedLockNote, scheduleProblem, sendVerdict } from '../src/publish/rules.ts';
 import { modulePath } from '../src/channels/adapters.ts';
 import { dryRunAdapter, loadAdapter, signatureOf, UncertainSendError, webhookAdapter } from '../src/publish/adapters.ts';
 import type { PostingAdapter } from '../src/channels/types.ts';
-import { describeResult, runDue } from '../src/publish/run.ts';
+import { describeResult, heldSummary, runDue, runExitCode, type RunResult } from '../src/publish/run.ts';
 import { makeRemote } from './helpers.ts';
 
 const author: Agent = { id: 'herald-a', role: 'builder' };
@@ -1033,11 +1033,13 @@ test('posts run and the cli: a lock of any shape blocks, and prints as one clean
     const results = new Map((await runDue(b!, approver, { config: c, env: {}, dryRun, adapterOf: () => fake.adapter })).map((r) => [r.id, r]));
     for (const id of Object.keys(shapes)) {
       assert.equal(results.get(id)!.outcome, 'blocked', `${id} (dry run: ${dryRun})`);
+      assert.equal(results.get(id)!.held, true, `${id} is held (dry run: ${dryRun})`);
       const line = describeResult(results.get(id)!);
       assert.doesNotMatch(line, CONTROL, id);
       assert.match(line, new RegExp(`^blocked   ${id} to x: held: a run by .+ took this post at .+ and recorded no result\\. Check the channel, then record it with \`lodestar posts published ${id}\`, or reject it and queue it again$`));
     }
     assert.equal(results.get('old-record')!.outcome, dryRun ? 'dry-run' : 'published');
+    assert.equal(results.get('old-record')!.held, undefined);
   }
   assert.deepEqual(fake.sent, ['old-record']);
   for (const id of Object.keys(shapes)) assert.deepEqual(stored(a!, id).sending, shapes[id], `${id}: the lock is as it was`);
@@ -1049,8 +1051,9 @@ test('posts run and the cli: a lock of any shape blocks, and prints as one clean
     return { code: r.status, out: r.stdout + r.stderr };
   };
   const ran = run(approver, 'posts', 'run');
-  assert.equal(ran.code, 0, 'a held post is blocked, not failed: the exit code does not change');
+  assert.equal(ran.code, 3, 'a held post is blocked, not failed: exit 3 says a human must settle it');
   const runLines = ran.out.trim().split('\n');
+  assert.equal(runLines.pop(), `${Object.keys(shapes).length} post(s) held: a human settles each (docs/publishing.md#the-send-lock)`);
   assert.equal(runLines.length, Object.keys(shapes).length, ran.out);
   for (const line of runLines) {
     assert.match(line, /^blocked   lock-\S+ to x: held: a run by .* or reject it and queue it again$/);
@@ -1070,7 +1073,9 @@ test('posts run and the cli: a lock of any shape blocks, and prints as one clean
   // A lock taken a moment ago reads as a send under way.
   handWrite(a!, 'lock-fresh', approvedRecord('lock-fresh', { sending: { run: RUN_A, by: 'runner-1', at: new Date().toISOString() } }));
   assert.match(run(approver, 'posts', 'list').out, /^lock-fresh .* · SENDING: another run is sending it \(by runner-1, since \S+\)$/m);
-  assert.match(run(approver, 'posts', 'run').out, /^blocked   lock-fresh to x: another run is sending it \(by runner-1, since \S+\)$/m);
+  const freshRun = run(approver, 'posts', 'run');
+  assert.match(freshRun.out, /^blocked   lock-fresh to x: another run is sending it \(by runner-1, since \S+\)$/m);
+  assert.match(freshRun.out, new RegExp(`^${Object.keys(shapes).length} post\\(s\\) held: `, 'm'), 'a fresh lock is not counted as held');
 
   // A human reject of a taken post: final, with one extra line saying it may be out.
   const agentReject = run(approver, 'posts', 'reject', 'lock-hostile');
@@ -1091,4 +1096,88 @@ test('posts run and the cli: a lock of any shape blocks, and prints as one clean
   assert.equal(byHand.code, 0, byHand.out);
   assert.equal('sending' in stored(a!, 'lock-null'), false);
   assert.deepEqual(fake.sent, ['old-record']);
+});
+
+test('held posts: an old, unreadable or future lock and a send hold are held; a fresh lock is a run at work', () => {
+  const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
+  const lock = (at: string) => ({ run: RUN_A, by: 'runner-1', at });
+  const posts: QueuedPost[] = [
+    approved({ id: 'fresh', sending: lock(minutesAgo(2)) }),
+    approved({ id: 'old', sending: lock(minutesAgo(11)) }),
+    approved({ id: 'future', sending: lock(new Date(NOW + 3600_000).toISOString()) }),
+    approved({ id: 'text', sending: 'yes' as unknown as QueuedPost['sending'] }),
+    approved({ id: 'null', sending: null as unknown as QueuedPost['sending'] }),
+    approved({ id: 'hold', sendHeld: { at: hoursAgo(1), reason: 'no answer' } }),
+    approved({ id: 'hold-odd', sendHeld: { at: 7, reason: 'x' } as unknown as QueuedPost['sendHeld'] }),
+    approved({ id: 'plain' }),
+    post({ id: 'queued', sending: lock(hoursAgo(5)) }),
+    approved({ id: 'pub', state: 'published', sending: lock(hoursAgo(5)) }),
+    approved({ id: 'rej', state: 'rejected', sendHeld: { at: hoursAgo(1), reason: 'x' } }),
+  ];
+  const held = heldPosts(posts, NOW);
+  assert.deepEqual(held.map((h) => h.id), ['old', 'future', 'text', 'null', 'hold', 'hold-odd']);
+  const by = new Map(held.map((h) => [h.id, h]));
+  assert.equal(by.get('old')!.note, lockNote(posts[1]!, NOW), 'the same words as posts run');
+  assert.equal(by.get('old')!.channel, 'LinkedIn');
+  assert.equal(by.get('hold')!.note, `held: an earlier send may have gone out (${hoursAgo(1)}). Check the channel, then record it with \`lodestar posts published hold\`, or reject it and queue it again`);
+  assert.match(by.get('hold-odd')!.note, /\(time not recorded\)/);
+  // Pure: the records are as they were.
+  assert.deepEqual(posts[1]!.sending, lock(minutesAgo(11)));
+});
+
+test('posts run: held is a field, never read from words; exit 1 beats 3, and 3 beats 0', async () => {
+  const r = (over: Partial<RunResult>): RunResult => ({ id: 'p', channel: 'x', outcome: 'blocked', ...over });
+  assert.equal(runExitCode([]), 0);
+  assert.equal(runExitCode([r({ detail: 'held: a run by x took this post' })]), 0, 'words alone do not make a post held');
+  assert.equal(runExitCode([r({ held: true }), r({ outcome: 'published' })]), 3);
+  assert.equal(runExitCode([r({ held: true }), r({ outcome: 'failed' })]), 1);
+  assert.equal(heldSummary([r({}), r({ outcome: 'published' })]), undefined);
+  assert.equal(heldSummary([r({ held: true }), r({ held: true })]), '2 post(s) held: a human settles each (docs/publishing.md#the-send-lock)');
+
+  // runDue: a fresh lock is not held; an old lock and a send hold are.
+  const { clones: [a, b] } = makeRemote(2);
+  handWrite(a!, 'fresh', approvedRecord('fresh', { sending: { run: RUN_A, by: 'runner-1', at: new Date().toISOString() } }));
+  handWrite(a!, 'old', approvedRecord('old', { sending: { run: RUN_A, by: 'runner-1', at: hoursAgo(24 * 400) } }));
+  handWrite(a!, 'hold', approvedRecord('hold', { sendHeld: { at: hoursAgo(1), reason: 'no answer' } }));
+  const fake = counting();
+  const results = new Map((await runDue(b!, approver, { config: cfg({}), env: {}, adapterOf: () => fake.adapter })).map((x) => [x.id, x]));
+  assert.deepEqual(fake.sent, []);
+  assert.equal(results.get('fresh')!.outcome, 'blocked');
+  assert.equal(results.get('fresh')!.held, undefined);
+  assert.equal(results.get('old')!.held, true);
+  assert.equal(results.get('hold')!.held, true);
+});
+
+test('posts run on the command line: exit 0, 3 and 1, and a held post is left byte for byte', () => {
+  const { clones: [a, b] } = makeRemote(2);
+  const cli = join(import.meta.dirname, '..', 'bin', 'lodestar.mjs');
+  const run = (...args: string[]) => {
+    const r = spawnSync(process.execPath, [cli, 'posts', 'run', ...args], { cwd: b!, encoding: 'utf8', env: { ...process.env, LODESTAR_AGENT: approver.id, LODESTAR_ROLE: approver.role } });
+    return { code: r.status, out: r.stdout + r.stderr };
+  };
+  const raw = (id: string) => fetchBus(b!).read(`posts/${id}.json`);
+  // A fresh lock only: blocked, exit 0, no summary.
+  handWrite(a!, 'fresh', approvedRecord('fresh', { sending: { run: RUN_A, by: 'runner-1', at: new Date().toISOString() } }));
+  const fresh = run();
+  assert.equal(fresh.code, 0, fresh.out);
+  assert.doesNotMatch(fresh.out, /held: a human settles/);
+  // An old lock with a hostile name: exit 3, a summary line, every line clean, the record untouched.
+  handWrite(a!, 'old', approvedRecord('old', { channel: `x\n\u202e`, sending: { run: RUN_A, by: HOSTILE, at: hoursAgo(24 * 400) } }));
+  const before = raw('old');
+  for (const args of [[], ['--dry-run']]) {
+    const held = run(...args);
+    assert.equal(held.code, 3, held.out);
+    assert.match(held.out, /^1 post\(s\) held: a human settles each \(docs\/publishing\.md#the-send-lock\)$/m);
+    for (const line of held.out.trimEnd().split('\n')) assert.doesNotMatch(line, CONTROL, line);
+    assert.match(held.out, /^blocked   old to x: held: a run by mallory .* or reject it and queue it again$/m);
+    assert.equal(raw('old'), before, `the held post is byte for byte as it was (${args.join(' ') || 'real run'})`);
+  }
+  // A failure wins: an adapter module that cannot be loaded fails the due post, exit 1.
+  writeFileSync(join(b!, 'lodestar.yaml'), 'publish:\n  adapters:\n    plain: ./no-such-adapter.mjs\n');
+  handWrite(a!, 'plain', approvedRecord('plain', { channel: 'plain' }));
+  const failed = run();
+  assert.equal(failed.code, 1, failed.out);
+  assert.match(failed.out, /^failed    plain to plain/m);
+  assert.match(failed.out, /^1 post\(s\) held: /m, 'the held line is still printed');
+  assert.equal(raw('old'), before);
 });

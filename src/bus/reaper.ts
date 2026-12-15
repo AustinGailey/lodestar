@@ -12,6 +12,8 @@ import { claimPath, isStaleFor, listClaims, skippedClaimItems, UNREADABLE_HOLDER
 import { listIncidents, type Incident } from './incidents.ts';
 import { listMessages, newMessage, parseMessage, type Message } from './messages.ts';
 import { newEvent } from './events.ts';
+import { listPosts } from './posts.ts';
+import { heldPosts, type HeldPost } from '../publish/rules.ts';
 import type { Skipped } from './malformed.ts';
 import { openAsks } from '../warroom/model.ts';
 import { assessSignal, granularityOf, granularityOfName, maxValueOf, readSignals, signalPath, written, type SignalRecord, type SignalsConfig } from '../signals/signals.ts';
@@ -44,6 +46,13 @@ export interface ReapPlan {
    * conversation it belongs to, or whether it is an ask a human still has open.
    */
   archiveHeldBy?: string[];
+  /**
+   * Approved posts a human must settle: a send lock nobody finished, or a send hold. Listed only:
+   * reap writes nothing about posts, and never touches a lock or a hold.
+   */
+  heldPosts: HeldPost[];
+  /** Set when the posts could not be read; `heldPosts` is then empty and nothing else changes. */
+  heldPostsNote?: string;
 }
 type ClaimPlan = Pick<ReapPlan, 'warn' | 'release' | 'keptForHuman'>;
 
@@ -267,6 +276,18 @@ function signalChanges(view: BusView, signalDays: number, now: number, config?: 
   return { paths, changes };
 }
 
+/**
+ * Held posts, read from a view and written nowhere. Reading them can never fail a reap: a posts
+ * directory that cannot be read gives an empty list and a note.
+ */
+function postsStep(view: BusView, now: number): Pick<ReapPlan, 'heldPosts' | 'heldPostsNote'> {
+  try {
+    return { heldPosts: heldPosts(listPosts(view), now) };
+  } catch (e) {
+    return { heldPosts: [], heldPostsNote: `the posts could not be read, so no held post is listed (${String((e as Error)?.message ?? e).split('\n')[0]})` };
+  }
+}
+
 /** `archiveHeldBy` is on a plan only when something held the archive back. */
 const held = (paths: string[]) => (paths.length ? { archiveHeldBy: paths } : {});
 
@@ -310,15 +331,18 @@ export function reap(repo: string, agent: Agent, opts: ReapOptions): ReapPlan {
     const archived = archiveChanges(view, opts, archiveDays, t, claims.changes);
     return {
       ...claims.plan,
+      ...postsStep(view, t),
       archive: archived.ids,
       ...held(archived.heldBy),
       signals: opts.skipSignals ? [] : signalChanges(view, signalDays, t, opts.signals).paths,
     };
   }
-  let claims!: ClaimPlan;
+  let claims!: ClaimPlan & Pick<ReapPlan, 'heldPosts' | 'heldPostsNote'>;
   transact(repo, `reap: claims by ${agent.id}`, identityOf(agent), (view) => {
-    const r = claimChanges(view, agent, graceHours, now(), opts.humans);
-    claims = r.plan;
+    const t = now();
+    const r = claimChanges(view, agent, graceHours, t, opts.humans);
+    // The posts come from the same view; they add no change to this or any commit.
+    claims = { ...r.plan, ...postsStep(view, t) };
     return r.changes;
   });
   let archive: string[] = [];

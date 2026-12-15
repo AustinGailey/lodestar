@@ -3,7 +3,7 @@ title: "Release gate: --done with no lock and an unseen token records published
   without verifying"
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: "Found while building OPP-0057. Its review made `--done <token>` with
   no lock refuse (exit 1, nothing recorded) a token that already has a
   `releases` row for the app, so a repeated --done after `rollback-failed` or
@@ -25,7 +25,19 @@ source:
   - OPP-0057
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "With no lock, `--done <token>` exits 1 with a one-line message and records
+    no row, changelog line or snapshot, whether or not the token has a row (a
+    seen token keeps its current 'already finished' message)."
+  - "`--done` and `--abort` given without a token value (none, one starting
+    with `--`, or empty) exit 1 as usage errors before any lock, record or
+    command, in the CLI and in gate.release; an existing lock is untouched."
+  - "The lock-held --done paths (wrong token, verify, rollback, no verify
+    configured) behave exactly as today; the existing tests pass unchanged
+    apart from the one test that pinned the old behaviour."
+  - "Decision 0041 records the change, 0026 has a one-line pointer to it, and
+    adding-an-app.md's compatibility list has the line."
+  - "`npm run check` and the reliability Python tests pass."
 scores:
   value: 5
   time_criticality: 3
@@ -53,3 +65,13 @@ rationale:
     conditions, which this small change should not repeat. Confidence medium.
     Evidence: OPP-0057, reliability/lodestar/gate.py,
     reliability/tests/test_external.py."
+actuals:
+  effort: 2
+  completed_at: 2026-12-15
+  pr: https://github.com/AustinGailey/lodestar/pull/42
+  notes: "No-lock --done now refuses every token (unseen ones with 'no release in
+    progress'); --done/--abort with no, a `--`-led or an empty token are usage
+    errors in the CLI and gate.release. Old pinning test replaced; new tests
+    cover byte-identical releases/changelog/snapshot, a foreign app's token and
+    the Python guard. Decision 0041. The --abort counterpart is filed as
+    OPP-0103."

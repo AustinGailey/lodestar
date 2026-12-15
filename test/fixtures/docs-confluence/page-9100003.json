@@ -1,0 +1,31 @@
+{
+  "id": "9100003",
+  "status": "current",
+  "title": "Deploy checklist ZEBRA-MARKER-7731",
+  "spaceId": "7731001",
+  "parentId": "9100002",
+  "parentType": "page",
+  "position": 0,
+  "authorId": "invented-author",
+  "ownerId": "invented-author",
+  "createdAt": "2025-01-01T00:00:00.000Z",
+  "version": {
+    "createdAt": "2026-11-03T10:00:00.000Z",
+    "message": "",
+    "number": 4,
+    "minorEdit": false,
+    "authorId": "invented-author"
+  },
+  "body": {
+    "storage": {
+      "representation": "storage",
+      "value": "<ac:task-list><ac:task><ac:task-id>1</ac:task-id><ac:task-status>complete</ac:task-status><ac:task-body>Run the tests</ac:task-body></ac:task><ac:task><ac:task-id>2</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body>Tag the release ZEBRA-MARKER-7731</ac:task-body></ac:task></ac:task-list><p><ac:link><ri:page ri:content-title=\"Deploy ZEBRA-MARKER-7731\" /></ac:link></p>"
+    }
+  },
+  "_links": {
+    "webui": "/spaces/ZEBRAMARKER7731/pages/9100003/ZEBRA-MARKER-7731",
+    "editui": "/pages/resumedraft.action?draftId=9100003",
+    "tinyui": "/x/AbCd",
+    "base": "https://zebra-marker-7731.atlassian.net/wiki"
+  }
+}
