@@ -28,7 +28,7 @@ acceptance:
 actuals:
   effort: 2
   completed_at: '2026-12-15'
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/35
   notes: "Scored nine candidates with `lodestar score`, a reason, confidence and evidence per score:
     OPP-0087, OPP-0088, OPP-0089, OPP-0090, OPP-0091, OPP-0093, OPP-0094, OPP-0096, OPP-0100. No
     question was needed. Velocity calibration for build items is x1.02, so every effort is the raw
