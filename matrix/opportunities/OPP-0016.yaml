@@ -30,5 +30,5 @@ actuals:
     per connector scope, deny by default, no release without its audit row. Audit log: insert-only
     table, unkeyed SHA-256 chain, so a rewrite or a cut tail is caught only against a recorded head
     (audit verify --expect). Channel and posting adapters take credentials through one helper; without
-    a vault folder that path reads the environment and is not audited. Migration 0006, decision 0020.
+    a vault folder that path reads the environment and is not audited. Migration 0007, decision 0020.
     No real credential was created or used. Follow-ups: OPP-0080, OPP-0081."

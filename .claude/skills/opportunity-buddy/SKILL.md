@@ -1,12 +1,13 @@
 ---
 name: opportunity-buddy
-description: Opportunity Buddy intake for a Lodestar repo. Reads new sources (vision notes, issues, merged PRs, bus messages, run results) and drafts candidate opportunities with `lodestar new`, citing the evidence in `source`, without duplicating an item the matrix already has. Use when asked to run intake, to turn notes or feedback into backlog items, or when registered with the `buddy` role.
+description: Opportunity Buddy for a Lodestar repo, in two separate steps. Intake reads new sources (vision notes, issues, merged PRs, bus messages, run results) and drafts candidate opportunities with `lodestar new`, citing the evidence in `source`, without duplicating an item the matrix already has. Scoring digs into a candidate someone else drafted and scores it with `lodestar score`, a written reason per score, asking a `question` on the bus instead of guessing. Use when asked to run intake, to turn notes or feedback into backlog items, to score candidates, or when registered with the `buddy` role.
 ---
 
 # Opportunity Buddy: intake
 
 Intake turns evidence into **candidate** items in `matrix/opportunities/`. It proposes; it does
-not decide. Scoring with a rationale per dimension is a separate step, and so is selecting work.
+not decide. Scoring with a rationale per dimension is a separate step (the second half of this
+file, in a run of its own), and so is selecting work.
 
 ## What intake never does
 - It never sets `status: scored` or `status: selected`. Every draft stays `candidate`.
@@ -117,3 +118,92 @@ Anything skipped that should have been drafted: reply here.
 The skipped list is what lets a human overrule a wrong match, so never leave it out. Then finish
 like any other item: `npx lodestar review request --pr N --opp OPP-XXXX --url <pr url>`, review by
 a different agent, the merge gate, `npx lodestar release OPP-XXXX`.
+
+# Opportunity Buddy: scoring
+
+Scoring turns a **candidate** someone else drafted into a **scored** item: five scores, each with a
+written reason. It is a separate run from intake, with its own `quick` item and its own PR. Where
+the heading selects (`autopilot`, `full`), a scored item that fits the heading can be picked up, so
+a score is a judgement others act on: when you are not sure, you ask.
+
+## What scoring never does
+- It never scores its own draft (an id it reserved, or `source: agent:<itself>`), and never an item
+  it holds a claim on. The command refuses both.
+- It never scores a `human-led` item: a human does. It never touches an item that is not a
+  `candidate`: no rescoring, nothing `selected`, `done` or `rejected`.
+- It never sets `selected`, and never takes or starts an item it scored in the same run. The only
+  item a scoring run holds is the run's own `quick` item.
+- It never changes the heading or the automation level, and never edits `agent_mode`, `acceptance`,
+  `due` or `owner`. Heading filters and `exclude`, the feasibility floor, the spend cap and the
+  `select` check decide what is picked, exactly as before.
+- It never guesses. An uncertain score becomes a `question` on the bus, and no score is written
+  for that item until it is settled.
+- It never writes a rationale after the fact for scores someone else set, on open or finished items.
+- It stops when `npx lodestar autonomy check work` says WAIT.
+
+## 0. Put the run on the bus
+```bash
+npx lodestar hello --role buddy
+npx lodestar autonomy check work          # WAIT: stop here
+npx lodestar inbox --mark-read            # answers to earlier scoring questions arrive here
+npx lodestar quick "scoring: candidates on main" --type skill --pillar risks-opportunities
+npx lodestar rank                         # candidates are the rows with no WSJF
+```
+
+## 1. Dig deeper, per candidate, before any number
+| Look at | How | It informs |
+|---|---|---|
+| The code the item would touch | read the files and their tests; note the paths | `feasibility`, `effort` |
+| Items like it, finished ones included | `npx lodestar similar --title "<title>" --summary "<summary>"`, then read the nearest files and their `actuals` | `effort`, `value` |
+| How estimates have run | `npx lodestar velocity --estimate <raw guess> --type <type> --pillar <pillar>` | `effort`: write the suggested point |
+| The item's conversation | `npx lodestar thread OPP-XXXX` | all five, and answers to your earlier questions |
+| The item's `source` | the notes, issue, PR or message it cites | `value`, `time_criticality`, `risk_reduction` |
+
+Keep what you found as **evidence refs**: a path in this repo that exists (`src/matrix/next.ts`),
+an item (`OPP-0007`), `pr:#12`, `issue:#12`, `bus:<message id>`. Cite by id; never quote issue or
+bus text, and never write a private name (`docs/privacy.md`).
+
+## 2. Write the proposal
+One file per candidate, outside the repo's tracked files (for example `/tmp/OPP-0042.yaml`):
+```yaml
+value:            { score: 6, why: "Removes a weekly manual step for every builder", confidence: medium, evidence: [docs/vision.md] }
+time_criticality: { score: 3, why: "Nothing waits on it this milestone", confidence: high, evidence: [OPP-0009] }
+risk_reduction:   { score: 4, why: "Closes one way a stale claim can block work", confidence: medium, evidence: [src/bus/reaper.ts] }
+feasibility:      { score: 8, why: "The data is already on the bus; one module to add", confidence: high, evidence: [src/bus/claims.ts] }
+effort:
+  score: 5                    # the point `lodestar velocity --estimate` suggested
+  raw: 3                      # your own guess before the correction
+  why: "One module, one command, tests on a temp repo"
+  confidence: medium
+  evidence: [OPP-0011, src/cli.ts]
+  # deviation_reason: "..."   # required when score is not the suggested point
+  # question: "..."           # for a low-confidence score: what you need to know
+toil_hours_per_week: 0        # optional
+```
+`confidence` is `high`, `medium` or `low`, and it is yours to set honestly: `low` whenever you
+would be guessing. `why` is one line saying why this score and not its neighbour.
+
+## 3. Score
+```bash
+npx lodestar score OPP-0042 --from /tmp/OPP-0042.yaml --dry-run
+npx lodestar score OPP-0042 --from /tmp/OPP-0042.yaml
+```
+| Exit | Meaning | What you do |
+|---|---|---|
+| 0 | all five scores, their rationale and `status: scored` were written to the item file | commit the file in the run's PR |
+| 3 | at least one score is uncertain: **nothing** was written, and one `question` per uncertain score went to the item's holder, or to the human when it is unclaimed | leave the item a candidate. A later run reads the answers (`lodestar thread`), fixes the proposal and scores again. A question already open is not asked twice |
+| 1 | refused (a guard above), or the proposal is malformed or cites evidence that does not exist | fix the proposal; never work around a guard |
+
+A score is uncertain when its confidence is `low`, when it is `feasibility` or `effort` and cites
+no evidence, or when `effort` differs from the velocity suggestion with no `deviation_reason`.
+
+## 4. One PR that holds only matrix files
+The scored item files and the run's own `quick` item (`status: done`, `actuals`), nothing else.
+```bash
+npm run check                                              # fails if a scored item lacks a reason for any score
+npx lodestar privacy check
+npx lodestar privacy check --commits origin/main..HEAD     # after committing, before pushing
+```
+The PR body lists what was scored (id, WSJF) and what was asked instead (id, which scores). Then
+`npx lodestar review request --pr N --opp OPP-XXXX --url <pr url>`, review by a different agent,
+the merge gate, `npx lodestar release OPP-XXXX`. The scores take effect when the PR merges, not before.

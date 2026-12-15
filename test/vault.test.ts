@@ -12,7 +12,7 @@ import { openEmbedded, type Db } from '../src/db/engine.ts';
 import { migrate } from '../src/db/migrate.ts';
 import { linkedinPostingAdapter } from '../src/publish/linkedin.ts';
 import { AuditLog, type AuditEntry } from '../src/vault/audit.ts';
-import { credential } from '../src/vault/credential.ts';
+import { VAULT_KEY_REFUSAL, credential } from '../src/vault/credential.ts';
 import { VAULT_KEY_ENV, VaultKeyError, VaultOpenError, associatedData, checkedKey, decodeKey, envKeyProvider, seal, unseal, type KeyProvider, type SecretRef } from '../src/vault/crypto.ts';
 import { CredentialDenied, CredentialVault } from '../src/vault/vault.ts';
 
@@ -309,6 +309,26 @@ test('credential helper: the environment without a database, the vault with one,
   const text = await auditText();
   for (const value of [FAKE, ...Object.values(env)]) assert.ok(!text.includes(value));
   assert.throws(() => vault.source(''), /agent id is required/);
+});
+
+test('credential helper: the vault key is never handed out as a connector credential, with or without a database', async () => {
+  const key = newKey().toString('base64'); // drawn at run time, exists only in this process
+  const env = { [VAULT_KEY_ENV]: key };
+  const use = { connector: 'linkedin', scope: 'read', name: VAULT_KEY_ENV };
+  assert.ok(VAULT_KEY_REFUSAL.includes(VAULT_KEY_ENV), 'the helper and the key provider name the same variable');
+  const refused = async (run: Promise<unknown>) => {
+    const err = await run.then(() => undefined, (e: unknown) => e);
+    assert.ok(err instanceof Error, 'it throws instead of returning the key');
+    assert.equal(err.message, VAULT_KEY_REFUSAL, 'a fixed message');
+    assert.ok(!err.message.includes(key), 'the message never echoes the value');
+  };
+  await refused(credential({ env }, use));
+
+  const { vault } = await fresh();
+  await vault.grant(HUMAN, { agentId: AGENT, connector: 'linkedin', scope: 'read' });
+  const before = await auditText();
+  await refused(credential({ env, credentials: vault.source(AGENT) }, use));
+  assert.equal(await auditText(), before, 'refused before the vault is asked: no env.read row claims a release');
 });
 
 test('adapters: a channel read and a post take their token through the vault, and each use is a row with agent id and scope', async () => {

@@ -25,7 +25,8 @@ first and is gone when the command ends. With it, the database lives in that loc
 |---|---|
 | `opportunities` | One row per file: typed columns (`status`, `pillar`, `due`, ...), `scores`, `rationale` and `actuals` as jsonb, the parsed file as written (`doc`), and the file's bytes (`raw`, `raw_sha256`) |
 | `opportunity_deps` | `depends_on` as rows, in the order written |
-| `sot_docs` | Source of Truth documents with a nullable `embedding vector(1536)` and an HNSW index. Nothing fills it yet |
+| `sot_docs` | Source of Truth documents with a nullable `embedding vector(1536)` and an HNSW index. Filled by `lodestar docs import` ([docs-connector.md](docs-connector.md)), which records where each document came from; nothing computes embeddings yet |
+| `doc_flags` | Candidates for a human to look at among imported documents: possibly stale, possible conflict, possible duplicate |
 | `systems`, `connections`, `skills`, `automations`, `runs` | Stubs for the rest of the chain: id, name, `attrs`, timestamps, foreign keys |
 | `vault_secrets`, `vault_grants`, `audit_log` | The credential vault and the audit log ([vault](vault.md)). Not derived from files: keep them in a database folder of their own, which cannot be thrown away and rebuilt |
 | `schema_migrations` | Which migration files were applied, with their checksums |

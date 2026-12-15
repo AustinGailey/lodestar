@@ -31,8 +31,17 @@ export interface CredentialContext {
   credentials?: CredentialSource;
 }
 
-/** The value, or undefined when it is not set anywhere. The caller decides what a missing or malformed value means. */
+/** The variable that holds the vault key (`VAULT_KEY_ENV` in crypto.ts; spelled out here because this file imports nothing, and a test holds the two equal). */
+const VAULT_KEY_NAME = 'LODESTAR_VAULT_KEY';
+/** Fixed text: it names the variable and never a value. */
+export const VAULT_KEY_REFUSAL = 'LODESTAR_VAULT_KEY is the vault key, not a connector credential: refusing to read it as one';
+
+/**
+ * The value, or undefined when it is not set anywhere. The caller decides what a missing or malformed value means.
+ * The vault key is never a credential: asking for it by name throws before the vault or the environment is consulted.
+ */
 export async function credential(ctx: CredentialContext, use: CredentialUse): Promise<string | undefined> {
+  if (use.name === VAULT_KEY_NAME) throw new Error(VAULT_KEY_REFUSAL);
   const fromEnv = () => {
     // hasOwn: a name like __proto__ must read as unset, not as something inherited from Object.
     const held = Object.hasOwn(ctx.env, use.name) ? ctx.env[use.name] : undefined;

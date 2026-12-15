@@ -1,0 +1,21 @@
+id: OPP-0075
+title: "Docs connector: verify the Notion source against a real workspace, read-only, with an owner-supplied token"
+type: data-feed
+pillar: existing-systems
+status: candidate
+summary: "The Notion docs source (OPP-0021) was built from the official SDK package alone: no workspace
+  was contacted and the vendor's documentation was not reachable. Its API assumptions (endpoints, version
+  header, markdown response shape, paging, root-page narrowing, rate limits, error codes, scopes) are
+  listed in src/docs/notion.ts and docs/docs-connector.md. Run one read-only import against a workspace
+  whose owner creates the integration, shares the pages and supplies the token in an environment variable;
+  correct whatever the live API contradicts. An agent never creates the account or the token, and nothing
+  imported leaves the local database."
+source:
+  - OPP-0021
+depends_on:
+  - OPP-0021
+agent_mode: human-led
+acceptance:
+  - A read-only import of a real workspace completes with a token the owner created and set; the token is never stored, printed or committed
+  - Each listed API assumption is marked confirmed or corrected in src/docs/notion.ts and docs/docs-connector.md, with tests updated
+  - Output, logs, the PR and the bus carry counts and local row ids only

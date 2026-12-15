@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { LEVELS, MODES } from '../src/autonomy/policy.ts';
 import { DEFAULT_MAX_VALUE, GRANULARITIES, MAX_VALUE_CEILING, SIGNAL_KEYS, THRESHOLD_KEYS, UNITS, nameProblem } from '../src/signals/signals.ts';
 import { DEFAULT_SIMILAR_THRESHOLD } from '../src/matrix/similar.ts';
+import { ScoreProposal } from '../src/matrix/scoring.ts';
+import YAML from 'yaml';
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../${rel}`, import.meta.url)), 'utf8');
 /** Prose only: fenced blocks, inline code and link targets hold command and file names, which stay. */
@@ -95,4 +97,34 @@ test('docs: the manual points the buddy role at the intake skill, and the matrix
   const guide = read('matrix/README.md');
   assert.match(guide, /^## Intake$/m);
   assert.ok(guide.includes('lodestar similar'));
+});
+
+test('skills: the Buddy skill has a scoring step that digs first, asks instead of guessing, and stays out of human decisions', () => {
+  const skill = read(SKILL);
+  const at = skill.indexOf('\n# Opportunity Buddy: scoring\n');
+  assert.ok(at > 0, 'the scoring section exists, after intake');
+  const intake = skill.slice(skill.indexOf('# Opportunity Buddy: intake'), at);
+  const scoring = skill.slice(at);
+  assert.doesNotMatch(intake, /lodestar score\b/, 'intake never scores');
+  // Dig deeper with real commands, then the one command that writes.
+  for (const cmd of ['similar', 'velocity --estimate', 'thread', 'score OPP-0042 --from', 'autonomy check work', 'privacy check']) assert.ok(scoring.includes(`npx lodestar ${cmd}`), cmd);
+  const flat = scoring.replace(/\s+/g, ' ');
+  for (const rule of [
+    /never scores its own draft/,
+    /never scores a `human-led` item/,
+    /never sets `selected`, and never takes or starts an item it scored in the same run/,
+    /never changes the heading or the automation level/,
+    /never guesses\. An uncertain score becomes a `question` on the bus/,
+    /stops when `npx lodestar autonomy check work` says WAIT/,
+    /\*\*nothing\*\* was written/,
+  ]) assert.match(flat, rule);
+  // Scoring has no use for the commands that take work or steer the repo.
+  for (const cmd of ['lodestar claim', 'lodestar heading set', 'lodestar heading clear', 'lodestar autonomy set', 'lodestar spend cap', 'lodestar spend resume']) assert.ok(!scoring.includes(cmd), `the scoring step names \`${cmd}\``);
+  // The example proposal in the skill is one the command accepts.
+  const example = /```yaml\n(value:[\s\S]*?)```/.exec(scoring)?.[1] ?? '';
+  assert.equal(ScoreProposal.safeParse(YAML.parse(example)).success, true);
+  const guide = read('matrix/README.md');
+  assert.match(guide, /^## Scoring a candidate, with a reason per score$/m);
+  assert.ok(guide.includes('matrix/rationale-legacy.yaml'));
+  assert.ok(read('src/cli.ts').includes("case 'score':"));
 });

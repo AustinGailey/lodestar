@@ -1,0 +1,35 @@
+id: OPP-0082
+title: "PR privacy check: use the pull_request trigger, which GitHub allows on
+  public r…"
+type: build
+pillar: golden-path
+status: done
+summary: "One-off ask, registered with `lodestar quick`: PR privacy check: use
+  the pull_request trigger, which GitHub allows on public repos"
+source:
+  - quick:builder-1ebb
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "PR privacy check: use the pull_request trigger, which GitHub allows on
+    public repos"
+actuals:
+  effort: 1
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/15
+  notes: The pull request job had never started; the startup failure only shows on the run page. Found when the secret was first set.

@@ -1,3 +1,4 @@
+import { isQualified, type ExternalDeps } from './ids.ts';
 import type { Opportunity } from './schema.ts';
 
 /** Minimum feasibility before an item may be worked; below it, raise access/skill opportunities instead. */
@@ -22,8 +23,13 @@ export interface Readiness {
   reason?: string;
 }
 
-export function readiness(o: Opportunity, all: Map<string, Opportunity>): Readiness {
-  const blockedBy = o.depends_on.filter((d) => all.get(d)?.status !== 'done');
+/**
+ * A dependency in another project (`project/OPP-NNNN`) is met only when `external` says it resolved
+ * to `done`. Without the map, or with any other result, it blocks: a caller that does not resolve
+ * cross-repo dependencies can show an item as blocked, never as ready.
+ */
+export function readiness(o: Opportunity, all: Map<string, Opportunity>, external?: ExternalDeps): Readiness {
+  const blockedBy = o.depends_on.filter((d) => (isQualified(d) ? external?.get(d) !== 'done' : all.get(d)?.status !== 'done'));
   if (o.status !== 'selected' && o.status !== 'scored') return { ready: false, blockedBy, reason: o.status };
   if (blockedBy.length) return { ready: false, blockedBy, reason: 'dependencies' };
   if ((o.scores?.feasibility ?? 0) < FEASIBILITY_FLOOR) return { ready: false, blockedBy, reason: 'feasibility' };
@@ -37,11 +43,11 @@ export interface Ranked {
 }
 
 /** Open items sorted by WSJF (unscored last), selected before scored on ties. */
-export function rank(opps: Opportunity[], { includeClosed = false } = {}): Ranked[] {
+export function rank(opps: Opportunity[], { includeClosed = false, external }: { includeClosed?: boolean; external?: ExternalDeps } = {}): Ranked[] {
   const all = new Map(opps.map((o) => [o.id, o]));
   return opps
     .filter((o) => includeClosed || (o.status !== 'done' && o.status !== 'rejected'))
-    .map((opp) => ({ opp, wsjf: wsjf(opp), readiness: readiness(opp, all) }))
+    .map((opp) => ({ opp, wsjf: wsjf(opp), readiness: readiness(opp, all, external) }))
     .sort(
       (a, b) =>
         (b.wsjf ?? -1) - (a.wsjf ?? -1) ||

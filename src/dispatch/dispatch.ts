@@ -19,6 +19,7 @@ import { listMessages, newMessage } from '../bus/messages.ts';
 import { spendStatus } from '../bus/spend.ts';
 import { currentPolicy } from '../autonomy/policy.ts';
 import { currentHeading } from '../matrix/heading.ts';
+import type { ExternalDeps } from '../matrix/ids.ts';
 import { loadMatrix } from '../matrix/load.ts';
 import type { Next } from '../matrix/next.ts';
 import type { Opportunity } from '../matrix/schema.ts';
@@ -35,6 +36,8 @@ export interface PassOptions {
   opps?: Opportunity[];
   /** Items done or rejected on `main`. */
   closed?: Set<string>;
+  /** What each cross-repo dependency resolved to (`resolveExternal`). Absent, items with one are never launched. */
+  external?: ExternalDeps;
   now?: number;
 }
 
@@ -62,6 +65,7 @@ interface Context {
   config: DispatchConfig;
   opps: Opportunity[];
   closed: Set<string>;
+  external?: ExternalDeps;
   limit?: number;
   now: number;
 }
@@ -81,6 +85,7 @@ function inputFrom(ctx: Context, view: BusView): DispatchInput {
     config: ctx.config,
     limit: ctx.limit,
     closed: ctx.closed,
+    external: ctx.external,
     now: ctx.now,
   };
 }
@@ -191,6 +196,7 @@ export async function dispatchPass(repo: string, by: Agent, launcher: Launcher, 
     config: opts.config ?? loadDispatchConfig(repo),
     opps: opts.opps ?? loadMatrix(repo).opportunities,
     closed: opts.closed ?? new Set(),
+    external: opts.external,
     limit: opts.limit,
     now: opts.now ?? Date.now(),
   };

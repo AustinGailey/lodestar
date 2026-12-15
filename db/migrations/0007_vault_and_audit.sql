@@ -1,4 +1,4 @@
--- 0006: the credential vault, its grants, and the append-only audit log (docs/vault.md, decision 0020).
+-- 0007: the credential vault, its grants, and the append-only audit log (docs/vault.md, decision 0020).
 --
 -- Numbers 0003 to 0005 are left for work that was open when this was written; migrations apply in
 -- name order, so a gap is harmless.

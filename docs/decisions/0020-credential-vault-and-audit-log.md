@@ -53,13 +53,13 @@ and tells it after. The channel and posting adapters read tokens straight from t
   open it checks the grant and writes the row, for a vault value and for an environment value
   alike. With no database it reads the environment as before, and that path is not audited and is
   not called audited anywhere.
-- **Migration 0006.** 0003 was taken by an open pull request; 0004 and 0005 are left free.
+- **Migration 0007.** 0004 and 0005 are on main and 0006 was taken by an open pull request.
 
 ## Consequences
 - The vault's database folder is the first one that cannot be rebuilt from files. It is kept apart
   from the matrix copy (`LODESTAR_VAULT_DIR`).
 - Migrations apply in name order and the runner refuses a new file that sorts before an applied
-  one. A database that has applied 0006 will refuse 0003 to 0005 if they land later. Whoever merges
+  one. A database that has applied 0007 will refuse a lower number that lands later. Whoever merges
   second renumbers, or lower numbers merge first.
 - With `LODESTAR_VAULT_DIR` set, `channels check` and `posts run` need a grant per connector scope
   for the agent that runs them. That is a behaviour change, on purpose, and only when it is set.

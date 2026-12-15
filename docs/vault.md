@@ -25,7 +25,7 @@ A human runs `vault put` and `vault grant`. Agents never create, read or store a
 | `vault_grants` | Which agent may use which `connector:scope` |
 | `audit_log` | One row per attempt: `seq`, `at`, `agent_id`, `connector`, `scope`, `tool`, `status`, `prev_hash`, `hash` |
 
-The tables come from migration `0006_vault_and_audit.sql`. Unlike the matrix copy in
+The tables come from migration `0007_vault_and_audit.sql`. Unlike the matrix copy in
 [the database](database.md), **this data cannot be rebuilt from files**: keep the vault in its own
 folder, and do not throw that folder away.
 
@@ -133,6 +133,8 @@ is set.
 - A stored secret cannot be moved to another connector, name, scope or key id.
 - An agent without the grant gets no secret, and with the vault open cannot use the environment
   variable to get around that.
+- The vault key is never a connector credential: the helper refuses the name `LODESTAR_VAULT_KEY`
+  with a fixed message, before the vault or the environment is read.
 - No secret is released without its audit row.
 
 **Detects, with limits**
