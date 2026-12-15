@@ -1,8 +1,22 @@
 /**
  * Imports the documents a source can see into `sot_docs`, with where each came from. Reading
- * happens first and writing afterwards in one transaction, so a failed read writes nothing. A row
- * is keyed by (source, source id): importing again updates it in place, and a document that did
- * not change is not touched at all.
+ * happens first and writing afterwards in one transaction. A row is keyed by (source, source id):
+ * importing again updates it in place, and a document that did not change is not touched at all.
+ *
+ * THE RULE FOR WHAT MAY BE WRITTEN: a read that is missing, failed, malformed or partial says
+ * nothing about the document. It is "unknown", never "empty".
+ * - A stored row is replaced only by a complete, successful read of that document.
+ * - A read that failed for one document (`DocsSourceError` scope `doc`), or that holds something
+ *   the database cannot keep, leaves the row exactly as it is and is counted in `unreadable`.
+ * - A partial read (`truncated`) never replaces stored text, whole or partial: the row keeps its
+ *   text, hash, embedding and times, and is listed in `keptPartial`. For a document with no row
+ *   yet, the partial text is stored and the row is marked `truncated`.
+ * - Nothing is ever deleted or blanked: not for a document that is no longer listed, not for one
+ *   in the trash.
+ * - A failure that is not about one document (the token, the network, the listing) ends the run
+ *   with nothing written at all.
+ * A run with anything in `unreadable`, `keptPartial` or `truncated` is a partial run
+ * (`isPartial`); the command says so and exits with `EXIT_PARTIAL`.
  *
  * The summary holds counts and local row ids only. Titles, text, URLs and source ids stay in the
  * database.
@@ -33,9 +47,22 @@ export interface ImportSummary {
   added: number[];
   changed: number[];
   unchanged: number[];
-  /** Rows now marked as holding only part of their document. A subset of the three above. */
+  /** Rows added this run that hold only part of their document, and are marked so. A subset of `added`. */
   truncated: number[];
+  /** Rows left exactly as stored because the new read of their document was partial. In none of the lists above. */
+  keptPartial: number[];
+  /** Documents that could not be read at all this run. Whatever was stored for them is untouched. */
+  unreadable: number;
 }
+
+/** The exit code of `lodestar docs import` when the run was partial: something could not be read whole. */
+export const EXIT_PARTIAL = 3;
+
+/** True when the run could not read every document whole. What was stored before is kept either way. */
+export const isPartial = (s: ImportSummary): boolean => s.unreadable > 0 || s.keptPartial.length > 0 || s.truncated.length > 0;
+
+/** Text the database can keep. A NUL character cannot be stored, and dropping it would change the text. */
+const storable = (doc: SourceDoc): boolean => ![doc.title, doc.body, doc.url, doc.version].some((t) => typeof t !== 'string' || t.includes('\0'));
 
 /** `sot_docs.path` for an imported row: from the source and its id, never from the title. */
 export const docPath = (source: string, sourceId: string): string => `${source}/${sourceId}`;
@@ -76,16 +103,26 @@ export async function importDocs(db: Db, source: DocsSource, opts: ImportOptions
   const wanted = scoped.filter((r) => !r.trashed).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   // 2. Read each document. A document trashed between the listing and the read is skipped too.
+  // One that cannot be read is unknown: it is counted, and its stored row is not looked at again.
   const docs: SourceDoc[] = [];
   let trashedOnRead = 0;
+  let unreadable = 0;
   for (const ref of wanted) {
-    const doc = await source.getDoc(ref.id);
-    if (doc.trashed) trashedOnRead++;
+    let doc: SourceDoc;
+    try {
+      doc = await source.getDoc(ref.id);
+    } catch (e) {
+      if (!(e instanceof DocsSourceError) || e.scope !== 'doc') throw e;
+      unreadable++;
+      continue;
+    }
+    if (doc.id !== ref.id || !storable(doc)) unreadable++;
+    else if (doc.trashed) trashedOnRead++;
     else docs.push(doc);
   }
 
   // 3. Write, all or nothing.
-  const summary: ImportSummary = { listed: all.length, skippedTrashed: scoped.length - wanted.length + trashedOnRead, outsideRoot: all.length - scoped.length, added: [], changed: [], unchanged: [], truncated: [] };
+  const summary: ImportSummary = { listed: all.length, skippedTrashed: scoped.length - wanted.length + trashedOnRead, outsideRoot: all.length - scoped.length, added: [], changed: [], unchanged: [], truncated: [], keptPartial: [], unreadable };
   const fetchedAt = opts.now.toISOString();
   await db.transaction(async (tx) => {
     for (const doc of docs) {
@@ -97,6 +134,11 @@ export async function importDocs(db: Db, source: DocsSource, opts: ImportOptions
         [source.name, doc.id, ...fields],
       );
       let id: number;
+      if (rows.length && doc.truncated) {
+        // Partial text says nothing about the rest of the document, so it never replaces what is stored.
+        summary.keptPartial.push(Number(rows[0]!.id));
+        continue;
+      }
       if (!rows.length) {
         const inserted = await tx.query<{ id: string | number }>(
           `INSERT INTO sot_docs (path, source, source_id, title, body, source_url, source_version, source_edited_at, content_sha256, truncated, fetched_at)
@@ -122,6 +164,6 @@ export async function importDocs(db: Db, source: DocsSource, opts: ImportOptions
       if (doc.truncated) summary.truncated.push(id);
     }
   });
-  for (const list of [summary.added, summary.changed, summary.unchanged, summary.truncated]) list.sort((a, b) => a - b);
+  for (const list of [summary.added, summary.changed, summary.unchanged, summary.truncated, summary.keptPartial]) list.sort((a, b) => a - b);
   return summary;
 }

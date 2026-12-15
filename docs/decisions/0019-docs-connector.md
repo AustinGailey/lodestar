@@ -43,6 +43,15 @@ a key such as an owner or a status appears in most documents with different valu
 pair would be flagged. So a key stated by more than 5 documents is compared only between
 documents with the same title. This flags less than the plan described, never more.
 
+## Added after the code review
+- **Nothing the caller passed is printed.** `--token-env` accepts only a name (upper-case letters,
+  digits, underscores). Because a pasted token can still have that shape, no message repeats the
+  name either: every error in this feature is fixed text.
+- **Unknown is not empty.** A stored document is replaced only by a complete, successful read. A
+  partial, failed or malformed read leaves the row as stored; nothing is deleted or blanked. A run
+  that could not read every document whole exits 3 and prints the counts. A failure that is not
+  about one document ends the run with nothing written (exit 1). The table is in the guide.
+
 ## Consequences
 - Until OPP-0075 runs, the Notion source may fail on its first real read; it fails closed, with
   nothing written.

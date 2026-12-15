@@ -35,8 +35,14 @@ is no code that creates, edits, comments on or deletes anything. Tests check eac
 The workspace owner creates a read-only integration, shares the pages (or a parent page) with it,
 and sets its token in an environment variable where the import runs: `NOTION_TOKEN`, or the name
 given with `--token-env`. The token is read from the environment each time a request is sent. It
-is never written to a config file, the database, the bus or any output, and an error names the
-variable, never its value. An agent does not create the account, the integration or the token.
+is never written to a config file, the database, the bus or any output. An agent does not create
+the account, the integration or the token.
+
+`--token-env` takes the **name** of the variable: upper-case letters, digits and underscores.
+Anything else is refused before a request is sent, with a fixed line. No error or output repeats
+what was passed to `--token-env`, or to any other option: a token pasted where the name belongs
+must not end up in a terminal or a job log, so every message is fixed text. A mistyped option to
+`lodestar docs` is refused the same way, without quoting it.
 
 ## What stays where
 
@@ -68,10 +74,33 @@ migration are kept as they are, with these columns empty.
 
 Importing again updates the same rows. A document that did not change is not touched; one that
 did is updated in place and loses its embedding, which described the old text. Reading happens
-before writing, and writing is one transaction: a failed read writes nothing. A page in the trash
-is skipped. A page returned in part is imported and marked `truncated`; it is never passed off as
-complete. A page that was imported and later trashed or unshared stays in the database until the
-row is removed by hand: the import never deletes.
+before writing, and writing is one transaction. A page in the trash is skipped. A page that was
+imported and later trashed or unshared stays in the database until the row is removed by hand:
+the import never deletes and never blanks a row.
+
+## Unknown is not empty
+
+A read that is missing, failed, malformed or partial says nothing about the document. The import
+treats it as unknown, never as an empty document:
+
+| What happened | What the import does |
+|---|---|
+| A complete read (the page object has every field, and the text answer says `truncated: false` with no unknown blocks) | The only thing that may replace a stored row |
+| A partial read of a document that has a row | The row is kept exactly as stored: text, hash, embedding, link, version, times. Listed as "kept as stored, the new read was partial" |
+| A partial read of a document with no row yet | The part is stored and the row is marked `truncated`; it is never passed off as complete. A later partial read does not replace it; a complete one does |
+| One document cannot be read (HTTP 404, an answer that is not the expected shape, a missing title, link or edit time, text the database cannot keep) | Its row, if any, is untouched and no row is created. Counted as "could not be read". The other documents are imported |
+| The failure is not about one document (the token, the network, a rate limit, a server error, a listing that is malformed or does not say whether it ended) | The run ends and writes nothing |
+| A document is no longer listed, or is in the trash | Its row is kept |
+
+Exit codes of `lodestar docs import`:
+
+| Code | Meaning |
+|---|---|
+| 0 | Every document in scope was read whole |
+| 1 | The run failed, or an argument was refused. Nothing was written |
+| 3 | A partial run: what was read whole was written, and one or more documents could not be read whole. Their stored content is as it was. The output gives the counts |
+
+A script that needs the whole space treats 3 as "not done": run the import again later.
 
 `connection_id` is left empty. Tying documents to Systems and Connections records belongs with the
 work that creates those records.
@@ -129,13 +158,16 @@ workspace with a token its owner supplies. The same list is at the top of `src/d
 | 4 | Search body | `filter` on object `page`, `sort` by `last_edited_time`, `page_size` up to 100, `start_cursor` |
 | 5 | Paging | `{ results, has_more, next_cursor }`; each visible page is returned once |
 | 6 | Page object | `id`, `url`, `last_edited_time`, `in_trash`, `parent.page_id` for a page under a page, a `title` property made of `plain_text` pieces |
-| 7 | Markdown response shape | `{ markdown, truncated, unknown_block_ids }`; `truncated` or any unknown block means the text is incomplete |
+| 7 | Markdown response shape | `{ markdown, truncated, unknown_block_ids }`; `truncated`, any unknown block, or either field absent means the text is incomplete |
 | 8 | Root-page narrowing | Search has no "under this page" filter, so the importer follows `parent.page_id` among the listed pages. A page under a database, a block or an unshared page counts as outside the root |
-| 9 | Rate limits | Unknown. Requests go one at a time and are never retried; HTTP 429 ends the import |
+| 9 | Rate limits | Unknown. Requests go one at a time and are never retried; HTTP 429 ends the import with nothing written |
 | 10 | Error codes | 401 refused token, 403 missing capability, 404 page not shared, 429 rate limit |
 | 11 | Scopes | An internal integration with the "read content" capability, and each page or a parent shared with it |
 
 ## Adding another tool
 
 A source implements `DocsSource` in `src/docs/types.ts`: `listDocs(cursor)` and `getDoc(id)`,
-returning tool-neutral documents. The importer and the flag rules do not change.
+returning tool-neutral documents. The importer and the flag rules do not change. A source never
+fills a field it could not read with an empty value: it throws a `DocsSourceError` with scope
+`doc` for one unreadable document, or scope `run` when nothing more can be read, and its messages
+are fixed text.

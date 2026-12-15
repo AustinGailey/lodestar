@@ -3,15 +3,17 @@ import { relative, resolve } from 'node:path';
 import { openEmbedded } from '../db/engine.ts';
 import { migrate } from '../db/migrate.ts';
 import { DEFAULT_OVERLAP, DEFAULT_STALE_DAYS, FLAG_KINDS, FLAG_WORDING, refreshFlags, type Flag } from './flags.ts';
-import { importDocs } from './import.ts';
-import { NOTION_TOKEN_ENV, notionPageId, notionSource } from './notion.ts';
+import { EXIT_PARTIAL, importDocs, isPartial } from './import.ts';
+import { NOTION_TOKEN_ENV, TOKEN_ENV_REFUSED, isEnvName, notionPageId, notionSource } from './notion.ts';
 import { DocsSourceError, type DocsSource } from './types.ts';
 
 export const DOCS_HELP = `Docs connector (docs/docs-connector.md): a company's documents, read-only, into the local database
   docs import --embedded --data-dir DIR [--source notion] [--token-env NAME] [--root PAGE_ID]
                                    Read the pages shared with the owner's integration (optionally only those under one
                                    page) into sot_docs, each with where it came from. The token is read from the
-                                   environment variable NAME (default ${NOTION_TOKEN_ENV}); it is never stored or printed
+                                   environment variable NAME (default ${NOTION_TOKEN_ENV}); it is never stored or printed.
+                                   Exit ${EXIT_PARTIAL}: a partial run. Some documents could not be read whole; what was
+                                   stored for them is kept as it was, and the counts say how many
   docs flags  --embedded --data-dir DIR [--stale-days N] [--overlap N] [--json]
                                    Candidates for a human to look at: possibly stale, possible conflict, possible duplicate
                                    Both print counts and local row ids only: no titles, text, links or source ids.
@@ -48,7 +50,12 @@ function trackedByGit(repo: string, dir: string): boolean {
 const ids = (list: number[]): string => (list.length ? `: ${list.join(', ')}` : '');
 const flagRef = (f: Flag): string => `${f.otherDocId === undefined ? f.docId : `${f.docId}~${f.otherDocId}`}${f.partial ? ' (partial)' : ''}`;
 
-/** Returns the exit code. Everything it prints is counts and local row ids. */
+/**
+ * Returns the exit code: 0 done, 1 failed with nothing written, `EXIT_PARTIAL` (3) for an import
+ * that wrote what it could read whole and kept the rest as stored. Everything it prints is counts,
+ * local row ids and fixed text: nothing the caller passed is repeated, since a pasted value may be
+ * a secret.
+ */
 export async function docsCommand(repo: string, sub: string | undefined, flags: DocsFlags, deps: DocsDeps = {}): Promise<number> {
   const out = deps.out ?? ((line: string) => console.log(line));
   const err = deps.err ?? ((line: string) => console.error(line));
@@ -82,6 +89,10 @@ export async function docsCommand(repo: string, sub: string | undefined, flags: 
         return 1;
       }
     }
+    if (flags['token-env'] !== undefined && !isEnvName(flags['token-env'])) {
+      err(`error: ${TOKEN_ENV_REFUSED}`);
+      return 1;
+    }
     source = notionSource({ fetch: deps.fetch, env: deps.env, tokenEnv: flags['token-env'] });
   } else {
     if (flags['stale-days'] !== undefined) {
@@ -103,8 +114,9 @@ export async function docsCommand(repo: string, sub: string | undefined, flags: 
   let db;
   try {
     db = await openEmbedded(flags['data-dir']);
-  } catch (e) {
-    err(`error: ${(e as Error).message}`);
+  } catch {
+    // The engine's own message may quote the folder path, which the caller typed.
+    err('error: the local database folder given with --data-dir could not be opened');
     return 1;
   }
   try {
@@ -114,8 +126,12 @@ export async function docsCommand(repo: string, sub: string | undefined, flags: 
       out(`docs import (${source.name}): ${s.listed} listed, ${s.added.length} added, ${s.changed.length} changed, ${s.unchanged.length} unchanged, ${s.skippedTrashed} in trash skipped${root ? `, ${s.outsideRoot} outside the root` : ''}`);
       if (s.added.length) out(`  added (local ids)${ids(s.added)}`);
       if (s.changed.length) out(`  changed (local ids)${ids(s.changed)}`);
-      if (s.truncated.length) out(`  imported in part, marked truncated (local ids)${ids(s.truncated)}`);
-      return 0;
+      if (!isPartial(s)) return 0;
+      out(`  PARTIAL RUN (exit ${EXIT_PARTIAL}): ${s.unreadable + s.keptPartial.length + s.truncated.length} document(s) could not be read whole. Nothing stored before was changed or removed for them`);
+      if (s.unreadable) out(`  could not be read, left as stored: ${s.unreadable} document(s)`);
+      if (s.keptPartial.length) out(`  kept as stored, the new read was partial (local ids)${ids(s.keptPartial)}`);
+      if (s.truncated.length) out(`  new, imported in part and marked truncated (local ids)${ids(s.truncated)}`);
+      return EXIT_PARTIAL;
     }
     const r = await refreshFlags(db, { now: now(), staleDays, overlap });
     const of = (kind: (typeof FLAG_KINDS)[number]) => r.flags.filter((f) => f.kind === kind);

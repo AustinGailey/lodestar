@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -9,8 +9,8 @@ import { openEmbedded, type Db } from '../src/db/engine.ts';
 import { MIGRATIONS_DIR, migrate } from '../src/db/migrate.ts';
 import { docsCommand } from '../src/docs/cli.ts';
 import { DEFAULT_STALE_DAYS, FLAG_KINDS, FLAG_WORDING, computeFlags, declaredFacts, jaccard, refreshFlags, shingles, type FlagDoc } from '../src/docs/flags.ts';
-import { docPath, importDocs, sha256 } from '../src/docs/import.ts';
-import { NOTION_API_ORIGIN, NOTION_API_VERSION, REQUESTS, assertAllowedRequest, notionPageId, notionRequest, notionSource } from '../src/docs/notion.ts';
+import { EXIT_PARTIAL, docPath, importDocs, isPartial, sha256 } from '../src/docs/import.ts';
+import { NOTION_API_ORIGIN, NOTION_API_VERSION, REQUESTS, TOKEN_ENV_REFUSED, assertAllowedRequest, isEnvName, notionPageId, notionRequest, notionSource } from '../src/docs/notion.ts';
 import { DocsSourceError } from '../src/docs/types.ts';
 
 // Everything here runs on invented responses through an injected fetch, and on Postgres inside
@@ -192,11 +192,11 @@ test('notion: the token is read from the environment at call time, and a missing
   const source = notionSource({ fetch: f.fetch, env, tokenEnv: 'DOCS_TOKEN_FOR_TEST' });
   for (const value of [undefined, '', '   ']) {
     env.DOCS_TOKEN_FOR_TEST = value;
-    await assert.rejects(source.listDocs(), { message: /^environment variable DOCS_TOKEN_FOR_TEST is not set/ });
+    await assert.rejects(source.listDocs(), (e: Error) => /^the environment variable that holds the token .* is not set/.test(e.message) && !e.message.includes('DOCS_TOKEN_FOR_TEST'));
   }
   env.DOCS_TOKEN_FOR_TEST = 'two words\nand a line';
-  await assert.rejects(source.listDocs(), (e: Error) => /DOCS_TOKEN_FOR_TEST does not look like/.test(e.message) && !e.message.includes('two words'));
-  await assert.rejects(notionSource({ fetch: f.fetch, env: ENV, tokenEnv: TOKEN }).listDocs(), (e: Error) => /name of an environment variable/.test(e.message) && !e.message.includes(TOKEN));
+  await assert.rejects(source.listDocs(), (e: Error) => /does not look like a Notion integration token/.test(e.message) && !e.message.includes('two words') && !e.message.includes('DOCS_TOKEN_FOR_TEST'));
+  await assert.rejects(notionSource({ fetch: f.fetch, env: ENV, tokenEnv: TOKEN }).listDocs(), (e: Error) => e.message === TOKEN_ENV_REFUSED && !e.message.includes(TOKEN));
   assert.equal(f.calls.length, 0);
   // Set after the source was made: read when the request is sent, not kept from before.
   env.DOCS_TOKEN_FOR_TEST = TOKEN;
@@ -217,7 +217,7 @@ test('notion: every failure is worded here, without the token, the response body
     }
     return assert.fail('expected a failure');
   };
-  assert.match(await message({ status: 401, body }), /refused the token in NOTION_TOKEN \(HTTP 401\)/);
+  assert.match(await message({ status: 401, body }), /refused the token \(HTTP 401\)/);
   assert.match(await message({ status: 403, body }), /read content/);
   assert.match(await message({ status: 404, body }), /not shared with the integration/);
   assert.match(await message({ status: 429, body }), /rate limit.*later/);
@@ -240,7 +240,7 @@ test('import: a space comes in with provenance on every row, and a second import
   await fresh();
   const source = notionSource({ fetch: fake().fetch, env: ENV });
   const first = await importDocs(db, source, { now: NOW });
-  assert.deepEqual(first, { listed: 7, skippedTrashed: 1, outsideRoot: 0, added: [1, 2, 3, 4, 5, 6], changed: [], unchanged: [], truncated: [5] });
+  assert.deepEqual(first, { listed: 7, skippedTrashed: 1, outsideRoot: 0, added: [1, 2, 3, 4, 5, 6], changed: [], unchanged: [], truncated: [5], keptPartial: [], unreadable: 0 });
 
   const rows = await rowsOf();
   assert.equal(rows.length, 6);
@@ -262,7 +262,7 @@ test('import: a space comes in with provenance on every row, and a second import
 
   const before = JSON.stringify(rows);
   const second = await importDocs(db, source, { now: new Date('2027-01-01T00:00:00.000Z') });
-  assert.deepEqual(second, { listed: 7, skippedTrashed: 1, outsideRoot: 0, added: [], changed: [], unchanged: [1, 2, 3, 4, 5, 6], truncated: [5] });
+  assert.deepEqual(second, { listed: 7, skippedTrashed: 1, outsideRoot: 0, added: [], changed: [], unchanged: [1, 2, 3, 4, 6], truncated: [], keptPartial: [5], unreadable: 0 });
   assert.equal(JSON.stringify(await rowsOf()), before, 'no row was touched');
 });
 
@@ -276,7 +276,7 @@ test('import: a changed page updates its own row and drops the embedding of the 
     [`/v1/pages/${id('0a')}/markdown`]: { body: { ...MARKDOWN[id('0a')], markdown: 'Release day: Wednesday\n' } },
   });
   const s = await importDocs(db, notionSource({ fetch: edited.fetch, env: ENV }), { now: later });
-  assert.deepEqual([s.added, s.changed, s.unchanged], [[], [2], [1, 3, 4, 5, 6]]);
+  assert.deepEqual([s.added, s.changed, s.unchanged], [[], [2], [1, 3, 4, 6]]);
   const rows = await db.query<{ id: number; embedded: boolean; body: string; fetched_at: Date }>('SELECT id, embedding IS NOT NULL AS embedded, body, fetched_at FROM sot_docs ORDER BY id');
   assert.deepEqual(rows.rows.map((r) => r.embedded), [true, false, true, true, true, true]);
   assert.equal(rows.rows[1]!.body, 'Release day: Wednesday\n');
@@ -291,7 +291,7 @@ test('import: a changed page updates its own row and drops the embedding of the 
 test('import: --root keeps one page and what sits under it', async () => {
   await fresh();
   const s = await importDocs(db, notionSource({ fetch: fake().fetch, env: ENV }), { now: NOW, root: ROOT });
-  assert.deepEqual(s, { listed: 7, skippedTrashed: 1, outsideRoot: 1, added: [1, 2, 3, 4, 5], changed: [], unchanged: [], truncated: [5] });
+  assert.deepEqual(s, { listed: 7, skippedTrashed: 1, outsideRoot: 1, added: [1, 2, 3, 4, 5], changed: [], unchanged: [], truncated: [5], keptPartial: [], unreadable: 0 });
   const stored = (await rowsOf()).map((r) => r.source_id);
   assert.deepEqual(stored, [id('01'), id('0a'), id('0b'), id('0c'), id('0d')], 'the nested page is in, the unrelated one is out');
 });
@@ -412,12 +412,13 @@ test('flags: on the imported space, one stale page, one conflicting pair and one
 test('cli: import and flags print counts and local ids only, never the marker, a title, a link, a source id or the token', async () => {
   const dataDir = join(tmp('cli'), 'db');
   const imp = await run('import', { 'data-dir': dataDir });
-  assert.equal(imp.code, 0, imp.text);
+  assert.equal(imp.code, EXIT_PARTIAL, imp.text);
   assert.match(imp.text, /^docs import \(notion\): 7 listed, 6 added, 0 changed, 0 unchanged, 1 in trash skipped$/m);
   assert.match(imp.text, /added \(local ids\): 1, 2, 3, 4, 5, 6$/m);
   assert.match(imp.text, /marked truncated \(local ids\): 5$/m);
   const again = await run('import', { 'data-dir': dataDir, root: ROOT });
-  assert.match(again.text, /7 listed, 0 added, 0 changed, 5 unchanged, 1 in trash skipped, 1 outside the root$/m);
+  assert.match(again.text, /7 listed, 0 added, 0 changed, 4 unchanged, 1 in trash skipped, 1 outside the root$/m);
+  assert.match(again.text, /kept as stored, the new read was partial \(local ids\): 5$/m);
 
   const flags = await run('flags', { 'data-dir': dataDir });
   assert.equal(flags.code, 0, flags.text);
@@ -452,7 +453,7 @@ test('cli: a refused token (401) and other failures print neither the token nor 
     { '*': { status: 401, body } },
     { [`/v1/pages/${id('0c')}/markdown`]: { status: 429, body } },
     { [`/v1/pages/${id('0c')}`]: { throws: new TypeError(`fetch failed ${TOKEN} ${MARKER}`) } },
-    { [`/v1/pages/${id('0c')}/markdown`]: { body: `<html>${MARKER}</html>` } },
+    { '/v1/search': { body: `<html>${MARKER}</html>` } },
     { '/v1/search': { status: 302, headers: { Location: `https://example.com/${MARKER}` } } },
   ];
   for (const overrides of cases) {
@@ -461,9 +462,9 @@ test('cli: a refused token (401) and other failures print neither the token nor 
     assert.match(r.text, /^error: Notion /m);
     for (const s of [TOKEN, MARKER, 'unauthorized', 'API token is invalid', 'example.com', id('0c')]) assert.ok(!r.text.includes(s), 'the error holds nothing private');
   }
-  assert.match((await run('import', { 'data-dir': dataDir }, fake({ '*': { status: 401, body } }))).text, /refused the token in NOTION_TOKEN/);
+  assert.match((await run('import', { 'data-dir': dataDir }, fake({ '*': { status: 401, body } }))).text, /refused the token \(HTTP 401\)/);
   const none = await run('import', { 'data-dir': dataDir }, fake(), {});
-  assert.match(none.text, /environment variable NOTION_TOKEN is not set/);
+  assert.match(none.text, /NOTION_TOKEN, or the one named by --token-env\) is not set/);
   assert.equal(none.calls.length, 0);
   const flags = await run('flags', { 'data-dir': dataDir, json: true });
   assert.equal((JSON.parse(flags.text.trim()) as { docs: number }).docs, 0, 'nothing was written by a failed import');
@@ -475,7 +476,9 @@ test('cli: bad arguments are refused without echoing them, and a data folder git
   const cases: [string, Parameters<typeof docsCommand>[2], RegExp][] = [
     ['import', { 'data-dir': dataDir, root: secret }, /--root takes a Notion page id/],
     ['import', { 'data-dir': dataDir, source: secret }, /only docs source so far is notion/],
-    ['import', { 'data-dir': dataDir, 'token-env': `${secret} x` }, /name of an environment variable/],
+    ['import', { 'data-dir': dataDir, 'token-env': `${secret} x` }, /NAME of an environment variable/],
+    ['import', { 'data-dir': dataDir, 'token-env': 'pasted_secret_value' }, /NAME of an environment variable/],
+    ['import', { 'data-dir': dataDir, 'token-env': '' }, /NAME of an environment variable/],
     ['flags', { 'data-dir': dataDir, 'stale-days': secret }, /--stale-days/],
     ['flags', { 'data-dir': dataDir, overlap: '2' }, /--overlap/],
     ['import', {}, /--embedded --data-dir/],
@@ -488,11 +491,213 @@ test('cli: bad arguments are refused without echoing them, and a data folder git
     const r = await run(sub, flags);
     assert.equal(r.code, 1);
     assert.match(r.text, expected);
-    assert.ok(!r.text.includes(secret));
+    assert.ok(!r.text.includes(secret) && !r.text.includes('pasted_secret_value'));
     assert.equal(r.calls.length, 0);
   }
+  // A data folder that cannot be opened: the engine's message would quote the path that was typed.
+  const file = join(tmp('cli-args-file'), secret);
+  writeFileSync(file, 'not a folder');
+  const unopened = await run('import', { 'data-dir': file });
+  assert.equal(unopened.code, 1);
+  assert.match(unopened.text, /^error: the local database folder given with --data-dir could not be opened$/m);
+  assert.ok(!unopened.text.includes(secret));
+  assert.equal(unopened.calls.length, 0);
   // The folder the guide suggests is ignored by git, so what is imported cannot be committed by accident.
   assert.equal(spawnSync('git', ['-C', REPO, 'check-ignore', '-q', '.lodestar/docs-db'], { stdio: 'ignore' }).status, 0);
+});
+
+// ---- Review round 2: nothing the caller passed is printed, and an incomplete read never replaces stored text
+
+test('token: a token pasted where the variable NAME belongs is refused with a fixed line and never printed', async () => {
+  // Invented values shaped like tokens: letters, digits and underscores only, so they look like identifiers.
+  const pasted = ['ntn_52764INVENTEDtokenAbCdEf', 'secret_InventedValue0000AbCd', 'ntn_alllowercase000', 'NtN_MIXEDcase'];
+  for (const value of pasted) {
+    assert.equal(isEnvName(value), false);
+    const f = fake();
+    await assert.rejects(notionSource({ fetch: f.fetch, env: { ...ENV, [value]: TOKEN }, tokenEnv: value }).listDocs(), (e: Error) => e instanceof DocsSourceError && e.message === TOKEN_ENV_REFUSED);
+    const r = await run('import', { 'data-dir': join(tmp('token-name'), 'db'), 'token-env': value }, f, { ...ENV, [value]: TOKEN });
+    assert.equal(r.code, 1);
+    assert.equal(r.text.trim(), `error: ${TOKEN_ENV_REFUSED}`);
+    assert.ok(!r.text.includes(value) && !r.text.toLowerCase().includes(value.toLowerCase().slice(0, 8)));
+    assert.equal(f.calls.length, 0, 'nothing was sent');
+  }
+  for (const bad of ['', ' ', '9LIVES', 'A-B', 'A B', 'a', 'A'.repeat(129), 7, null, undefined]) assert.equal(isEnvName(bad), false);
+  for (const good of ['NOTION_TOKEN', '_X', 'DOCS_TOKEN_2']) assert.equal(isEnvName(good), true);
+
+  // An upper-case value passes the shape check, so no message may repeat the name either: unset, odd, refused.
+  const upper = 'NTN_52764INVENTEDUPPERCASE';
+  const dataDir = join(tmp('token-upper'), 'db');
+  const body = { object: 'error', status: 401, message: 'no' };
+  const runs = [
+    await run('import', { 'data-dir': dataDir, 'token-env': upper }, fake(), {}),
+    await run('import', { 'data-dir': dataDir, 'token-env': upper }, fake(), { [upper]: 'two words' }),
+    await run('import', { 'data-dir': dataDir, 'token-env': upper }, fake({ '*': { status: 401, body } }), { [upper]: TOKEN }),
+    await run('import', { 'data-dir': dataDir, 'token-env': upper }, fake({ '*': { status: 403, body } }), { [upper]: TOKEN }),
+  ];
+  for (const r of runs) {
+    assert.equal(r.code, 1);
+    assert.match(r.text, /^error: /m);
+    assert.ok(!r.text.includes(upper) && !r.text.includes(TOKEN) && !r.text.includes('two words'));
+  }
+  const src = readFileSync(join(REPO, 'src', 'docs', 'notion.ts'), 'utf8');
+  assert.doesNotMatch(src, /\$\{name\}/, 'no message is built from the variable name');
+});
+
+const fullRows = async () =>
+  JSON.stringify((await db.query(`SELECT id, path, source, source_id, source_url, source_version, source_edited_at, fetched_at, content_sha256, truncated, title, body, embedding::text AS embedding, updated_at::text AS updated_at FROM sot_docs ORDER BY id`)).rows);
+
+test('import: a later partial read never replaces a document that was imported whole (the reviewer\'s scenario)', async () => {
+  await fresh();
+  await importDocs(db, notionSource({ fetch: fake().fetch, env: ENV }), { now: NOW });
+  await db.query(`UPDATE sot_docs SET embedding = array_fill(0.5, ARRAY[1536])::vector`);
+  const before = await fullRows();
+  const wholeBody = MARKDOWN[id('0a')]!.markdown as string;
+  assert.ok(wholeBody.length > 50);
+  const later = new Date('2026-12-20T00:00:00.000Z');
+  const md = `/v1/pages/${id('0a')}/markdown`;
+  const partialAnswers: Record<string, unknown>[] = [
+    { markdown: '', truncated: true, unknown_block_ids: [] }, // the reviewer's exact answer
+    { markdown: '', truncated: true },
+    { markdown: wholeBody.slice(0, 10), truncated: true, unknown_block_ids: [] }, // shorter partial text
+    { markdown: `${wholeBody} and more`, truncated: true, unknown_block_ids: [] }, // longer, still partial
+    { markdown: '', truncated: false, unknown_block_ids: ['00000000-0000-4000-8000-0000000000ff'] }, // a block that was not rendered
+    { markdown: '' }, // does not say whether it is whole
+    { markdown: '', truncated: 'false', unknown_block_ids: [] }, // wrong type
+    { markdown: '', truncated: false }, // unknown blocks not stated
+    { markdown: '', truncated: false, unknown_block_ids: null },
+  ];
+  for (const body of partialAnswers) {
+    // The page object changed too: none of it may reach the row while the text is partial.
+    const f = fake({ [md]: { body }, [`/v1/pages/${id('0a')}`]: { body: { ...PAGES[id('0a')], last_edited_time: '2026-12-19T08:00:00.000Z', url: 'https://example.com/moved' } } });
+    const s = await importDocs(db, notionSource({ fetch: f.fetch, env: ENV }), { now: later });
+    assert.deepEqual([s.added, s.changed, s.unchanged, s.keptPartial, s.truncated, s.unreadable], [[], [], [1, 3, 4, 6], [2, 5], [], 0], JSON.stringify(body));
+    assert.equal(isPartial(s), true);
+    assert.equal(await fullRows(), before, 'text, hash, embedding, link, version and times are all as stored');
+  }
+  const row = (await db.query<{ body: string; truncated: boolean }>(`SELECT body, truncated FROM sot_docs WHERE id = 2`)).rows[0]!;
+  assert.equal(row.body, wholeBody);
+  assert.equal(row.truncated, false);
+
+  // Through the command: a distinct exit code, the row named as kept, nothing private printed.
+  const dataDir = join(tmp('partial'), 'db');
+  assert.equal((await run('import', { 'data-dir': dataDir, root: id('0a') })).code, 0, 'one whole page: a clean run');
+  const r = await run('import', { 'data-dir': dataDir, root: id('0a') }, fake({ [md]: { body: { markdown: '', truncated: true } } }));
+  assert.equal(r.code, EXIT_PARTIAL);
+  assert.equal(EXIT_PARTIAL, 3);
+  assert.match(r.text, /0 added, 0 changed, 0 unchanged/);
+  assert.match(r.text, /PARTIAL RUN \(exit 3\): 1 document\(s\) could not be read whole/);
+  assert.match(r.text, /kept as stored, the new read was partial \(local ids\): 1$/m);
+  for (const s of [MARKER, TOKEN, id('0a'), 'Deploy']) assert.ok(!r.text.includes(s));
+  const same = await run('import', { 'data-dir': dataDir, root: id('0a') });
+  assert.equal(same.code, 0);
+  assert.match(same.text, /0 added, 0 changed, 1 unchanged/, 'the stored text is still the whole text');
+});
+
+test('import: a document stored in part is replaced by a complete read, and by nothing less', async () => {
+  await fresh();
+  await importDocs(db, notionSource({ fetch: fake().fetch, env: ENV }), { now: NOW });
+  const partialRow = async () => (await db.query<{ body: string; truncated: boolean }>(`SELECT body, truncated FROM sot_docs WHERE id = 5`)).rows[0]!;
+  const stored = await partialRow();
+  assert.equal(stored.truncated, true);
+  const md = `/v1/pages/${id('0d')}/markdown`;
+  const other = fake({ [md]: { body: { markdown: 'another part\n', truncated: true, unknown_block_ids: [] } } });
+  const kept = await importDocs(db, notionSource({ fetch: other.fetch, env: ENV }), { now: NOW });
+  assert.deepEqual(kept.keptPartial, [5]);
+  assert.deepEqual(await partialRow(), stored, 'one part does not replace another');
+  const whole = fake({ [md]: { body: { markdown: 'the whole text at last\n', truncated: false, unknown_block_ids: [] } } });
+  const s = await importDocs(db, notionSource({ fetch: whole.fetch, env: ENV }), { now: NOW });
+  assert.deepEqual([s.changed, s.keptPartial, s.truncated, isPartial(s)], [[5], [], [], false]);
+  assert.deepEqual(await partialRow(), { body: 'the whole text at last\n', truncated: false });
+});
+
+test('import: a document whose read failed or is malformed is unknown, not empty: its row is untouched, the rest is imported, the run is partial', async () => {
+  const page = PAGES[id('0a')]!;
+  const without = (key: string) => Object.fromEntries(Object.entries(page).filter(([k]) => k !== key));
+  const pagePath = `/v1/pages/${id('0a')}`;
+  const cases: [string, Record<string, Override>][] = [
+    ['page 404', { [pagePath]: { status: 404, body: { message: MARKER } } }],
+    ['markdown 404', { [`${pagePath}/markdown`]: { status: 404 } }],
+    ['markdown is not JSON', { [`${pagePath}/markdown`]: { body: `<html>${MARKER}</html>` } }],
+    ['markdown is an empty answer', { [`${pagePath}/markdown`]: { body: {} } }],
+    ['markdown is null', { [`${pagePath}/markdown`]: { body: { markdown: null, truncated: false, unknown_block_ids: [] } } }],
+    ['page is an empty answer', { [pagePath]: { body: {} } }],
+    ['page without properties', { [pagePath]: { body: without('properties') } }],
+    ['page without a title property', { [pagePath]: { body: { ...page, properties: {} } } }],
+    ['title that is not a list', { [pagePath]: { body: { ...page, properties: { Name: { type: 'title', title: 'x' } } } } }],
+    ['title piece without text', { [pagePath]: { body: { ...page, properties: { Name: { type: 'title', title: [{}] } } } } }],
+    ['page without a link', { [pagePath]: { body: without('url') } }],
+    ['page without an edit time', { [pagePath]: { body: without('last_edited_time') } }],
+    ['edit time that is not a time', { [pagePath]: { body: { ...page, last_edited_time: 'yesterday' } } }],
+    ['another page answered', { [pagePath]: { body: { ...page, id: id('0b') } } }],
+    ['not a page object', { [pagePath]: { body: { ...page, object: 'error' } } }],
+    ['text the database cannot keep', { [`${pagePath}/markdown`]: { body: { markdown: 'a\u0000b', truncated: false, unknown_block_ids: [] } } }],
+  ];
+  await fresh();
+  await importDocs(db, notionSource({ fetch: fake().fetch, env: ENV }), { now: NOW });
+  await db.query(`UPDATE sot_docs SET embedding = array_fill(0.5, ARRAY[1536])::vector`);
+  const before = await fullRows();
+  for (const [name, overrides] of cases) {
+    const s = await importDocs(db, notionSource({ fetch: fake(overrides).fetch, env: ENV }), { now: new Date('2026-12-21T00:00:00.000Z') });
+    assert.deepEqual([s.added, s.changed, s.unchanged, s.keptPartial, s.unreadable], [[], [], [1, 3, 4, 6], [5], 1], name);
+    assert.equal(await fullRows(), before, `${name}: no row was changed, blanked or removed`);
+  }
+
+  // On an empty database the unreadable document gets no row at all (never an empty one), and the others come in.
+  for (const [name, overrides] of cases) {
+    await fresh();
+    const s = await importDocs(db, notionSource({ fetch: fake(overrides).fetch, env: ENV }), { now: NOW });
+    assert.deepEqual([s.added.length, s.unreadable], [5, 1], name);
+    assert.ok(!(await rowsOf()).some((r) => r.source_id === id('0a') || r.body === '' || r.title === ''), name);
+  }
+
+  // An untitled page is a complete read: its title property is there and holds nothing.
+  await fresh();
+  const untitled = fake({ [pagePath]: { body: { ...page, properties: { Name: { type: 'title', title: [] } } } } });
+  const u = await importDocs(db, notionSource({ fetch: untitled.fetch, env: ENV }), { now: NOW });
+  assert.equal(u.unreadable, 0);
+  assert.equal((await rowsOf()).find((r) => r.source_id === id('0a'))!.title, '');
+
+  // Through the command: counts only, the distinct exit code, and the stored text is still there.
+  const dataDir = join(tmp('unreadable'), 'db');
+  await run('import', { 'data-dir': dataDir });
+  const r = await run('import', { 'data-dir': dataDir }, fake({ [pagePath]: { status: 404, body: { message: `${MARKER} ${TOKEN}` } } }));
+  assert.equal(r.code, EXIT_PARTIAL);
+  assert.match(r.text, /PARTIAL RUN \(exit 3\): 2 document\(s\) could not be read whole/);
+  assert.match(r.text, /^  could not be read, left as stored: 1 document\(s\)$/m);
+  for (const s of [MARKER, TOKEN, id('0a'), 'Deploy']) assert.ok(!r.text.includes(s));
+  const ok = await run('import', { 'data-dir': dataDir });
+  assert.match(ok.text, /0 added, 0 changed, 5 unchanged/, 'the document that could not be read is unchanged');
+});
+
+test('import: a listing that is cut short or malformed, or a failure that is not about one document, ends the run with nothing written', async () => {
+  await fresh();
+  await importDocs(db, notionSource({ fetch: fake().fetch, env: ENV }), { now: NOW });
+  const before = await fullRows();
+  const edited = { [`/v1/pages/${id('0a')}/markdown`]: { body: { markdown: 'changed\n', truncated: false, unknown_block_ids: [] } } };
+  const first = SEARCH[0]!;
+  const cases: Record<string, Override>[] = [
+    { '/v1/search': { body: { results: first.results } } }, // does not say whether there is more
+    { '/v1/search': { body: { ...first, has_more: 'no' } } },
+    { '/v1/search': { body: { ...first, next_cursor: null } } }, // more, but no cursor
+    { '/v1/search': { body: { has_more: false } } },
+    { '/v1/search': { status: 404 } },
+    { '/v1/search': { body: 'not json' } },
+    { [`/v1/pages/${id('0c')}`]: { status: 500 } },
+    { [`/v1/pages/${id('0c')}/markdown`]: { status: 429 } },
+    { [`/v1/pages/${id('0c')}`]: { status: 401 } },
+    { [`/v1/pages/${id('0c')}`]: { throws: new TypeError('fetch failed') } },
+  ];
+  for (const c of cases) {
+    await assert.rejects(importDocs(db, notionSource({ fetch: fake({ ...edited, ...c }).fetch, env: ENV }), { now: NOW }), (e: Error) => e instanceof DocsSourceError && e.scope === 'run', JSON.stringify(c));
+    assert.equal(await fullRows(), before);
+  }
+  // A page that is no longer listed, or is now in the trash, keeps its row: the import never deletes.
+  const fewer = fake({ '/v1/search': { body: { results: [], has_more: false, next_cursor: null } } });
+  const s = await importDocs(db, notionSource({ fetch: fewer.fetch, env: ENV }), { now: NOW });
+  assert.deepEqual([s.listed, s.added, s.changed, s.unchanged, isPartial(s)], [0, [], [], [], false]);
+  const trashed = fake({ [`/v1/pages/${id('0a')}`]: { body: { ...PAGES[id('0a')], in_trash: true } } });
+  assert.equal((await importDocs(db, notionSource({ fetch: trashed.fetch, env: ENV }), { now: NOW })).skippedTrashed, 2);
+  assert.equal(await fullRows(), before);
 });
 
 // ---- The guide and the source file say what was assumed

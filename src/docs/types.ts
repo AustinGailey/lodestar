@@ -17,7 +17,12 @@ export interface SourceDocRef {
   trashed: boolean;
 }
 
-/** One document as read from the tool. */
+/**
+ * One document as read from the tool, in full. Every field here was read: a source never fills a
+ * field it could not read with an empty value. When a document's answer is missing, malformed or
+ * refused, `getDoc` throws a `DocsSourceError` with scope `doc` instead, and the importer keeps
+ * what it has stored. Only `truncated` may say "this is part of the text".
+ */
 export interface SourceDoc extends SourceDocRef {
   /** A link back to the original, for provenance. */
   url: string;
@@ -28,7 +33,10 @@ export interface SourceDoc extends SourceDocRef {
   editedAt?: string;
   /** The text, as markdown. */
   body: string;
-  /** True when the tool returned only part of the text. The row is marked, never passed off as whole. */
+  /**
+   * True unless the tool positively said that this is the whole text. Partial text never replaces
+   * stored text; it is stored only for a document that has no row yet, and that row is marked.
+   */
   truncated: boolean;
 }
 
@@ -47,12 +55,19 @@ export interface DocsSource {
 }
 
 /**
- * A read that failed. The message is safe to print: it never holds the token, a response body, a
+ * A read that failed. The message is safe to print: it is fixed text written in this code, and
+ * never holds the token, the name or value of anything the caller passed, a response body, a
  * title, a URL or a source id.
+ *
+ * `scope` says how far the failure reaches. `run` (the default): nothing more can be read, so the
+ * import ends and writes nothing. `doc`: this one document could not be read; what it holds is
+ * unknown, not empty, so the importer leaves its stored row alone, counts it and reads on.
  */
 export class DocsSourceError extends Error {
-  constructor(message: string) {
+  readonly scope: 'run' | 'doc';
+  constructor(message: string, scope: 'run' | 'doc' = 'run') {
     super(message);
     this.name = 'DocsSourceError';
+    this.scope = scope;
   }
 }

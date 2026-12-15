@@ -4,7 +4,14 @@
  * throws before a request leaves. The search request is a POST because that is how Notion takes a
  * query; it changes nothing. A redirect is refused, so the token never leaves that origin. The
  * token comes from an environment variable at the moment of each request; it is never stored,
- * printed or put in an error.
+ * printed or put in an error. Neither is the variable's name as the caller gave it: someone who
+ * pastes the token where the name belongs must not find it in a log, so every message here is
+ * fixed text.
+ *
+ * A read is whole or it is unknown. A page answer that is missing a field, or holds one of the
+ * wrong type, is not read as "empty": `getDoc` throws a `doc`-scope error and the importer keeps
+ * what is stored. Text counts as whole only when the answer says so (`truncated: false` and an
+ * empty `unknown_block_ids` list); anything else is marked as partial.
  *
  * API ASSUMPTIONS. Source for all of them: the official SDK package `@notionhq/client` 5.35.2 as
  * published on registry.npmjs.org, read on 2026-12-15. SDK PACKAGE ONLY, NOT VERIFIED LIVE: no
@@ -22,7 +29,8 @@
  *    `{ type: 'page_id', page_id }` for a page under a page, and `properties` holding one entry
  *    with `type: 'title'` whose `title` is a list of `{ plain_text }`.
  * 7. Markdown response shape: `{ markdown, truncated, unknown_block_ids }`. `truncated: true` is
- *    taken to mean the text is incomplete; so is a non-empty `unknown_block_ids`.
+ *    taken to mean the text is incomplete; so is a non-empty `unknown_block_ids`, and so is an
+ *    answer where either field is absent or of another type.
  * 8. Root-page narrowing: search has no "under this page" filter (assumed), so the importer
  *    narrows by following `parent.page_id` among the listed pages. A page whose chain passes
  *    through something that is not a listed page (a database, a block, an unshared page) is
@@ -53,7 +61,15 @@ export const REQUESTS: readonly { method: 'GET' | 'POST'; path: RegExp; what: st
   { method: 'GET', path: new RegExp(`^/v1/pages/${UUID}/markdown$`), what: 'read one page as markdown' },
 ];
 
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/**
+ * True when `value` could be the NAME of an environment variable: upper-case letters, digits and
+ * underscores, not starting with a digit. This is a guard against pasting the token itself where
+ * the name belongs; since a value can still pass it, the name is never printed either way.
+ */
+export const isEnvName = (value: unknown): value is string => typeof value === 'string' && value.length <= 128 && /^[A-Z_][A-Z0-9_]*$/.test(value);
+/** The one line for a `--token-env` that is not a name. Fixed text: it does not repeat what was passed. */
+export const TOKEN_ENV_REFUSED = '--token-env takes the NAME of an environment variable (upper-case letters, digits and underscores), never the token itself. What was passed is not repeated here';
+const TOKEN_VAR = 'the environment variable that holds the token (NOTION_TOKEN, or the one named by --token-env)';
 
 /** A page id in its one stored spelling: lower-case with dashes. Null when it is not a UUID. */
 export function notionPageId(value: unknown): string | null {
@@ -97,11 +113,11 @@ const record = (v: unknown): Record<string, unknown> | undefined => (v && typeof
 export async function notionRequest(deps: NotionDeps, method: string, url: string, body?: unknown): Promise<Record<string, unknown>> {
   assertAllowedRequest(method, url);
   const name = deps.tokenEnv ?? NOTION_TOKEN_ENV;
-  if (!ENV_NAME.test(name)) throw new DocsSourceError('--token-env takes the name of an environment variable, not a value');
+  if (!isEnvName(name)) throw new DocsSourceError(TOKEN_ENV_REFUSED);
   const env = deps.env ?? process.env;
   const token = ((Object.hasOwn(env, name) ? env[name] : undefined) ?? '').trim();
-  if (!token) throw new DocsSourceError(`environment variable ${name} is not set; the workspace owner creates a read-only integration token and sets it where \`lodestar docs import\` runs`);
-  if (!/^[\x21-\x7e]+$/.test(token)) throw new DocsSourceError(`the value of ${name} does not look like a Notion integration token; set ${name} again`);
+  if (!token) throw new DocsSourceError(`${TOKEN_VAR} is not set; the workspace owner creates a read-only integration token and sets it where \`lodestar docs import\` runs`);
+  if (!/^[\x21-\x7e]+$/.test(token)) throw new DocsSourceError(`the value of ${TOKEN_VAR} does not look like a Notion integration token; set it again`);
   let res: Response;
   try {
     res = await (deps.fetch ?? fetch)(url, {
@@ -117,9 +133,10 @@ export async function notionRequest(deps: NotionDeps, method: string, url: strin
   }
   const s = res.status;
   if ((s >= 300 && s < 400) || res.type === 'opaqueredirect') throw new DocsSourceError('Notion read failed: the API answered with a redirect, which is refused so that the token never leaves api.notion.com');
-  if (s === 401) throw new DocsSourceError(`Notion refused the token in ${name} (HTTP 401): it may be revoked or mistyped. The workspace owner creates a new one and sets ${name} again`);
-  if (s === 403) throw new DocsSourceError(`Notion refused the read (HTTP 403): the integration behind ${name} needs the "read content" capability`);
-  if (s === 404) throw new DocsSourceError('Notion read failed: HTTP 404. A page is gone or is not shared with the integration');
+  if (s === 401) throw new DocsSourceError('Notion refused the token (HTTP 401): it may be revoked or mistyped. The workspace owner creates a new one and sets the environment variable again');
+  if (s === 403) throw new DocsSourceError('Notion refused the read (HTTP 403): the integration needs the "read content" capability');
+  // Only a page read can be about one document; a 404 on the listing ends the run.
+  if (s === 404) throw new DocsSourceError('Notion read failed: HTTP 404. A page is gone or is not shared with the integration', method === 'GET' ? 'doc' : 'run');
   if (s === 429) throw new DocsSourceError('Notion read failed: rate limit reached (HTTP 429). Nothing is retried; run the import again later');
   if (s !== 200) throw new DocsSourceError(`Notion read failed: HTTP ${s}`);
   try {
@@ -128,27 +145,38 @@ export async function notionRequest(deps: NotionDeps, method: string, url: strin
   } catch {
     // falls through
   }
-  throw new DocsSourceError('Notion read failed: unexpected response');
+  throw new DocsSourceError('Notion read failed: unexpected response', method === 'GET' ? 'doc' : 'run');
 }
 
+/** The listing is not what was expected: nothing can be trusted, so the run ends. */
 const unexpected = (): never => {
   throw new DocsSourceError('Notion read failed: unexpected response');
 };
+/** One page's answer is not what was expected: that page is unknown, the others are read. */
+const unexpectedDoc = (): never => {
+  throw new DocsSourceError('Notion read failed: unexpected response', 'doc');
+};
 
-function refOf(page: Record<string, unknown>): SourceDocRef {
-  const id = notionPageId(page.id) ?? unexpected();
+function refOf(page: Record<string, unknown>, bad: () => never = unexpected): SourceDocRef {
+  const id = notionPageId(page.id) ?? bad();
   const parent = record(page.parent);
   const parentId = parent?.type === 'page_id' ? (notionPageId(parent.page_id) ?? undefined) : undefined;
   return { id, ...(parentId ? { parentId } : {}), trashed: page.in_trash === true || page.archived === true };
 }
 
+/**
+ * The page's title. An untitled page has a title property holding an empty list, and that reads
+ * as ''. A page with no title property, or with a piece that is not text, was not read: that is
+ * unknown, never ''.
+ */
 function titleOf(page: Record<string, unknown>): string {
-  for (const prop of Object.values(record(page.properties) ?? {})) {
+  for (const prop of Object.values(record(page.properties) ?? unexpectedDoc())) {
     const p = record(prop);
-    if (p?.type !== 'title' || !Array.isArray(p.title)) continue;
-    return p.title.map((t) => (typeof record(t)?.plain_text === 'string' ? (record(t)!.plain_text as string) : '')).join('').trim();
+    if (p?.type !== 'title') continue;
+    if (!Array.isArray(p.title)) return unexpectedDoc();
+    return p.title.map((t) => { const text = record(t)?.plain_text; return typeof text === 'string' ? text : unexpectedDoc(); }).join('').trim();
   }
-  return '';
+  return unexpectedDoc();
 }
 
 /** The pages shared with the integration whose token is in the named environment variable. */
@@ -167,28 +195,28 @@ export function notionSource(deps: NotionDeps = {}): DocsSource {
         const page = record(r) ?? unexpected();
         return page.object === 'page' ? refOf(page) : null;
       });
+      // A listing that does not say whether it ended is not taken as ended.
+      if (typeof answer.has_more !== 'boolean') unexpected();
       const more = answer.has_more === true;
       if (more && (typeof answer.next_cursor !== 'string' || !answer.next_cursor)) unexpected();
       return { docs: docs.filter((d): d is SourceDocRef => d !== null), ...(more ? { next: answer.next_cursor as string } : {}) };
     },
     async getDoc(id: string): Promise<SourceDoc> {
       const pageId = notionPageId(id);
-      if (!pageId) throw new DocsSourceError('refused: that is not a Notion page id');
+      if (!pageId) throw new DocsSourceError('refused: that is not a Notion page id', 'doc');
       const page = await notionRequest(deps, 'GET', `${NOTION_API_ORIGIN}/v1/pages/${pageId}`);
-      const ref = refOf(page);
-      if (ref.id !== pageId) unexpected();
-      const edited = typeof page.last_edited_time === 'string' && !Number.isNaN(Date.parse(page.last_edited_time)) ? page.last_edited_time : undefined;
+      // Every field below must be there and of the right type, or the page counts as not read.
+      if (page.object !== 'page') unexpectedDoc();
+      const ref = refOf(page, unexpectedDoc);
+      if (ref.id !== pageId) unexpectedDoc();
+      const edited = typeof page.last_edited_time === 'string' && !Number.isNaN(Date.parse(page.last_edited_time)) ? page.last_edited_time : unexpectedDoc();
+      const url = typeof page.url === 'string' && page.url ? page.url : unexpectedDoc();
+      const title = titleOf(page);
       const text = await notionRequest(deps, 'GET', `${NOTION_API_ORIGIN}/v1/pages/${pageId}/markdown`);
-      if (typeof text.markdown !== 'string') unexpected();
-      return {
-        ...ref,
-        url: typeof page.url === 'string' ? page.url : '',
-        title: titleOf(page),
-        version: edited ?? '',
-        ...(edited ? { editedAt: new Date(edited).toISOString() } : {}),
-        body: text.markdown as string,
-        truncated: text.truncated === true || (Array.isArray(text.unknown_block_ids) && text.unknown_block_ids.length > 0),
-      };
+      if (typeof text.markdown !== 'string') unexpectedDoc();
+      // Whole only on positive evidence: the answer says it is not truncated and names no unknown block.
+      const whole = text.truncated === false && Array.isArray(text.unknown_block_ids) && text.unknown_block_ids.length === 0;
+      return { ...ref, url, title, version: edited, editedAt: new Date(edited).toISOString(), body: text.markdown as string, truncated: !whole };
     },
   };
 }

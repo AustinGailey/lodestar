@@ -650,6 +650,8 @@ async function main(argv: string[]) {
     // The parser's own message quotes the argument it did not know. For a signal that argument may
     // be the very text that must stay out of a public job log, so it is not repeated.
     if (command === 'signal') fail('signal: an argument was not recognised. A signal has a name, a period, a value and an optional unit, and nothing else (docs/signals.md)');
+    // The same for docs: what was mistyped may be a token pasted in the wrong place.
+    if (command === 'docs') fail('docs: an argument was not recognised (docs/docs-connector.md). What was passed is not repeated here');
     throw e;
   }
   const { values: flags, positionals } = parsed;
