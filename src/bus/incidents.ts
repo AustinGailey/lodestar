@@ -63,6 +63,8 @@ const json = (i: Incident) => JSON.stringify(i, null, 2) + '\n';
 export const CHECK_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const MAX_URL = 500;
 export const MAX_DETAIL = 1000;
+export const MAX_RESOLUTION = 2000;
+const OWNER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** Run urls kept on a record: the first one and the most recent `MAX_URLS - 1`. */
 export const MAX_URLS = 10;
 const URL_OK = /^https?:\/\/[^\s"'<>\`\\$(){}|;]+$/i;
@@ -166,7 +168,8 @@ export function openIncident(
   if (!CHECK_OK.test(check)) throw new Error(`refused --check: a check name is ${CHECK_RULE}`);
   if (o.url.length > MAX_URL) throw new Error(`refused --url: at most ${MAX_URL} characters (got ${o.url.length})`);
   if (!URL_OK.test(o.url)) throw new Error('incident needs --url: the http(s) address of the failing run, with no spaces, quotes, backticks, backslashes or any of < > $ ( ) { } | ;');
-  const detail = o.detail?.trim() || undefined;
+  // One line only: a detail with line breaks could pass for the tool's own lines in the message.
+  const detail = o.detail ? oneLine(o.detail, Number.MAX_SAFE_INTEGER) || undefined : undefined;
   if (detail && detail.length > MAX_DETAIL) throw new Error(`refused the detail: at most ${MAX_DETAIL} characters (got ${detail.length}); the run url carries the rest`);
   let result!: OpenResult;
   transact(repo, `incident: ${check} failed, reported by ${agent.id}`, identityOf(agent), (view) => {
@@ -233,7 +236,10 @@ export function closeIncident(
   const resolution = o.resolution.trim();
   if (!resolution) throw new Error('incident close needs --resolution: what fixed it, or why it was a false alarm');
   if (o.due !== undefined && !day.safeParse(o.due).success) throw new Error('--due must be a date like 2027-01-04');
+  if (resolution.length > MAX_RESOLUTION) throw new Error(`refused the resolution: at most ${MAX_RESOLUTION} characters (got ${resolution.length}); the write-up carries the rest`);
+  // The owner is copied into the answer to the human, the log and the write-up: a name, never prose.
   const owner = o.owner?.trim() || agent.id;
+  if (!OWNER_PATTERN.test(owner)) throw new Error('refused the owner: an agent id or a short name (letters, digits, ".", "_", "-", at most 64 characters)');
   let result!: CloseResult;
   transact(repo, `incident: ${ref.id ?? ref.check} closed by ${agent.id}`, identityOf(agent), (view) => {
     const all = listIncidents(view);
@@ -259,7 +265,7 @@ export function closeIncident(
 }
 
 const oneLine = (text: string, max = 200) => {
-  const flat = text.replace(/\s+/g, ' ').trim();
+  const flat = text.replace(/`/g, "'").replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 
