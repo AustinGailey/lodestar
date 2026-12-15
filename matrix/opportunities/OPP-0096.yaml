@@ -68,7 +68,7 @@ rationale:
 actuals:
   effort: 2
   completed_at: 2026-12-15
-  pr: https://github.com/AustinGailey/lodestar/pull/0
+  pr: https://github.com/AustinGailey/lodestar/pull/42
   notes: "No-lock --done now refuses every token (unseen ones with 'no release in
     progress'); --done/--abort with no, a `--`-led or an empty token are usage
     errors in the CLI and gate.release. Old pinning test replaced; new tests
