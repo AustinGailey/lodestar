@@ -7,7 +7,7 @@ import { THEATERS, theaterOf, type Theater } from '../matrix/schema.ts';
 import { rank } from '../matrix/score.ts';
 import { DAY_MS, daysUntil, describeDays, dueItems, undatedHumanLed } from '../matrix/due.ts';
 import { CLAIM_TTL_HOURS } from '../bus/claims.ts';
-import { evaluate } from '../review/review.ts';
+import { evaluate, withUnreadable } from '../review/review.ts';
 import type { Message } from '../bus/messages.ts';
 import type { Agent } from '../bus/agents.ts';
 import { kindOf, type QueuedPost } from '../bus/posts.ts';
@@ -273,7 +273,8 @@ export function buildSnapshot(input: WarInput): Snapshot {
 
   const reviewEntries: GateEntry[] = input.prs.map((p) => {
     const authors = p.request.opp ? [p.request.author, ...(claimByOpp.get(p.request.opp)?.agent ? [claimByOpp.get(p.request.opp)!.agent] : [])] : [p.request.author];
-    const gate = p.head ? evaluate(p.request, p.reviews, p.head, authors) : { state: 'pending' as const, description: 'PR head unknown (is it still open?)' };
+    // As `review status` decides (gateOf): an unreadable review record keeps an approval pending.
+    const gate = p.head ? withUnreadable(evaluate(p.request, p.reviews, p.head, authors), p.request.pr, p.unreadable ?? []) : { state: 'pending' as const, description: 'PR head unknown (is it still open?)' };
     const theater = theaterOfOpp(p.request.opp) ?? 'platform';
     return {
       ref: `pr-${p.request.pr}`,

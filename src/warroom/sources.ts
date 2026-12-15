@@ -91,7 +91,8 @@ async function readPrs(repo: string, view: BusView, doneOpps: Set<string>, warni
       if (open ? !open.has(pr) : request.opp && doneOpps.has(request.opp)) continue;
       const reviews = listReviews(view, pr, bad);
       if (bad.length) warnings.push(`review records for PR #${pr} are malformed; skipped`);
-      out.push({ request, reviews, head: heads.get(pr) ?? null });
+      const unreadable = bad.filter((b) => !b.path.endsWith('/request.json')).map((b) => b.path);
+      out.push({ request, reviews, head: heads.get(pr) ?? null, ...(unreadable.length ? { unreadable } : {}) });
     } catch {
       warnings.push(`review records for PR #${pr} are malformed; skipped`);
     }

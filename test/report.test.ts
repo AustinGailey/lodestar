@@ -172,6 +172,12 @@ test('report: open PR state follows the review gate (any request-changes blocks;
   assert.equal(state([rv('r1', 'approve', 3), rv('r2', 'comment', 2)]), 'approved, ready to merge');
   assert.equal(state([rv('builder-a', 'approve', 2)]), 'waiting for review', 'the author cannot approve');
   assert.equal(buildReport(input({ prs: [{ request, reviews: [], head: null }] }), resolve({ level: 'guided' }, 'file'), HUMANS).openPrs[0]!.state, 'head unknown');
+  // As `review status` decides: an unreadable review record keeps an approval waiting. A count only, never a path.
+  const held = (reviews: ReturnType<typeof rv>[]) =>
+    buildReport(input({ prs: [{ request, reviews, head, unreadable: ['reviews/pr-7/bad.json'] }] }), resolve({ level: 'guided' }, 'file'), HUMANS).openPrs[0]!.state;
+  assert.equal(held([rv('r1', 'approve', 3)]), 'waiting for review (1 review record(s) unreadable)');
+  assert.equal(held([rv('r1', 'request-changes', 3)]), 'changes requested');
+  assert.equal(held([]), 'waiting for review');
 });
 
 test('report: renders one markdown log for several repos', () => {

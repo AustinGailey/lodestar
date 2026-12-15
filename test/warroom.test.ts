@@ -119,6 +119,25 @@ test('review gate entries: merge is offered only when another agent approved the
   assert.ok(ok.oracle.needsYou.some((n) => n.kind === 'merge'));
 });
 
+test('review gate entries: an unreadable review record keeps an approved head waiting, as `review status` does', () => {
+  const head = 'a'.repeat(40);
+  const request = { pr: 7, author: 'builder-a', branch: 'opp/x', opp: 'OPP-0001', at: hoursAgo(2) };
+  const reviews = [{ pr: 7, sha: head, reviewer: 'reviewer-r', verdict: 'approve' as const, blocking: 0, at: hoursAgo(1), body: 'ok' }];
+  const base = { opportunities: [opp('OPP-0001')] };
+  const entryOf = (unreadable?: string[]) =>
+    buildSnapshot(input({ ...base, prs: [{ request, reviews, head, ...(unreadable ? { unreadable } : {}) }] })).gates.find((g) => g.id === 'review')!.entries[0]!;
+
+  const held = entryOf(['reviews/pr-7/bad.json']);
+  assert.equal(held.state, 'waiting');
+  assert.equal(held.detail, '1 unreadable review record(s) of PR #7: reviews/pr-7/bad.json; a human must repair or remove them on the bus');
+  assert.equal(held.actions.find((x) => x.cmd === 'merge')!.disabled, 'review gate: pending');
+
+  for (const clear of [entryOf(), entryOf([])]) {
+    assert.equal(clear.state, 'clear');
+    assert.equal(clear.actions.find((x) => x.cmd === 'merge')!.disabled, undefined);
+  }
+});
+
 test('publish gate: only a human passes a post, and only approved posts can be published', () => {
   const p: QueuedPost = { id: 'p1', author: 'herald-x', theater: 'social', channel: 'x', body: 'hi', state: 'queued', queuedAt: hoursAgo(1) };
   assert.throws(() => decideTransition(p, builder, 'approve', undefined, hoursAgo(0)), /only a human/);

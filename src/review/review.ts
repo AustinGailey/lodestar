@@ -94,16 +94,27 @@ export function gateOf(view: BusView, pr: number, sha: string): PrGate {
     authors = e;
   }
   let gate = evaluate(request, reviews, sha, authors instanceof MalformedRecord ? [] : authors);
-  const unread = skipped.filter((s) => !s.path.endsWith('/request.json'));
+  const unread = skipped.filter((s) => !s.path.endsWith('/request.json')).map((s) => s.path);
   if (authors instanceof MalformedRecord) {
     // Fail closed: the claim's holder counts as an author and cannot be read, so it might be the reviewer.
     if (gate.state !== 'failure') gate = { state: 'pending', description: `The claim on ${request!.opp} is unreadable, so its holder (an author) is unknown: ${authors.message}` };
   } else if (gate.state === 'success' && unread.length) {
-    gate = { state: 'pending', description: `${unread.length} unreadable review record(s) of PR #${pr}: ${unread.map((s) => s.path).join(', ')}; a human must repair or remove them on the bus` };
+    gate = withUnreadable(gate, pr, unread);
   } else if (!request && skipped.some((s) => s.path.endsWith('/request.json'))) {
     gate = { state: 'pending', description: `The review request is unreadable (${requestPath(pr)}); a human must repair or remove it on the bus` };
   }
   return { request, reviews, gate, skipped };
+}
+
+/**
+ * gateOf's rule for unreadable review records, for every place that shows the gate (the
+ * Observatory, the report): a `success` with any unreadable review record of the PR stays pending,
+ * naming the files. Other states are returned as they are. `unreadable` holds bus paths of review
+ * records only, never request.json.
+ */
+export function withUnreadable(gate: Gate, pr: number, unreadable: readonly string[]): Gate {
+  if (gate.state !== 'success' || !unreadable.length) return gate;
+  return { state: 'pending', description: `${unreadable.length} unreadable review record(s) of PR #${pr}: ${unreadable.join(', ')}; a human must repair or remove them on the bus` };
 }
 
 /**
