@@ -9,7 +9,8 @@
 import { fetchBus, transact, type BusView, type Change } from './bus.ts';
 import { identityOf, type Agent } from './agents.ts';
 import { claimPath, isStale, listClaims, type Claim } from './claims.ts';
-import { listMessages, newMessage, type Message } from './messages.ts';
+import { listIncidents, type Incident } from './incidents.ts';
+import { listMessages, newMessage, parseMessage, type Message } from './messages.ts';
 import { newEvent } from './events.ts';
 import { openAsks } from '../warroom/model.ts';
 import { assessSignal, granularityOf, granularityOfName, maxValueOf, readSignals, signalPath, written, type SignalRecord, type SignalsConfig } from '../signals/signals.ts';
@@ -76,8 +77,14 @@ export function planClaims(
  * message plus everything linked to it by replies) where every message is old, about no item or
  * an item closed on main, and not an ask a human still has open. Conversations move whole, so an
  * archived reply can never reopen an ask that stays, and a plan check gives the same answer.
+ * `keep` names messages that must stay whatever their age; their whole conversation stays with them.
  */
-export function planArchive(messages: Message[], closed: Set<string>, humans: Set<string>, { archiveDays = DEFAULT_ARCHIVE_DAYS, now = Date.now() } = {}): string[] {
+export function planArchive(
+  messages: Message[],
+  closed: Set<string>,
+  humans: Set<string>,
+  { archiveDays = DEFAULT_ARCHIVE_DAYS, now = Date.now(), keep }: { archiveDays?: number; now?: number; keep?: (m: Message) => boolean } = {},
+): string[] {
   const open = new Set(openAsks(messages, closed, humans).map((m) => m.id));
   const parent = new Map<string, string>();
   const find = (id: string): string => {
@@ -87,10 +94,56 @@ export function planArchive(messages: Message[], closed: Set<string>, humans: Se
   };
   for (const m of messages) parent.set(m.id, m.id);
   for (const m of messages) if (m.replyTo && parent.has(m.replyTo)) parent.set(find(m.id), find(m.replyTo));
-  const eligible = (m: Message) => hours(m.at, now) >= archiveDays * 24 && !open.has(m.id) && (!m.opp || closed.has(m.opp)) && !m.to.some((t) => /^OPP-\d+$/.test(t) && !closed.has(t));
+  const eligible = (m: Message) => hours(m.at, now) >= archiveDays * 24 && !keep?.(m) && !open.has(m.id) && (!m.opp || closed.has(m.opp)) && !m.to.some((t) => /^OPP-\d+$/.test(t) && !closed.has(t));
   const groupOk = new Map<string, boolean>();
   for (const m of messages) groupOk.set(find(m.id), (groupOk.get(find(m.id)) ?? true) && eligible(m));
   return messages.filter((m) => groupOk.get(find(m.id))).map((m) => m.id);
+}
+
+/**
+ * Fix items of false alarms: the incident is closed, the item has no file on main and nobody holds
+ * a claim on it, live or stale. Such an item never reaches main, so "closed on main" would never
+ * let its conversation go. An id counts only when every incident naming it is closed. Without
+ * `onMain` (main could not be read) there are none: an unread main is not an empty one.
+ */
+export function falseAlarmItems(incidents: Incident[], claims: Claim[], onMain: Set<string> | undefined): Set<string> {
+  const out = new Set<string>();
+  if (!onMain) return out;
+  const claimed = new Set(claims.map((c) => c.opp));
+  const stillOpen = new Set(incidents.filter((i) => i.state !== 'closed').map((i) => i.item.id));
+  for (const i of incidents) {
+    const id = i.item.id;
+    if (i.state === 'closed' && !stillOpen.has(id) && !onMain.has(id) && !claimed.has(id)) out.add(id);
+  }
+  return out;
+}
+
+/** What an `autonomy check` reads from the bus about an item: plans, decisions and orders. */
+const readByChecks = (m: Message, ids: Set<string>) =>
+  (m.kind === 'decision-request' || m.kind === 'decision' || m.kind === 'order') && ((m.opp !== undefined && ids.has(m.opp)) || m.to.some((t) => ids.has(t)));
+
+export interface ArchiveInput {
+  /** Items done or rejected on main. */
+  closed: Set<string>;
+  humans: Set<string>;
+  incidents?: Incident[];
+  claims?: Claim[];
+  /** Every item with a file on main. Absent: main could not be read, and nothing is widened. */
+  onMain?: Set<string>;
+  archiveDays?: number;
+  now?: number;
+}
+
+/**
+ * The archive rule with its second source of closed items: the fix item of a false alarm counts as
+ * closed too (`falseAlarmItems`). The age, whole-conversation and open-ask rules are `planArchive`'s,
+ * unchanged. One thing stays behind: a conversation holding a plan, a decision or an order about
+ * such an item, since those are what `autonomy check` reads and its answer must not change.
+ */
+export function planArchiveWithFalseAlarms(messages: Message[], { closed, humans, incidents = [], claims = [], onMain, archiveDays, now }: ArchiveInput): string[] {
+  const falseAlarms = falseAlarmItems(incidents, claims, onMain);
+  if (!falseAlarms.size) return planArchive(messages, closed, humans, { archiveDays, now });
+  return planArchive(messages, new Set([...closed, ...falseAlarms]), humans, { archiveDays, now, keep: (m) => readByChecks(m, falseAlarms) });
 }
 
 /**
@@ -167,8 +220,18 @@ function claimChanges(view: BusView, agent: Agent, graceHours: number, now: numb
   return { plan, changes };
 }
 
-function archiveChanges(view: BusView, closed: Set<string>, humans: Set<string>, archiveDays: number, now: number): { ids: string[]; changes: Change[] } {
-  const ids = planArchive(listMessages(view), closed, humans, { archiveDays, now });
+/**
+ * Incidents and claims are read from the same view as the messages, so the decision is retaken when
+ * either changes under it. `pending` is for a dry run: the claims step's changes that are not on the
+ * view yet. The real run archives after that step is written, so the dry run plans against what it
+ * would leave (released claims gone, its warnings posted) and both give the same list.
+ */
+function archiveChanges(view: BusView, opts: Pick<ReapOptions, 'closed' | 'humans' | 'onMain'>, archiveDays: number, now: number, pending: Change[] = []): { ids: string[]; changes: Change[] } {
+  const gone = new Set(pending.filter((c) => 'delete' in c).map((c) => c.path));
+  const posted = pending.flatMap((c) => ('content' in c && c.path.startsWith('messages/') ? [parseMessage(c.path, c.content)] : []));
+  const messages = posted.length ? [...listMessages(view), ...posted].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) : listMessages(view);
+  const claims = listClaims(view).filter((c) => !gone.has(claimPath(c.opp)));
+  const ids = planArchiveWithFalseAlarms(messages, { closed: opts.closed, humans: opts.humans, incidents: listIncidents(view), claims, onMain: opts.onMain, archiveDays, now });
   const changes: Change[] = [];
   for (const id of ids) {
     const from = `messages/${id}.md`;
@@ -196,6 +259,11 @@ export interface ReapOptions {
   dryRun?: boolean;
   /** Items done or rejected on main; their old messages may be archived. */
   closed: Set<string>;
+  /**
+   * Every item with a file on main. With it, the fix item of a closed incident that is not on main
+   * and has no claim counts as closed too (a false alarm). Without it nothing is widened.
+   */
+  onMain?: Set<string>;
   humans: Set<string>;
   now?: () => number;
   /** Read-only view for dry runs (defaults to a fresh fetch). */
@@ -216,9 +284,10 @@ export function reap(repo: string, agent: Agent, opts: ReapOptions): ReapPlan {
   if (opts.dryRun) {
     const view = opts.view ?? fetchBus(repo);
     const t = now();
+    const claims = claimChanges(view, agent, graceHours, t, opts.humans);
     return {
-      ...claimChanges(view, agent, graceHours, t, opts.humans).plan,
-      archive: archiveChanges(view, opts.closed, opts.humans, archiveDays, t).ids,
+      ...claims.plan,
+      archive: archiveChanges(view, opts, archiveDays, t, claims.changes).ids,
       signals: opts.skipSignals ? [] : signalChanges(view, signalDays, t, opts.signals).paths,
     };
   }
@@ -230,7 +299,7 @@ export function reap(repo: string, agent: Agent, opts: ReapOptions): ReapPlan {
   });
   let archive: string[] = [];
   transact(repo, `reap: archive by ${agent.id}`, identityOf(agent), (view) => {
-    const r = archiveChanges(view, opts.closed, opts.humans, archiveDays, now());
+    const r = archiveChanges(view, opts, archiveDays, now());
     archive = r.ids;
     return r.changes;
   });

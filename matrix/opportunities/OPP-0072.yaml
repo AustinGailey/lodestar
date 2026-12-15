@@ -3,7 +3,7 @@ title: "Incident loose ends: the log calls a stale claim 'held', and a false
   alarm's thread never archives"
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: "From the review of PR 1. (1) src/report/report.ts builds claimedBy
   from every claim, stale ones included, so the log can say an incident's fix is
   'held by X' while next already treats that claim as free. (2) The reaper
@@ -16,7 +16,24 @@ source:
   - OPP-0044
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - The log says an incident's fix is "held by X" only while X's claim is live or X is a human
+    identity; a stale agent claim is reported as stale, with how to take it over
+  - "`lodestar reap` archives the old conversation of a closed incident whose fix item is not on
+    main and has no claim, under the unchanged age, whole-conversation and open-ask rules, and
+    widens nothing when main cannot be read"
+  - docs/incidents.md says what `autonomy check plan` and `heading set` print for a fix item, each
+    sentence pinned by a test
+  - No change to what any agent may claim, to any check's answer, or to the spend pause
+actuals:
+  effort: 3
+  completed_at: 2026-12-15
+  pr: https://github.com/AustinGailey/lodestar/pull/25
+  notes: The acceptance is the plan review's wording (bus decision 20261215T145401169Z-reviewer-5a7d-8e26).
+    The report now reads a claim as the reaper does. The archive gained one source of closed items,
+    decided inside the reap transaction, and leaves in place any conversation holding a plan, a
+    decision or an order about a false alarm's fix item, so no autonomy check changes its answer.
+    More effort than scored because of that last rule and its tests. Follow-up OPP-0090.
 scores:
   value: 4
   time_criticality: 3

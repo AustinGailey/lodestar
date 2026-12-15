@@ -34,7 +34,7 @@ import { renderDashboard } from './dashboard/render.ts';
 import { HistoryError, SPRINT_DIR, SPRINT_ID, buildBurndown, checkSprints, loadSprints, nextSprintId, planAcceptance, planDraft, readHistory, renderBurndown } from './matrix/sprint.ts';
 import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
-import { closedOnMain, statusOnMain } from './matrix/durable.ts';
+import { closedOnMain, matrixOnMain, statusOnMain } from './matrix/durable.ts';
 import { authorsOf, evaluate, listReviews, prHead, readRequest, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
 import { openPulls, setStatus } from './review/github.ts';
 import { githubIssues } from './sync/github-issues.ts';
@@ -1453,6 +1453,8 @@ async function main(argv: string[]) {
       const archiveDays = num(flags['archive-days'], 'archive-days', DEFAULT_ARCHIVE_DAYS);
       const dryRun = flags['dry-run'] ?? false;
       const humans = humansOf(tryBus(repo));
+      // One read of main for both: what is closed there, and what is there at all (null: unreadable).
+      const main = matrixOnMain(repo);
       // Without the declarations the limits are unknown, so no name's view can be checked: leave the records.
       let signals: ReturnType<typeof loadSignalsConfig> | undefined;
       try {
@@ -1460,7 +1462,7 @@ async function main(argv: string[]) {
       } catch {
         console.warn(`warning: the \`signals:\` block in ${CONFIG_FILE} could not be read; signal records are left alone (\`lodestar validate\`)`);
       }
-      const plan = reap(repo, agent, { graceHours, archiveDays, signalDays, dryRun, closed: closedOnMain(repo), humans, ...(signals ? { signals } : { skipSignals: true }) });
+      const plan = reap(repo, agent, { graceHours, archiveDays, signalDays, dryRun, closed: main?.closed ?? new Set<string>(), onMain: main?.ids, humans, ...(signals ? { signals } : { skipSignals: true }) });
       const verb = dryRun ? 'would ' : '';
       for (const c of plan.warn) console.log(`${verb}warn ${c.agent}: claim on ${c.opp} is stale (heartbeat ${ago(c.heartbeatAt)})`);
       for (const r of plan.release) console.log(`${verb}release ${r.claim.opp} from ${r.claim.agent} (warned ${ago(r.warnedAt)})`);
