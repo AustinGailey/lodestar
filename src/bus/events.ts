@@ -28,7 +28,7 @@ export const stampOf = (at: string) => at.replace(/[-:.]/g, '');
 /** An event as a bus change, for callers that write it inside their own transaction. */
 export function newEvent(
   from: string,
-  e: { theater: Theater; title: string; severity: Severity; detail?: string; opp?: string },
+  e: { theater: Theater; title: string; severity: Severity; detail?: string; opp?: string; link?: string },
   at = new Date().toISOString(),
 ): { event: OpsEvent; path: string; content: string } {
   const event: OpsEvent = {
@@ -39,6 +39,7 @@ export function newEvent(
     title: e.title,
     ...(e.detail ? { detail: e.detail } : {}),
     ...(e.opp ? { opp: e.opp } : {}),
+    ...(e.link ? { link: e.link } : {}),
     at,
   };
   return { event, path: `events/${event.id}.json`, content: JSON.stringify(event, null, 2) + '\n' };

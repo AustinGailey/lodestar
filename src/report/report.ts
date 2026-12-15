@@ -4,6 +4,7 @@
  * It only reads: the matrix on this checkout, the bus, and open review requests.
  */
 import { isStale } from '../bus/claims.ts';
+import { openIncidents } from '../bus/incidents.ts';
 import type { Policy } from '../autonomy/policy.ts';
 import { daysUntil, describeDays, dueItems, type DueItem } from '../matrix/due.ts';
 import { nextReady } from '../matrix/next.ts';
@@ -67,6 +68,7 @@ export interface Course {
 export const HEADING_HINT = `set one with \`lodestar heading set --note "..." --pillar ...\` or a \`heading:\` key in ${CONFIG_FILE}`;
 
 const hoursBetween = (from: string, now: number) => Math.max(0, (now - Date.parse(from)) / 3600_000);
+const describeHours = (h: number) => (h < 1 ? `${Math.round(h * 60)}m` : h < 48 ? `${Math.round(h)}h` : `${Math.round(h / 24)}d`);
 
 /**
  * Timestamps must fall inside the window. A date-only value (completed_at '2026-12-14') counts when
@@ -104,6 +106,17 @@ export function buildReport(input: WarInput, policy: Policy, humans: Set<string>
   const trouble = inWindow
     .filter((e) => e.severity === 'warning' || e.severity === 'incident')
     .map((e) => ({ severity: e.severity, title: e.title, ...(e.link ? { link: e.link } : {}) }));
+
+  // Open incidents, straight from the bus: each is listed once, first, for as long as it is open,
+  // however old. The event `incident open` logged is dropped while the incident itself is listed.
+  const incidents = openIncidents(input.incidents ?? []);
+  const claimedBy = new Map(input.claims.map((c) => [c.opp, c.agent]));
+  for (const i of [...incidents].reverse()) {
+    const prefix = `incident ${i.id}:`;
+    for (let n = trouble.length - 1; n >= 0; n--) if (trouble[n]!.severity === 'incident' && trouble[n]!.title.startsWith(prefix)) trouble.splice(n, 1);
+    const fix = opps.get(i.opp)?.status === 'done' ? `${i.opp} is done, close it with \`lodestar incident close ${i.id}\`` : claimedBy.has(i.opp) ? `${i.opp} held by ${claimedBy.get(i.opp)}` : `${i.opp} unclaimed`;
+    trouble.unshift({ severity: 'incident', title: `${prefix} the ${i.check} check failed, open for ${describeHours(hoursBetween(i.openedAt, now))} (fix ${fix})`, link: i.url });
+  }
 
   const needsYou: RepoReport['needsYou'] = [];
   for (const m of openAsks(input.messages, closed, humans)) {
@@ -162,8 +175,8 @@ export function buildReport(input: WarInput, policy: Policy, humans: Set<string>
   // What `lodestar next` offers. Where a human selects and nothing selected is ready, the best
   // scored ones instead, so a human can see what to select.
   const selectAuto = policy.checks.select === 'auto';
-  const offered = nextReady(input.opportunities, input.claims, { limit: 3, now, selectAuto, heading: heading.heading });
-  const ready = offered.length || selectAuto ? offered : nextReady(input.opportunities, input.claims, { limit: 3, now, any: true });
+  const offered = nextReady(input.opportunities, input.claims, { limit: 3, now, selectAuto, heading: heading.heading, incidents });
+  const ready = offered.length || selectAuto ? offered : nextReady(input.opportunities, input.claims, { limit: 3, now, any: true, incidents });
   const nextUp = ready.map((r) => ({ id: r.opp.id, title: r.opp.title, wsjf: r.wsjf, selected: r.opp.status === 'selected', via: r.via }));
   // The heading's own picks, in `lodestar next` order, past any items a human selected outright.
   const headingNext = selectAuto
@@ -287,7 +300,7 @@ export function renderReport(reports: RepoReport[], { days = 1 } = {}): string {
       list(r.trouble, (t) => `${t.severity}: ${t.title}${t.link ? ` (${t.link})` : ''}`, 'nothing'),
       '',
       '**Next up**',
-      list(r.nextUp, (n) => `${n.id} ${n.title}${n.wsjf !== null ? ` (WSJF ${n.wsjf.toFixed(1)})` : ''}${n.via === 'any' ? ' (not selected yet)' : ''}`, r.heading ? 'nothing ready fits the heading' : 'nothing is ready'),
+      list(r.nextUp, (n) => `${n.id} ${n.title}${n.wsjf !== null ? ` (WSJF ${n.wsjf.toFixed(1)})` : ''}${n.via === 'any' ? ' (not selected yet)' : n.via === 'incident' ? ' (fixes an open incident)' : ''}`, r.heading ? 'nothing ready fits the heading' : 'nothing is ready'),
       ...(r.warnings.length ? ['', `_Warnings: ${r.warnings.join('; ')}_`] : []),
     ].join('\n'),
   );

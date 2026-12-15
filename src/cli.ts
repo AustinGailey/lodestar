@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join, resolve as resolvePath } from 'node:path';
@@ -10,6 +10,7 @@ import { ensureRegistered, hello, listAgents, requireAgent, currentAgent, ROLES,
 import { branchFor, claim, claimRefusal, heartbeat, isStale, listClaims, release, type Claim } from './bus/claims.ts';
 import { inbox, markRead, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
+import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
 import { loadMatrix, MATRIX_DIR } from './matrix/load.ts';
 import { quickItem } from './matrix/quick.ts';
 import { githubBranches, prune } from './branches/prune.ts';
@@ -92,6 +93,15 @@ ${CHANNELS_HELP}
 
   event --theater T --title TEXT [--severity S] [--opp OPP] [--link URL] [DETAIL...]
                                    Report ops activity (theaters: ${THEATERS.join(', ')}; severities: ${SEVERITIES.join(', ')})
+
+Incidents (docs/incidents.md): a failed check reaches the bus, the fix jumps the queue
+  incident open --check NAME --url RUN_URL [DETAIL...]
+                                   Record the incident, create its scored fix item (first in \`next\` until closed) and
+                                   send the human one message. Safe to call again: a repeat attaches to the open incident
+  incident close [ID | --check NAME] --resolution TEXT [--owner WHO] [--due YYYY-MM-DD]
+                                   Record the resolution and write the write-up from ${TEMPLATE_FILE}
+                                   (owner defaults to you, due in 5 days); commit the file in a PR
+  incident list [--all] [--json]   Open incidents (--all: closed ones too)
 
 Publishing (docs/publishing.md): queue, legal gate, approval, hold, schedule, send
   posts queue --channel C [--kind K] [--at ISO] [--ref R] [--theater T] [--opp OPP] BODY...   (BODY "-" reads stdin)
@@ -308,8 +318,10 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
           const id = flags.opp as string | undefined;
           if (id) {
             const opps = matrixOrDie(repo);
-            const opp = opps.find((o) => o.id === id) ?? fail(`${id} is not in the matrix on this checkout`);
-            v = pickVerdict(opp, opps, { selectAuto: v.ok, heading: currentHeading(repo, view, humans).heading });
+            const incidents = openIncidents(listIncidents(view));
+            // An open incident's fix item lives on the bus until its claimant's PR adds it to the matrix.
+            const opp = opps.find((o) => o.id === id) ?? incidents.find((i) => i.item.id === id)?.item ?? fail(`${id} is not in the matrix on this checkout`);
+            v = pickVerdict(opp, opps, { selectAuto: v.ok, heading: currentHeading(repo, view, humans).heading, incidents });
           }
           break;
         }
@@ -486,6 +498,8 @@ async function main(argv: string[]) {
       'count-only': { type: 'boolean' },
       weeks: { type: 'string' },
       estimate: { type: 'string' },
+      resolution: { type: 'string' },
+      due: { type: 'string' },
     },
   });
 
@@ -564,7 +578,7 @@ async function main(argv: string[]) {
       const policy = currentPolicy(repo, view, humans);
       const selectAuto = policy.checks.select === 'auto';
       const current = currentHeading(repo, view, humans);
-      const ready = nextReady(matrixOrDie(repo), listClaims(view), { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading });
+      const ready = nextReady(matrixOrDie(repo), listClaims(view), { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)) });
       if (selectAuto) console.log(describeHeading(current));
       if (!ready.length) {
         if (flags.any) return console.log('Nothing ready and unclaimed.');
@@ -674,7 +688,11 @@ async function main(argv: string[]) {
     case 'claim': {
       const agent = requireAgent(repo);
       const oppId = positionals[0] ?? fail('claim requires an opportunity id');
-      const opp = matrixOrDie(repo).find((o) => o.id === oppId) ?? fail(`${oppId} is not in the matrix on this checkout`);
+      // An open incident's fix item lives in the incident record until someone claims it: the
+      // claimant gets the yaml written on their checkout and commits it on their branch.
+      const onMatrix = matrixOrDie(repo).find((o) => o.id === oppId);
+      const fromIncident = onMatrix ? undefined : openIncidents(listIncidents(fetchBus(repo))).find((i) => i.item.id === oppId);
+      const opp = onMatrix ?? fromIncident?.item ?? fail(`${oppId} is not in the matrix on this checkout`);
       const durable = statusOnMain(repo, oppId);
       if (durable === 'done' || durable === 'rejected') fail(`${oppId} is ${durable} on main`);
       const forHuman = flags['for-human'] ?? false;
@@ -688,6 +706,11 @@ async function main(argv: string[]) {
       const planMode = policy.checks.plan;
       const c = claim(repo, agent, oppId, branchFor(oppId, opp.title), { steal: flags.steal, note: flags.note, forHuman });
       console.log(`claimed ${c.opp}. Work on branch: ${c.branch}`);
+      if (fromIncident) {
+        writeFileSync(join(repo, MATRIX_DIR, `${oppId}.yaml`), YAML.stringify(opp));
+        console.log(`This is the fix for incident ${fromIncident.id} (${fromIncident.url}). Wrote ${join(MATRIX_DIR, `${oppId}.yaml`)}: commit it on your branch.`);
+        console.log(`When the check passes again: \`lodestar incident close ${fromIncident.id} --resolution "..."\` and commit the write-up in the same PR.`);
+      }
       if (opp.agent_mode === 'agent+review') {
         console.log(
           planMode === 'human'
@@ -857,6 +880,62 @@ async function main(argv: string[]) {
         link: flags.link,
       });
       return console.log(`logged ${e.severity} in ${e.theater}: ${e.id}`);
+    }
+
+    case 'incident': {
+      const sub = positionals[0];
+      const incidentLine = (i: Incident) => [i.id, i.state, i.check, i.opp, ago(i.openedAt), i.state === 'closed' ? `${i.writeup} (owner ${i.owner}, due ${i.due})` : i.url];
+      switch (sub) {
+        case 'open': {
+          if (!flags.check || !flags.url) fail('incident open requires --check <name> and --url <run url>');
+          const view = fetchBus(repo);
+          // A CI job has no session: an identity the bus has not seen is registered, as `quick` does.
+          const { agent, registered } = ensureRegistered(repo, view);
+          if (registered) console.log(`registered ${agent.id} (${agent.role})`);
+          const policy = policyOf(repo, view);
+          const detail = positionals.length > 1 ? readBody(positionals.slice(1)) : undefined;
+          let r;
+          try {
+            r = openIncident(repo, agent, { check: flags.check, url: flags.url, detail, knownIds: loadMatrix(repo).opportunities.map((o) => o.id), humanAssigns: policy.checks.work !== 'auto' });
+          } catch (e) {
+            fail((e as Error).message);
+          }
+          const i = r.incident;
+          if (r.created) return console.log(`opened ${i.id}: fix item ${i.opp} is first in \`lodestar next\`; the human has one message`);
+          return console.log(`${i.id} is already open for the ${i.check} check (fix item ${i.opp}): ${r.attached ? 'added this run to it' : 'this run is already on it'}; no new item or message`);
+        }
+        case 'close': {
+          const agent = requireAgent(repo);
+          const id = positionals[1];
+          if (!id && !flags.check) fail('incident close requires an incident id, or --check <name> for the open incident of that check');
+          if (!flags.resolution) fail('incident close requires --resolution: what fixed it, or why it was a false alarm');
+          let r;
+          try {
+            r = closeIncident(repo, agent, id ? { id } : { check: flags.check }, { resolution: flags.resolution, owner: flags.owner, due: flags.due });
+          } catch (e) {
+            fail((e as Error).message);
+          }
+          const i = r.incident;
+          const file = join(repo, i.writeup!);
+          const wrote = !existsSync(file);
+          if (wrote) {
+            const template = existsSync(join(repo, TEMPLATE_FILE)) ? readFileSync(join(repo, TEMPLATE_FILE), 'utf8') : DEFAULT_TEMPLATE;
+            mkdirSync(join(file, '..'), { recursive: true });
+            writeFileSync(file, renderWriteup(i, template));
+          }
+          console.log(`${r.closed ? 'closed' : 'already closed:'} ${i.id}. Write-up: ${i.writeup} (owner ${i.owner}, due ${i.due})${wrote ? '; commit it in a PR' : ', already on this checkout'}`);
+          return;
+        }
+        case 'list': {
+          const all = listIncidents(fetchBus(repo));
+          const shown = flags.all ? all : openIncidents(all);
+          if (flags.json) return console.log(JSON.stringify(shown, null, 2));
+          if (!shown.length) return console.log(flags.all ? 'No incidents.' : 'No open incidents.');
+          return console.log(table([['ID', 'STATE', 'CHECK', 'FIX', 'OPENED', 'RUN / WRITE-UP'], ...shown.map(incidentLine)]));
+        }
+        default:
+          fail('incident subcommands: open, close, list');
+      }
     }
 
     case 'posts': {
