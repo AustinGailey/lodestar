@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0127",
+  "agent": "builder-e5a5",
+  "title": "release gate: a no-verify --done ended by SIGTERM exits 143, not 0",
+  "at": "2026-12-15T23:07:46.926Z"
+}
