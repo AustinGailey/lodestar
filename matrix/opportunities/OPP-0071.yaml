@@ -1,0 +1,13 @@
+id: OPP-0071
+title: "Dispatch scheduler: run dispatch passes on a timer"
+type: automation
+pillar: golden-path
+status: candidate
+summary: Dispatch runs one pass per call. Add a scheduled workflow (or a
+  documented cron setup) that calls it, so sessions stay supplied once a human
+  has turned dispatch on. It must stay inert while dispatch.max_agents is 0.
+source:
+  - OPP-0012
+depends_on: []
+agent_mode: agent+review
+acceptance: []

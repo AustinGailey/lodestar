@@ -40,6 +40,9 @@ import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
 import { loadChannels } from './channels/registry.ts';
 import { PRIVACY_HELP, privacyCommand } from './privacy/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS } from './bus/reaper.ts';
+import { effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
+import { dispatchPass, resetSlot } from './dispatch/dispatch.ts';
+import { DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher } from './dispatch/launcher.ts';
 import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, planVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
 
 const HELP = `lodestar — Opportunity Matrix + agent coordination
@@ -75,6 +78,12 @@ Coordination (reads/writes the ${'`lodestar-bus`'} branch)
                                    Kinds: ${KINDS.join(', ')}
   inbox [--all] [--mark-read]      Messages for you, your role, "all", or opps you hold
   thread OPP                       Full conversation about an opportunity
+
+Dispatch (docs/dispatch.md): start a builder session per ready item, up to dispatch.max_agents in lodestar.yaml
+  dispatch [--limit N] [--dry-run] [--json]   One pass: launch sessions for what \`next\` offers while there is room.
+                                   Off until max_agents is above 0, and a dry run until ${'`LODESTAR_DISPATCH_CMD`'} names
+                                   a launch command. --limit lowers the limit for this pass, never raises it
+  dispatch reset OPP               Human only. Let dispatch try an item again after its sessions failed to claim it
 
 Observatory (the live 3D star chart of agents, gates and comms; \`warroom\` is an alias)
   observatory [--port N] [--demo] [--as ID] [--no-reliability] [--2d] [--portfolio FILE]
@@ -500,6 +509,11 @@ async function main(argv: string[]) {
         errors.push((e as Error).message);
       }
       errors.push(...loadChannels(repo).errors);
+      try {
+        loadDispatchConfig(repo);
+      } catch (e) {
+        errors.push((e as Error).message);
+      }
       if (errors.length) fail(`${errors.length} problem(s):\n  ${errors.join('\n  ')}`);
       return console.log(`ok: ${opportunities.length} opportunities valid`);
     }
@@ -695,6 +709,42 @@ async function main(argv: string[]) {
             : `This item is agent+review and the plan check is ${planMode}: post a plan (\`--kind decision-request --to reviewer,human\`), then go ahead once \`lodestar autonomy check plan --opp ${oppId}\` says GO.`,
         );
       }
+      return;
+    }
+
+    case 'dispatch': {
+      const agent = requireAgent(repo);
+      if (positionals[0] === 'reset') {
+        const oppId = positionals[1] ?? fail('dispatch reset requires an opportunity id');
+        return console.log(resetSlot(repo, agent, oppId) ? `${oppId}: dispatch may launch for it again` : `${oppId}: nothing to reset`);
+      }
+      if (positionals.length) fail(`unknown dispatch subcommand "${positionals[0]}" (dispatch takes no arguments, or \`reset OPP\`)`);
+      let config;
+      const lower = flags.limit === undefined ? undefined : Number(flags.limit);
+      try {
+        config = loadDispatchConfig(repo);
+        effectiveLimit(config, lower);
+      } catch (e) {
+        fail((e as Error).message);
+      }
+      const launcher = flags['dry-run'] ? new DryRunLauncher() : configuredLauncher(repo);
+      const r = await dispatchPass(repo, agent, launcher, { config, opps: matrixOrDie(repo), closed: closedOnMain(repo), limit: lower });
+      const { plan } = r;
+      if (flags.json) {
+        return console.log(JSON.stringify({ ...r, plan: { ...plan, launches: plan.launches.map((l) => ({ opp: l.opp.id, via: l.via })) } }, null, 2));
+      }
+      if (plan.blocked) return console.log(`${plan.blocked}. Nothing launched.`);
+      console.log(
+        `dispatch: limit ${plan.limit}, ${plan.live.claims + plan.live.starting} live (${plan.live.claims} claimed, ${plan.live.starting} starting), ` +
+          `${plan.launchedToday} of ${plan.maxPerDay} launches in the last 24h, room for ${plan.room}`,
+      );
+      if (r.dryRun) console.log(`dry run${flags['dry-run'] ? '' : ` (no launch command: ${DISPATCH_CMD_ENV} is not set)`}: nothing is started and nothing is recorded`);
+      for (const f of r.freed) console.log(`freed ${f.opp}: ${f.agent} did not claim it in time (failed start ${f.failures})`);
+      for (const l of r.launched) console.log(`${r.dryRun ? 'would launch' : 'launched'} ${l.agentId} for ${l.opp} (${l.via})${r.dryRun ? '' : ` ${l.sessionRef}`}`);
+      for (const f of r.failed) console.error(`failed to start a session for ${f.opp}: ${f.error}`);
+      const tried = new Set([...r.launched, ...r.failed].map((x) => x.opp));
+      for (const w of plan.waiting) if (!tried.has(w.opp)) console.log(`WAIT ${w.opp}: ${w.reason}`);
+      if (!r.launched.length && !r.failed.length && !plan.waiting.length) console.log('Nothing ready and unclaimed to launch for.');
       return;
     }
 

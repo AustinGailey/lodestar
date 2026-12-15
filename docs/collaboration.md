@@ -27,6 +27,7 @@ events/<ts>-<agent>-<rand>.json    ops activity in a theater (business, platform
 posts/<ts>-<agent>-<rand>.json     public posts waiting at, or passed through, the publish gate
 channels/<channel>/<ts>-<agent>-<rand>.json   one reading of a public channel by `channels check` (docs/channels.md)
 autonomy/<ts>-<agent>-<rand>.json  automation level set by a human; the newest wins (docs/autonomy.md)
+dispatch/<OPP-id>.json     a session slot reserved by `lodestar dispatch`, and its failed starts (docs/dispatch.md)
 ```
 
 ## Why it's safe under concurrency

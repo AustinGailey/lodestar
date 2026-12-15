@@ -8,6 +8,12 @@ autonomy:
 # human's to set: `npx lodestar heading set --note "..." --pillar governance --include OPP-0013`,
 # or a `heading:` key here (docs/autonomy.md).
 
+# Dispatch (docs/dispatch.md) is off: with max_agents at 0 `lodestar dispatch` launches nothing.
+# Turning it on is the human's call: a limit above 0 here, and a launch command on the machine
+# that runs dispatch.
+dispatch:
+  max_agents: 0
+
 # How this repo appears on the Observatory (docs/observatory.md): its star's name and, optionally,
 # the categories that become its planets. With no categories, the four defaults are used.
 project:

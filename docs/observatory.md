@@ -164,7 +164,7 @@ uses, so agents see it in their inbox and the history keeps who gave it.
 
 | Command | Command bar | What happens |
 |---|---|---|
-| Dispatch | `dispatch OPP-0013 builder-a1f0 [note]` | Posts an `order` message. Naming an agent also assigns the claim to it; naming a role (`builder`, `reviewer`) asks the first free one, and leaving the target out means `builder`. If `LODESTAR_DISPATCH_CMD` is set, it is started with `LODESTAR_DISPATCH_OPP/TO/NOTE/BY` in its environment (no shell), e.g. a script that launches an agent session. |
+| Dispatch | `dispatch OPP-0013 builder-a1f0 [note]` | Posts an `order` message. Naming an agent also assigns the claim to it; naming a role (`builder`, `reviewer`) asks the first free one, and leaving the target out means `builder`. If `LODESTAR_DISPATCH_CMD` is set, it is started with `LODESTAR_DISPATCH_OPP/TO/NOTE/BY` in its environment (no shell), e.g. a script that launches an agent session. This is a human's order for one item; `lodestar dispatch` ([dispatch.md](dispatch.md)) is the automatic version, with a limit. |
 | Assign | `assign OPP-0013 builder-a1f0` | Hands the claim over, even from a live holder, and sends the new holder an `order` message with the branch. Needs an agent id, not a role. |
 | Release | `release OPP-0013` | Takes a claim back and tells the holder. |
 | Message | `msg builder-a1f0 text` | Sends an `fyi` to any recipient the bus accepts: agent, role, item or `all`. |

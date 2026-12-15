@@ -20,6 +20,8 @@ export interface OpsEvent {
   detail?: string;
   opp?: string;
   link?: string;
+  /** Set by a part of Lodestar that counts its own events, e.g. `dispatch-launch` (src/dispatch). */
+  kind?: string;
   at: string;
 }
 
@@ -28,7 +30,7 @@ export const stampOf = (at: string) => at.replace(/[-:.]/g, '');
 /** An event as a bus change, for callers that write it inside their own transaction. */
 export function newEvent(
   from: string,
-  e: { theater: Theater; title: string; severity: Severity; detail?: string; opp?: string },
+  e: { theater: Theater; title: string; severity: Severity; detail?: string; opp?: string; kind?: string },
   at = new Date().toISOString(),
 ): { event: OpsEvent; path: string; content: string } {
   const event: OpsEvent = {
@@ -39,6 +41,7 @@ export function newEvent(
     title: e.title,
     ...(e.detail ? { detail: e.detail } : {}),
     ...(e.opp ? { opp: e.opp } : {}),
+    ...(e.kind ? { kind: e.kind } : {}),
     at,
   };
   return { event, path: `events/${event.id}.json`, content: JSON.stringify(event, null, 2) + '\n' };

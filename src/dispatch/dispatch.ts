@@ -1,0 +1,234 @@
+/**
+ * One dispatch pass against the bus (docs/dispatch.md): free the slots of sessions that never
+ * claimed, then start a session for each ready item while there is room.
+ *
+ * Every launch first reserves `dispatch/<OPP>.json` in a bus transaction that plans again from
+ * the bus it is about to write on top of. So two dispatchers racing never start two sessions for
+ * one item and never go over the limit: the loser's transaction re-runs, sees the winner's slot
+ * and finds no room. The launch event is written in the same commit, which is what the daily
+ * ceiling counts. A dry run reads the bus and writes nothing.
+ */
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { BusConflict, fetchBus, transact, type BusView, type Change } from '../bus/bus.ts';
+import { identityOf, listAgents, type Agent } from '../bus/agents.ts';
+import { isStale, listClaims } from '../bus/claims.ts';
+import { listEvents, newEvent } from '../bus/events.ts';
+import { listMessages, newMessage } from '../bus/messages.ts';
+import { currentPolicy } from '../autonomy/policy.ts';
+import { currentHeading } from '../matrix/heading.ts';
+import { loadMatrix } from '../matrix/load.ts';
+import type { Next } from '../matrix/next.ts';
+import type { Opportunity } from '../matrix/schema.ts';
+import { humansOf } from '../warroom/settings.ts';
+import { loadDispatchConfig, type DispatchConfig } from './config.ts';
+import type { Launcher, LaunchRequest } from './launcher.ts';
+import { LAUNCH_EVENT, MAX_FAILED_STARTS, failedStarts, isStarting, listSlots, planDispatch, sessionPrompt, slotJson, slotPath, type DispatchInput, type DispatchPlan, type Slot } from './plan.ts';
+
+export interface PassOptions {
+  /** A lower limit for this pass. It never raises `dispatch.max_agents`. */
+  limit?: number;
+  /** Defaults: read from the checkout at `repo`. */
+  config?: DispatchConfig;
+  opps?: Opportunity[];
+  /** Items done or rejected on `main`. */
+  closed?: Set<string>;
+  now?: number;
+}
+
+export interface Launched {
+  opp: string;
+  agentId: string;
+  via: Next['via'];
+  sessionRef: string;
+}
+
+export interface PassResult {
+  dryRun: boolean;
+  /** The plan as the pass found the bus, before it launched anything. */
+  plan: DispatchPlan;
+  launched: Launched[];
+  /** Launches whose session could not be started. Each counts as a failed start for its item. */
+  failed: { opp: string; error: string }[];
+  /** Slots freed because their session never claimed the item in the start window. */
+  freed: { opp: string; agent: string; failures: number }[];
+}
+
+interface Context {
+  repo: string;
+  by: Agent;
+  config: DispatchConfig;
+  opps: Opportunity[];
+  closed: Set<string>;
+  limit?: number;
+  now: number;
+}
+
+function inputFrom(ctx: Context, view: BusView): DispatchInput {
+  const humans = humansOf(view);
+  return {
+    opps: ctx.opps,
+    claims: listClaims(view),
+    slots: listSlots(view),
+    events: listEvents(view),
+    messages: listMessages(view),
+    policy: currentPolicy(ctx.repo, view, humans),
+    heading: currentHeading(ctx.repo, view, humans).heading,
+    humans,
+    config: ctx.config,
+    limit: ctx.limit,
+    closed: ctx.closed,
+    now: ctx.now,
+  };
+}
+
+function newAgentId(view: BusView): string {
+  const taken = new Set(listAgents(view).map((a) => a.id));
+  for (;;) {
+    const id = `builder-${randomBytes(2).toString('hex')}`;
+    if (!taken.has(id)) return id;
+  }
+}
+
+/** One more failed start for `opp`: the slot keeps the count, the dashboard gets a warning, and at the cap a human is asked. */
+function failedStart(by: Agent, slot: Slot, failures: number, what: string, at: string): Change[] {
+  const changes: Change[] = [{ path: slotPath(slot.opp), content: slotJson({ opp: slot.opp, failures }) }];
+  const stopped = failures >= MAX_FAILED_STARTS;
+  const { path, content } = newEvent(by.id, { theater: 'platform', severity: 'warning', opp: slot.opp, title: `dispatch: ${what} (${failures} of ${MAX_FAILED_STARTS}${stopped ? ', no more launches for it' : ''})` }, at);
+  changes.push({ path, content });
+  if (stopped) {
+    const body = `Dispatch has stopped launching sessions for ${slot.opp}: ${failures} in a row did not claim it. Check the launch command and the item, then run \`lodestar dispatch reset ${slot.opp}\` to let dispatch try again. Claiming the item by hand also clears this.`;
+    const m = newMessage(by.id, { to: ['human'], kind: 'blocker', opp: slot.opp, body }, at);
+    changes.push({ path: m.path, content: m.content });
+  }
+  return changes;
+}
+
+/** Drop the slots of items that got claimed; turn launches whose start window ran out into failed starts. */
+function sweep(ctx: Context): PassResult['freed'] {
+  let freed: PassResult['freed'] = [];
+  const at = new Date(ctx.now).toISOString();
+  transact(ctx.repo, `dispatch: sweep by ${ctx.by.id}`, identityOf(ctx.by), (view) => {
+    freed = [];
+    const claimed = new Set(listClaims(view).filter((c) => !isStale(c, ctx.now)).map((c) => c.opp));
+    const changes: Change[] = [];
+    for (const slot of listSlots(view)) {
+      if (claimed.has(slot.opp)) changes.push({ path: slotPath(slot.opp), delete: true });
+      else if (slot.launch && !isStarting(slot, ctx.config, ctx.now)) {
+        const failures = slot.failures + 1;
+        changes.push(...failedStart(ctx.by, slot, failures, `the session launched for ${slot.opp} did not claim it within ${ctx.config.startMinutes} minutes`, at));
+        freed.push({ opp: slot.opp, agent: slot.launch.agent, failures });
+      }
+    }
+    return changes;
+  });
+  return freed;
+}
+
+/** Reserve the slot for the best item that still has room, planning from the bus being written to. */
+function reserve(ctx: Context, tried: Set<string>): { next: Next; agentId: string } | null {
+  let pick: { next: Next; agentId: string } | null = null;
+  const at = new Date(ctx.now).toISOString();
+  transact(ctx.repo, `dispatch: reserve a session slot by ${ctx.by.id}`, identityOf(ctx.by), (view) => {
+    pick = null;
+    const input = inputFrom(ctx, view);
+    const next = planDispatch(input).launches.find((l) => !tried.has(l.opp.id));
+    if (!next) return [];
+    const opp = next.opp.id;
+    const agentId = newAgentId(view);
+    const before = input.slots.find((s) => s.opp === opp);
+    pick = { next, agentId };
+    const event = newEvent(ctx.by.id, { theater: 'platform', severity: 'info', opp, kind: LAUNCH_EVENT, title: `dispatch: launching ${agentId} for ${opp}` }, at);
+    return [
+      { path: slotPath(opp), content: slotJson({ opp, failures: before ? failedStarts(before, ctx.config, ctx.now) : 0, launch: { agent: agentId, by: ctx.by.id, at } }) },
+      { path: event.path, content: event.content },
+    ];
+  });
+  return pick;
+}
+
+/** The session could not be started: free its slot at once and count the failed start. */
+function launchFailed(ctx: Context, opp: string, agentId: string): void {
+  const at = new Date(ctx.now).toISOString();
+  transact(ctx.repo, `dispatch: launch failed for ${opp}`, identityOf(ctx.by), (view) => {
+    const slot = listSlots(view).find((s) => s.opp === opp);
+    if (!slot || slot.launch?.agent !== agentId) return [];
+    return failedStart(ctx.by, slot, slot.failures + 1, `a session for ${opp} could not be started`, at);
+  });
+}
+
+function requestFor(ctx: Context, next: Next, agentId: string, manual: string | undefined): LaunchRequest {
+  const opp = next.opp.id;
+  const prompt = sessionPrompt({ opp, title: next.opp.title, agentId, manual });
+  return {
+    opp,
+    agentId,
+    role: 'builder',
+    prompt,
+    env: {
+      LODESTAR_AGENT: agentId,
+      LODESTAR_ROLE: 'builder',
+      LODESTAR_DISPATCH_OPP: opp,
+      LODESTAR_DISPATCH_TO: agentId,
+      LODESTAR_DISPATCH_NOTE: '',
+      LODESTAR_DISPATCH_BY: ctx.by.id,
+      LODESTAR_DISPATCH_PROMPT: prompt,
+    },
+  };
+}
+
+/**
+ * Run one pass. With a dry-run launcher nothing is written and nothing counts; otherwise each
+ * launch holds a reserved slot and a launch event on the bus before the launcher is called.
+ */
+export async function dispatchPass(repo: string, by: Agent, launcher: Launcher, opts: PassOptions = {}): Promise<PassResult> {
+  const ctx: Context = {
+    repo,
+    by,
+    config: opts.config ?? loadDispatchConfig(repo),
+    opps: opts.opps ?? loadMatrix(repo).opportunities,
+    closed: opts.closed ?? new Set(),
+    limit: opts.limit,
+    now: opts.now ?? Date.now(),
+  };
+  const manualFile = join(repo, 'CLAUDE.md');
+  const manual = existsSync(manualFile) ? readFileSync(manualFile, 'utf8') : undefined;
+  const result: PassResult = { dryRun: launcher.dryRun, plan: planDispatch(inputFrom(ctx, fetchBus(repo))), launched: [], failed: [], freed: [] };
+  if (result.plan.limit === 0) return result;
+
+  if (launcher.dryRun) {
+    for (const next of result.plan.launches) {
+      const agentId = `builder-${randomBytes(2).toString('hex')}`;
+      const { sessionRef } = await launcher.launch(requestFor(ctx, next, agentId, manual));
+      result.launched.push({ opp: next.opp.id, agentId, via: next.via, sessionRef });
+    }
+    return result;
+  }
+
+  result.freed = sweep(ctx);
+  if (result.freed.length) result.plan = planDispatch(inputFrom(ctx, fetchBus(repo)));
+  const tried = new Set<string>();
+  // Each reservation takes one unit of room, so the limit also bounds the launches of one pass.
+  for (let i = 0; i < result.plan.limit; i++) {
+    const pick = reserve(ctx, tried);
+    if (!pick) break;
+    const opp = pick.next.opp.id;
+    tried.add(opp);
+    try {
+      const { sessionRef } = await launcher.launch(requestFor(ctx, pick.next, pick.agentId, manual));
+      result.launched.push({ opp, agentId: pick.agentId, via: pick.next.via, sessionRef });
+    } catch (e) {
+      // The reason stays on this machine: it may hold paths or names that do not belong on the bus.
+      launchFailed(ctx, opp, pick.agentId);
+      result.failed.push({ opp, error: (e as Error).message });
+    }
+  }
+  return result;
+}
+
+/** A human lets dispatch try an item again after its sessions failed to start. */
+export function resetSlot(repo: string, human: Agent, opp: string): boolean {
+  if (human.role !== 'human') throw new BusConflict('only a human can reset a dispatch slot');
+  return transact(repo, `dispatch: reset ${opp} by ${human.id}`, identityOf(human), (view) => (view.exists(slotPath(opp)) ? [{ path: slotPath(opp), delete: true }] : [])).changed;
+}
