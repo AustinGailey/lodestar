@@ -108,6 +108,7 @@ test('review gate: any skipped review record of the PR keeps it from success, wh
 test('Observatory and report: an unreadable review record shows the gate as gateOf computes it, naming the file', async () => {
   const { repo, head } = approvedPr();
   const bad = 'reviews/pr-7/20270101T000000000Z-reviewer-s-bbbbbbbbbbbb.json';
+  register(repo, hank); // only a registered human sees the Observatory's actions enabled (OPP-0100)
   plant(repo, { [bad]: JSON.stringify({ verdict: 'request-changes' }) });
   const policy = resolve({ level: 'autopilot' }, 'file');
 
