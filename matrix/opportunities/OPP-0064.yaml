@@ -3,7 +3,7 @@ title: "Observatory: gate rule lines that match the automation levels, and the
   last mentions of the old name"
 type: build
 pillar: governance
-status: scored
+status: done
 summary: The Observatory redesign renamed the page's labels, but two things are
   left. The plan and publish gate rule lines in src/warroom/model.ts say a human
   must decide, which is no longer true where those checks are hold or auto, and
@@ -16,7 +16,11 @@ source:
   - OPP-0053
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "the plan and publish rule lines in src/warroom/model.ts are true under human, hold and auto (exact strings fixed by the approved plan); the review and release lines are unchanged"
+  - "docs/observatory.md says the rule lines name the check that decides them"
+  - "no layout, colour, interaction, command-name or file-name change; docs/channels.md and src/warroom/commands.ts are untouched"
+  - "a test pins both new strings and the unchanged review and release lines, and npm run check passes"
 scores:
   value: 3
   time_criticality: 2
@@ -41,3 +45,10 @@ rationale:
     smaller than the 2 of OPP-0053 because docs/channels.md no longer needs
     touching. Confidence high. Evidence: src/warroom/model.ts,
     src/warroom/commands.ts, OPP-0053, OPP-0066."
+actuals:
+  effort: 1
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/PRNUM
+  notes: "Wording only, option A chosen by the human on a card: one line per gate that is true at every
+    automation level. The src/warroom/commands.ts header comment is carried by OPP-0060, and docs/channels.md
+    was already fixed by OPP-0066, so neither is touched here."
