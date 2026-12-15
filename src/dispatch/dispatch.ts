@@ -72,9 +72,12 @@ interface Context {
 
 function inputFrom(ctx: Context, view: BusView): DispatchInput {
   const humans = humansOf(view);
+  const held = claimsHeld(view, ctx.now);
   return {
     opps: ctx.opps,
-    claims: claimsHeld(view, ctx.now),
+    claims: held.claims,
+    unreadable: held.unreadable,
+    unnamed: held.unnamed,
     slots: listSlots(view),
     events: listEvents(view),
     messages: listMessages(view),
@@ -119,7 +122,9 @@ function sweep(ctx: Context): PassResult['freed'] {
   const at = new Date(ctx.now).toISOString();
   transact(ctx.repo, `dispatch: sweep by ${ctx.by.id}`, identityOf(ctx.by), (view) => {
     freed = [];
-    const held = claimsHeld(view, ctx.now);
+    const { claims: held, unnamed } = claimsHeld(view, ctx.now);
+    // A claim file that names no item may be the claim of any slot's session: no slot is judged.
+    if (unnamed.length) return [];
     const claimed = new Set(held.filter((c) => !isStale(c, ctx.now)).map((c) => c.opp));
     // An unreadable claim says neither that the session claimed the item nor that it failed to: its slot waits.
     const unknown = new Set(held.filter((c) => c.agent === UNREADABLE_HOLDER).map((c) => c.opp));

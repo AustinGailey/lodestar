@@ -8,7 +8,7 @@
  */
 import { fetchBus, transact, type BusView, type Change } from './bus.ts';
 import { identityOf, type Agent } from './agents.ts';
-import { claimPath, isStale, listClaims, unreadableClaims, UNREADABLE_HOLDER, type Claim } from './claims.ts';
+import { claimPath, isStale, listClaims, skippedClaimItems, UNREADABLE_HOLDER, type Claim } from './claims.ts';
 import { listIncidents, type Incident } from './incidents.ts';
 import { listMessages, newMessage, parseMessage, type Message } from './messages.ts';
 import { newEvent } from './events.ts';
@@ -245,11 +245,11 @@ function archiveChanges(view: BusView, opts: Pick<ReapOptions, 'closed' | 'human
   // naming the item), leaves no false alarm at all.
   const badClaims: Skipped[] = [];
   const claims: Claim[] = listClaims(view, badClaims).filter((c) => !gone.has(claimPath(c.opp)));
-  const stand = unreadableClaims(badClaims);
-  for (const opp of stand) claims.push({ opp, agent: UNREADABLE_HOLDER, branch: '', claimedAt: '', heartbeatAt: '' });
+  const stand = skippedClaimItems(badClaims);
+  for (const opp of stand.opps) claims.push({ opp, agent: UNREADABLE_HOLDER, branch: '', claimedAt: '', heartbeatAt: '' });
   const badIncidents: string[] = [];
   const incidents = listIncidents(view, badIncidents);
-  const onMain = stand.length < badClaims.length || badIncidents.length ? undefined : opts.onMain;
+  const onMain = stand.unnamed.length || badIncidents.length ? undefined : opts.onMain;
   const ids = planArchiveWithFalseAlarms(messages, { closed: opts.closed, humans: opts.humans, incidents, claims, onMain, archiveDays, now });
   const changes: Change[] = [];
   for (const id of ids) {

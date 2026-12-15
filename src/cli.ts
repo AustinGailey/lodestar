@@ -7,7 +7,7 @@ import YAML from 'yaml';
 import { git, repoRoot } from './git.ts';
 import { BUS_BRANCH, BusConflict, fetchBus, transact, type BusView } from './bus/bus.ts';
 import { agentPath, ensureRegistered, hello, humansOf, identityOf, reviewersOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
-import { branchFor, claim, claimPath, claimRefusal, claimsHeld, heartbeat, isStale, listClaims, release, type Claim } from './bus/claims.ts';
+import { branchFor, claim, claimPath, claimRefusal, claimsHeld, heartbeat, unnamedClaimRefusal, isStale, listClaims, release, type Claim } from './bus/claims.ts';
 import { inbox, listMessages, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
@@ -891,7 +891,10 @@ async function main(argv: string[]) {
       if (!pickup.ok) return console.log(`PAUSED: ${pickup.reason}`);
       if (spend.paused) console.log(`PAUSED for agents: ${spend.reason}`);
       const opps = matrixOrDie(repo);
-      const ready = nextReady(opps, claimsHeld(view), { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index) });
+      const held = claimsHeld(view);
+      const unnamed = unnamedClaimRefusal(held.unnamed);
+      if (unnamed) return console.log(`HELD: nothing is offered. ${unnamed}.`);
+      const ready = nextReady(opps, held.claims, { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index) });
       if (selectAuto) console.log(describeHeading(current));
       if (!ready.length) {
         if (flags.any) return console.log('Nothing ready and unclaimed.');

@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { humansOf, type Agent } from '../bus/agents.ts';
 import { BusConflict, fetchBus, type BusView } from '../bus/bus.ts';
-import { listClaims, type Claim } from '../bus/claims.ts';
+import { claimsHeld, type Claim } from '../bus/claims.ts';
 import {
   CHECK_INFO,
   CHECKS,
@@ -192,7 +192,7 @@ function liveWorld(ctx: SettingsContext): World {
           : undefined;
   return {
     opportunities,
-    claims: view ? listClaims(view) : [],
+    claims: view ? claimsHeld(view).claims : [],
     heading: currentHeading(ctx.repo, view, humans),
     fileHeading: quiet(() => fileHeading(ctx.repo)),
     policy: currentPolicy(ctx.repo, view, humans),

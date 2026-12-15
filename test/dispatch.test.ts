@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchBus, transact } from '../src/bus/bus.ts';
 import { identityOf, listAgents, type Agent } from '../src/bus/agents.ts';
-import { claim, claimsHeld, listClaims, type Claim } from '../src/bus/claims.ts';
+import { claim, claimsHeld, listClaims, UNREADABLE_HOLDER, type Claim } from '../src/bus/claims.ts';
 import { listEvents, type OpsEvent } from '../src/bus/events.ts';
 import { listMessages, post, type Message } from '../src/bus/messages.ts';
 import { recordSpend, setCap, spendStatus, type SpendStatus } from '../src/bus/spend.ts';
@@ -555,10 +555,54 @@ test('pass: an item whose claim record is unreadable gets no session and keeps i
   const bad = { opp: 'OPP-0001', agent: 'builder-x', branch: 'b', claimedAt: new Date().toISOString() };
   for (const text of [JSON.stringify(bad), JSON.stringify(bad).slice(0, 20)]) {
     transact(a!, 'hand edit', identityOf(dispatcher), () => [{ path: 'claims/OPP-0001.json', content: text }]);
-    const plan = planDispatch(input({ claims: claimsHeld(fetchBus(a!), NOW) }));
+    const held = claimsHeld(fetchBus(a!), NOW);
+    const plan = planDispatch(input({ claims: held.claims, unreadable: held.unreadable, unnamed: held.unnamed }));
     assert.deepEqual(plan.live, { claims: 1, starting: 0 });
     assert.deepEqual(ids(plan.launches), ['OPP-0002'], 'limit 2, one slot taken by the unreadable claim');
     const r = await dispatchPass(a!, dispatcher, new DryRunLauncher(), { config: on(2), opps: five });
     assert.deepEqual(r.launched.map((l) => l.opp), ['OPP-0002']);
   }
+});
+
+test('plan: an unreadable claim file is one session whatever it names; one that names no item launches nothing', () => {
+  const stand = (id: string): Claim => ({ opp: id, agent: UNREADABLE_HOLDER, branch: '', claimedAt: minutesAgo(0), heartbeatAt: minutesAgo(0) });
+  // claims/OPP-0099.json holding a claim of OPP-0001: both items held, one session counted.
+  const both = planDispatch(input({ claims: [stand('OPP-0099'), stand('OPP-0001')], unreadable: ['claims/OPP-0099.json'], config: on(3) }));
+  assert.deepEqual(both.live, { claims: 1, starting: 0 });
+  assert.deepEqual(ids(both.launches), ['OPP-0002', 'OPP-0003'], 'OPP-0001 is held by the content, and two slots are left');
+  // Without the file list (an older caller), each stand-in counts, as before.
+  assert.equal(planDispatch(input({ claims: [stand('OPP-0099'), stand('OPP-0001')], config: on(3) })).live.claims, 2);
+
+  const none = planDispatch(input({ claims: [liveClaim('OPP-0002')], unreadable: ['claims/OPP-0001.tmp'], unnamed: ['claims/OPP-0001.tmp'], config: on(3) }));
+  assert.deepEqual(none.launches, []);
+  assert.equal(none.room, 0);
+  assert.match(none.blocked ?? '', /^claims\/OPP-0001\.tmp cannot be read and names no item, so any item may be held/);
+});
+
+test('pass: a slot whose item has an unreadable claim is neither freed nor counted as a failed start', async () => {
+  const { clones: [a] } = makeRemote(1);
+  const config = on(2, { startMinutes: 30 });
+  const t0 = Date.now();
+  const stub = new StubLauncher();
+  assert.deepEqual((await dispatchPass(a!, dispatcher, stub, { config, opps: [opp(1)], now: t0 })).launched.map((l) => l.opp), ['OPP-0001']);
+  // The session wrote a claim nobody can read; its start window then runs out.
+  const bad = { opp: 'OPP-0001', agent: 'builder-x', branch: 'b', claimedAt: new Date(t0).toISOString() };
+  for (const [path, content] of [['claims/OPP-0001.json', JSON.stringify(bad)], ['claims/OPP-0001.json', JSON.stringify(bad).slice(0, 20)], ['claims/OPP-0001.json.bak', JSON.stringify(bad)]]) {
+    transact(a!, 'hand edit', identityOf(dispatcher), () => [
+      { path: 'claims/OPP-0001.json', delete: true },
+      { path: path!, content: content! },
+    ]);
+    const r = await dispatchPass(a!, dispatcher, stub, { config, opps: [opp(1)], now: t0 + 31 * 60_000 });
+    assert.deepEqual([r.freed, r.launched, r.failed], [[], [], []], path);
+    assert.deepEqual(listSlots(fetchBus(a!)).map((s) => [s.opp, s.failures, s.launch?.agent]), [['OPP-0001', 0, stub.requests[0]!.agentId]], `${path}: the slot waits`);
+    transact(a!, 'hand edit', identityOf(dispatcher), () => [{ path: path!, delete: true }]);
+  }
+  // A claim file that names no item may be that session's: dispatch neither sweeps nor launches.
+  transact(a!, 'hand edit', identityOf(dispatcher), () => [{ path: 'claims/OPP-0001.tmp', content: JSON.stringify(bad).slice(0, 20) }]);
+  const r = await dispatchPass(a!, dispatcher, stub, { config, opps: [opp(1), opp(2)], now: t0 + 31 * 60_000 });
+  assert.deepEqual([r.freed, r.launched, r.failed], [[], [], []]);
+  assert.match(r.plan.blocked ?? '', /claims\/OPP-0001\.tmp cannot be read and names no item/);
+  assert.equal(listSlots(fetchBus(a!))[0]!.failures, 0);
+  assert.equal(listEvents(fetchBus(a!)).filter((e) => e.severity === 'warning').length, 0, 'no failed start was logged');
+  assert.equal(stub.requests.length, 1);
 });

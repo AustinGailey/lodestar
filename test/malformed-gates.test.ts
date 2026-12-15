@@ -295,10 +295,56 @@ test('claims: a skipped claim still counts as held where work is handed out', ()
   for (const [what, text] of Object.entries({ 'no heartbeatAt': JSON.stringify(noBeat), 'agent a number': JSON.stringify({ ...good, agent: 7 }), 'cut short': JSON.stringify(good).slice(0, 20), null: 'null' })) {
     plant(a!, { 'claims/OPP-0001.json': text });
     const held = claimsHeld(fetchBus(a!));
-    assert.deepEqual(held.map((c) => [c.opp, c.agent, isStale(c)]), [['OPP-0001', UNREADABLE_HOLDER, false]], what);
+    assert.deepEqual(held.claims.map((c) => [c.opp, c.agent, isStale(c)]), [['OPP-0001', UNREADABLE_HOLDER, false]], what);
+    assert.deepEqual([held.unreadable, held.unnamed], [['claims/OPP-0001.json'], []], what);
     const r = next();
     assert.doesNotMatch(r.stdout, /OPP-0001/, `${what}: next must not offer an item whose claim is unreadable`);
     assert.match(r.stderr, /skipped malformed bus record claims\/OPP-0001\.json/, what);
+  }
+});
+
+test('claims: a skipped claim holds the item of its file name and of its content; one naming no item holds everything', () => {
+  const now = new Date().toISOString();
+  const good = { opp: 'OPP-0001', agent: 'builder-z', branch: 'opp/OPP-0001-x', claimedAt: now, heartbeatAt: now };
+  const { heartbeatAt: _h, ...noBeat } = good;
+  // Each shape with what it holds, and the files among it that name no item.
+  const shapes: [string, Record<string, string>, string[], string[]][] = [
+    ['content names another item than the file name', { 'claims/OPP-0099.json': JSON.stringify(noBeat) }, ['OPP-0099', 'OPP-0001'], []],
+    ['not named .json, content names the item', { 'claims/OPP-0001.json.bak': JSON.stringify(noBeat) }, ['OPP-0001'], []],
+    ['in a sub-directory, content names the item', { 'claims/old/OPP-0001.json': JSON.stringify({ ...good, agent: 7 }) }, ['OPP-0001'], []],
+    ['not named .json and cut short', { 'claims/OPP-0001.tmp': JSON.stringify(good).slice(0, 20) }, [], ['claims/OPP-0001.tmp']],
+    ['in a sub-directory and cut short', { 'claims/old/OPP-0001.json': JSON.stringify(good).slice(0, 20) }, [], ['claims/old/OPP-0001.json']],
+    ['not named .json, content names no item', { 'claims/notes.json.bak': JSON.stringify({ ...noBeat, opp: 'the first one' }) }, [], ['claims/notes.json.bak']],
+  ];
+  for (const [what, files, holds, unnamed] of shapes) {
+    const { repo } = approvedPr();
+    register(repo, alice, rita, hank);
+    writeFileSync(join(repo, 'lodestar.yaml'), 'dispatch:\n  max_agents: 3\n');
+    transact(repo, 'hand edit', identityOf(alice), () => [{ path: 'claims/OPP-0001.json', delete: true }]);
+    const next = () => run(repo, AS_ALICE, 'next', '--any');
+    const dispatch = () => run(repo, { LODESTAR_AGENT: 'hank', LODESTAR_ROLE: 'human' }, 'dispatch', '--dry-run');
+    if (what === shapes[0]![0]) {
+      assert.match(next().stdout, /^OPP-0001 /m, 'the control: with its claim gone the item is offered');
+      assert.match(dispatch().stdout, /would launch builder-[0-9a-f]+ for OPP-0001/, 'and launched for');
+    }
+    plant(repo, files);
+    const held = claimsHeld(fetchBus(repo));
+    assert.deepEqual(held.claims.map((c) => [c.opp, c.agent]), holds.map((opp) => [opp, UNREADABLE_HOLDER]), what);
+    assert.deepEqual([held.unreadable, held.unnamed], [Object.keys(files), unnamed], what);
+
+    const n = next();
+    assert.equal(n.status, 0, what);
+    assert.doesNotMatch(n.stdout, /^OPP-0001 /m, `${what}: next offers nothing whose claim may be the unreadable one`);
+    const d = dispatch();
+    assert.equal(d.status, 0, what);
+    assert.doesNotMatch(d.stdout, /launch builder/, `${what}: dispatch launches nothing for it`);
+    if (unnamed.length) {
+      assert.match(n.stdout, new RegExp(`^HELD: nothing is offered\\. ${unnamed[0]!.replace(/\./g, '\\.')} cannot be read and names no item`), what);
+      assert.match(d.stdout, new RegExp(`${unnamed[0]!.replace(/\./g, '\\.')} cannot be read and names no item.*Nothing launched\\.`), what);
+    } else {
+      assert.match(n.stdout, /Nothing ready and unclaimed\./, what);
+      assert.match(d.stdout, /Nothing ready and unclaimed to launch for\./, what);
+    }
   }
 });
 
@@ -368,10 +414,21 @@ test('reap: an unreadable claim on a false alarm\'s fix item keeps its conversat
     assert.equal(listMessages(fetchBus(s.repo)).length, 2, content);
   }
 
+  // A claim whose content names the fix item holds it, whatever its file name says.
+  for (const path of ['claims/OPP-0005.json', 'claims/OPP-0009.json.bak', 'claims/old/claim.json']) {
+    const s = falseAlarm();
+    plant(s.repo, { [path]: JSON.stringify({ opp: s.fix, agent: 'builder-z', branch: 'b', claimedAt: new Date().toISOString() }) });
+    assert.deepEqual(reap(s.repo, rita, { ...opts, onMain: s.onMain, now: s.later }).archive, [], path);
+    assert.deepEqual(reap(s.repo, rita, { ...opts, onMain: s.onMain, now: s.later, dryRun: false }).archive, [], path);
+    assert.equal(listMessages(fetchBus(s.repo)).length, 2, path);
+  }
+
   // A claim file that names no item, or an incident record that cannot be read, leaves no false alarm at all.
-  const odd = falseAlarm();
-  plant(odd.repo, { 'claims/notes.txt': 'x' });
-  assert.deepEqual(reap(odd.repo, rita, { ...opts, onMain: odd.onMain, now: odd.later }).archive, []);
+  for (const [path, content] of [['claims/notes.txt', 'x'], ['claims/OPP-0001.tmp', '{"opp": "OPP-'], ['claims/x.json.bak', JSON.stringify({ opp: 'the fix' })]]) {
+    const odd = falseAlarm();
+    plant(odd.repo, { [path!]: content! });
+    assert.deepEqual(reap(odd.repo, rita, { ...opts, onMain: odd.onMain, now: odd.later }).archive, [], path);
+  }
   const inc = falseAlarm();
   plant(inc.repo, { 'incidents/INC-20990101-other.json': '{"id": "INC-2099' });
   assert.deepEqual(reap(inc.repo, rita, { ...opts, onMain: inc.onMain, now: inc.later }).archive, []);

@@ -152,8 +152,12 @@ opens a gate. So these cases stay closed:
 - `autonomy check plan` never says `GO` while any message on the bus is unreadable: it might be a
   human's "Not yet", or a newer plan.
 - A skipped claim still counts as held wherever work is handed out: `next` does not offer its item,
-  dispatch does not launch a session for it and keeps counting it against the session limit, and
-  `claim` on it answers as it did before. `score` reads the item's claim by path, so a
+  dispatch does not launch a session for it and keeps counting it against the session limit (one
+  session per file, whatever it names), and `claim` on it answers as it did before. It holds the
+  item its file name gives (`claims/OPP-0001.json`) and the item its content gives (`"opp"`), since
+  the two can differ. While a skipped claim file names no item at all (a truncated
+  `claims/OPP-0001.tmp`, say), `next` offers nothing and dispatch neither launches nor frees a slot,
+  both naming the file. `score` reads the item's claim by path, so a
   holder cannot score an item because their claim was skipped. `branches prune` deletes nothing
   while a claim is unreadable, since that claim may protect a branch.
 - `reap` archives no message while any message record is unreadable: it could be a reply in any
