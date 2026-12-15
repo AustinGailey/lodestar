@@ -197,6 +197,25 @@ test('intake draft: a candidate with rationale.effort and no scores block passes
   assert.equal(broken.status, 2, broken.stderr);
 });
 
+test('similar CLI: no matrix folder, no git repository and an idea with no words are exit 2 with one line, never exit 1 or a stack trace', () => {
+  const noMatrix = mkdtempSync(join(tmpdir(), 'lodestar-similar-nomatrix-'));
+  git(noMatrix, ['init', '--quiet', '-b', 'main']);
+  const noRepo = mkdtempSync(join(tmpdir(), 'lodestar-similar-norepo-'));
+  const cases: [string, string, string[]][] = [
+    ['no matrix folder', noMatrix, ['similar', '--title', 'burndown chart']],
+    ['no git repository', noRepo, ['similar', '--title', 'burndown chart']],
+    ['only stop words', ROOT, ['similar', '--title', 'Opportunity items']],
+    ['a single letter', ROOT, ['similar', '--title', 'x']],
+  ];
+  for (const [name, cwd, args] of cases) {
+    // GIT_CEILING_DIRECTORIES keeps git from finding a repository above the temp folder.
+    const r = spawnSync(process.execPath, ['--import', tsx, CLI, ...args], { cwd, encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: tmpdir() } });
+    assert.equal(r.status, 2, `${name} -> ${r.status}: ${r.stderr}`);
+    assert.equal(r.stdout, '', name);
+    assert.match(r.stderr, /^error: [^\n]+\n$/, `${name}: one line, no stack trace: ${r.stderr}`);
+  }
+});
+
 test('similar: the module is pure and offline (no process, network, file or model import)', () => {
   const src = readFileSync(join(ROOT, 'src', 'matrix', 'similar.ts'), 'utf8');
   const imports = [...src.matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]);

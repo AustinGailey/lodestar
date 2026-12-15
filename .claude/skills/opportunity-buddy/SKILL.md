@@ -59,7 +59,7 @@ Use the default threshold (`DEFAULT_SIMILAR_THRESHOLD` in `src/matrix/similar.ts
 |---|---|---|
 | 1 | an item is at or over the threshold | **Never draft a second item.** Skip the idea, or, when your source adds evidence the item lacks, tell whoever holds it: `npx lodestar post --to OPP-XXXX --kind fyi --opp OPP-XXXX "new evidence: issue:#12"` |
 | 0 | nothing at or over the threshold | Read the three nearest items it lists (their files, not only the titles). Words can differ where the idea is the same. If one of them already covers the idea, treat it as a match. Otherwise go to step 3 |
-| 2 | usage error, or the matrix did not load | Fix the command or the matrix. An idea is not checked until the exit is 0 or 1 |
+| 2 | usage error, the matrix did not load (no git repository, no matrix folder, an invalid item), or the title has no words to compare | Fix the command or the matrix. An idea is not checked until the exit is 0 or 1 |
 
 An idea that matches a `done` or `rejected` item is still a duplicate. If you believe a rejected
 idea deserves another look, say so in the `fyi` of step 5; do not draft it again.

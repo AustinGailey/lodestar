@@ -12,7 +12,7 @@ import { inbox, markRead, post, thread, KINDS, type Kind, type Message } from '.
 import { reserveId } from './bus/ids.ts';
 import { loadMatrix, MATRIX_DIR } from './matrix/load.ts';
 import { quickItem } from './matrix/quick.ts';
-import { DEFAULT_SIMILAR_LIMIT, DEFAULT_SIMILAR_THRESHOLD, findSimilar, renderSimilar } from './matrix/similar.ts';
+import { DEFAULT_SIMILAR_LIMIT, DEFAULT_SIMILAR_THRESHOLD, findSimilar, renderSimilar, tokens } from './matrix/similar.ts';
 import { githubBranches, prune } from './branches/prune.ts';
 import { rank } from './matrix/score.ts';
 import { renderGraph } from './matrix/graph.ts';
@@ -405,7 +405,7 @@ async function heading(repo: string, sub: string | undefined, flags: Record<stri
 
 /**
  * `similar` answers with its exit code (0 none, 1 match), so nothing else may end it with 1: a
- * mistyped flag there is a usage error, exit 2, and never reads as "a match".
+ * mistyped flag or a matrix that cannot be read is exit 2 with one line, and never reads as "a match".
  */
 function usage(message: string): never {
   console.error(`error: ${message}`);
@@ -629,6 +629,8 @@ async function main(argv: string[]) {
       if (!(threshold > 0 && threshold <= 1)) usage('--threshold takes a number above 0 and up to 1');
       const limit = flags.limit === undefined ? DEFAULT_SIMILAR_LIMIT : flags.limit.trim() === '' ? NaN : Number(flags.limit);
       if (!(Number.isInteger(limit) && limit >= 1 && limit <= 50)) usage('--limit takes a whole number between 1 and 50');
+      // An idea of stop words and single letters has nothing to compare: "no match" would be an all-clear for an idea nobody checked.
+      if (!tokens(`${title} ${flags.summary ?? ''}`).length) usage('the title has no words to compare (only common words or single letters): say the idea in a few plain words');
       const { opportunities, errors } = loadMatrix(repo);
       // An unreadable item cannot be compared, and "no match" from a partial matrix would be a false all-clear.
       if (errors.length) usage(`matrix is invalid (run \`lodestar validate\`):\n  ${errors.join('\n  ')}`);
@@ -1053,8 +1055,12 @@ try {
   await main(process.argv.slice(2));
 } catch (e) {
   if (e instanceof BusConflict) fail(e.message);
-  // A mistyped flag would otherwise end `similar` with 1, which is its answer for "a match".
-  if (process.argv[2] === 'similar' && String((e as { code?: unknown }).code).startsWith('ERR_PARSE_ARGS')) usage((e as Error).message);
+  // Anything thrown would otherwise end `similar` with 1, which is its answer for "a match": a
+  // mistyped flag, no git repository, no matrix folder. All of them are exit 2, on one line.
+  if (process.argv[2] === 'similar') {
+    const message = (e instanceof Error ? e.message : String(e)).trim().split('\n')[0]!;
+    usage(String((e as { code?: unknown }).code).startsWith('ERR_PARSE_ARGS') ? message : `similar could not read the matrix, so the idea was not checked: ${message}`);
+  }
   throw e;
 }
 
