@@ -14,6 +14,8 @@ export interface GitOptions {
   env?: NodeJS.ProcessEnv;
   /** Keep trailing whitespace (needed when reading file contents). */
   raw?: boolean;
+  /** Give up after this many milliseconds (the process is killed). No limit when absent. */
+  timeout?: number;
 }
 
 export function git(cwd: string, args: string[], opts: GitOptions = {}): string {
@@ -25,6 +27,7 @@ export function git(cwd: string, args: string[], opts: GitOptions = {}): string 
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'pipe'],
       maxBuffer: 64 * 1024 * 1024,
+      ...(opts.timeout ? { timeout: opts.timeout, killSignal: 'SIGKILL' as const } : {}),
     });
     return opts.raw ? out : out.trimEnd();
   } catch (e) {

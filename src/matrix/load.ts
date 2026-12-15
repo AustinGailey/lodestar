@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import YAML from 'yaml';
+import { isQualified, type ExternalDeps } from './ids.ts';
 import { Opportunity } from './schema.ts';
 
 export const MATRIX_DIR = join('matrix', 'opportunities');
@@ -46,6 +47,8 @@ export function crossCheck(opps: Opportunity[]): string[] {
   }
   for (const o of opps) {
     for (const dep of o.depends_on) {
+      // An item in another project: `crossCheckExternal` checks it, through the portfolio index.
+      if (isQualified(dep)) continue;
       const target = byId.get(dep);
       if (!target) errors.push(`${o.id}: depends_on unknown ${dep}`);
       else if (o.status === 'done' && target.status !== 'done') errors.push(`${o.id}: done but dependency ${dep} is not`);
@@ -65,4 +68,30 @@ export function crossCheck(opps: Opportunity[]): string[] {
   };
   for (const id of byId.keys()) visit(id, []);
   return errors;
+}
+
+/**
+ * The same checks for dependencies in another project, from what each resolved to. An unknown
+ * project or item is an error, and so is a finished item whose dependency is still open. What could
+ * not be checked (no index, a repo that cannot be read, a file that is not a valid item) is a
+ * warning: it keeps the item blocked, and it does not fail the check.
+ */
+export function crossCheckExternal(opps: Opportunity[], external: ExternalDeps): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  for (const o of opps) {
+    for (const dep of o.depends_on) {
+      if (!isQualified(dep)) continue;
+      const status = external.get(dep) ?? 'no-index';
+      if (status === 'unknown-project') errors.push(`${o.id}: depends_on ${dep}, a project the index does not list`);
+      else if (status === 'unknown-item') errors.push(`${o.id}: depends_on unknown ${dep}`);
+      else if (status === 'open') {
+        if (o.status === 'done') errors.push(`${o.id}: done but dependency ${dep} is not`);
+      } else if (status === 'no-index') warnings.push(`${o.id}: depends_on ${dep} cannot be checked without a portfolio index (docs/portfolio.md)`);
+      else if (status === 'bad-index') warnings.push(`${o.id}: depends_on ${dep} cannot be checked: the portfolio index could not be used`);
+      else if (status === 'unreachable') warnings.push(`${o.id}: depends_on ${dep} cannot be checked: that project could not be read (unreachable)`);
+      else if (status === 'invalid') warnings.push(`${o.id}: depends_on ${dep} cannot be checked: its file in that project is not a valid item`);
+    }
+  }
+  return { errors, warnings };
 }

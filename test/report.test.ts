@@ -1,5 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { git } from '../src/git.ts';
 import type { Message } from '../src/bus/messages.ts';
 import type { QueuedPost } from '../src/bus/posts.ts';
 import type { Opportunity as Opp } from '../src/matrix/schema.ts';
@@ -250,4 +256,60 @@ test('report: signals get their own section with the latest value and the change
   // Flagged in an older report window too: the signal is listed while it is flagged, with or without its event.
   assert.equal(buildReport(input({ signals }), resolve({ level: 'guided' }, 'file'), HUMANS).trouble.length, 1);
   assert.doesNotMatch(renderReport([buildReport(input(), resolve({ level: 'guided' }, 'file'), HUMANS)]), /Signals/, 'no signals, no section');
+});
+
+test('report --index: the project list comes from the portfolio index; entries with no local path are named as skipped', () => {
+  const cli = fileURLToPath(new URL('../bin/lodestar.mjs', import.meta.url));
+  const tmp = (name: string) => mkdtempSync(join(tmpdir(), `lodestar-report-${name}-`));
+  const checkout = (name: string, id: string) => {
+    const dir = join(tmp(name), 'checkout-folder-name');
+    mkdirSync(join(dir, 'matrix', 'opportunities'), { recursive: true });
+    git(dir, ['init', '--quiet', '-b', 'main']);
+    writeFileSync(join(dir, 'matrix', 'opportunities', `${id}.yaml`), JSON.stringify(opp(id, { title: `Work in ${name}`, status: 'selected' })));
+    return dir;
+  };
+  const alpha = checkout('alpha', 'OPP-0001');
+  const beta = checkout('beta', 'OPP-0002');
+  const home = tmp('home');
+  const index = join(tmp('index'), 'index.yaml');
+  const projects = [
+    { id: 'alpha', repo: 'https://example.invalid/hidden/alpha.git', path: alpha },
+    { id: 'beta', repo: 'https://example.invalid/hidden/beta.git', path: beta },
+    { id: 'gamma', repo: 'https://example.invalid/hidden/gamma.git' },
+  ];
+  writeFileSync(index, JSON.stringify({ projects }));
+  const run = (cwd: string, args: string[], env: Record<string, string> = {}) => spawnSync(process.execPath, [cli, 'report', ...args], { cwd, encoding: 'utf8', env: { ...process.env, HOME: home, LODESTAR_INDEX: '', ...env } });
+
+  for (const r of [run(alpha, ['--index', index]), run(alpha, ['--index'], { LODESTAR_INDEX: index }), run(alpha, ['--index', '--days', '1'], { LODESTAR_INDEX: index })]) {
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /2 projects/);
+    assert.match(r.stdout, /^## alpha$/m, 'headed by the index id');
+    assert.match(r.stdout, /^## beta$/m);
+    assert.match(r.stdout, /Work in alpha/);
+    assert.match(r.stdout, /Work in beta/);
+    assert.match(r.stderr, /^skipped gamma: its index entry has no local path$/m);
+    for (const leak of ['example.invalid', 'hidden', 'checkout-folder-name', alpha, beta, index]) assert.ok(!r.stdout.includes(leak) && !r.stderr.includes(leak), leak);
+  }
+
+  // Paths on the command line still win, and without --index nothing reads the index.
+  const explicit = run(alpha, [beta, '--index', index]);
+  assert.match(explicit.stdout, /Work in beta/);
+  assert.doesNotMatch(explicit.stdout, /Work in alpha/);
+  const plain = run(alpha, [], { LODESTAR_INDEX: join(home, 'no-such-index.yaml') });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /Work in alpha/);
+  assert.doesNotMatch(plain.stdout, /Work in beta/);
+
+  // No index, a missing one, and one with no local path at all: an error that says so, and nothing else.
+  assert.match(run(alpha, ['--index']).stderr, /there is no portfolio index/);
+  const missing = run(alpha, ['--index', join(home, 'private-spot', 'index.yaml')]);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /named by --index does not exist/);
+  assert.ok(!missing.stderr.includes('private-spot'));
+  writeFileSync(index, JSON.stringify({ projects: [projects[2]] }));
+  assert.match(run(alpha, ['--index', index]).stderr, /no project in the index has a local path/);
+  writeFileSync(index, JSON.stringify({ projects: [{ ...projects[0], path: join(home, 'checkout-folder-name') }] }));
+  const notRepo = run(alpha, ['--index', index]);
+  assert.match(notRepo.stderr, /the local path of project alpha is not a Lodestar repo/);
+  assert.ok(!notRepo.stderr.includes('checkout-folder-name'));
 });
