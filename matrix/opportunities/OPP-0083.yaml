@@ -1,0 +1,30 @@
+id: OPP-0083
+title: "review-gate workflow: drop the pull request trigger GitHub blocks on
+  public rep…"
+type: build
+pillar: golden-path
+status: scored
+summary: "One-off ask, registered with `lodestar quick`: review-gate workflow:
+  drop the pull request trigger GitHub blocks on public repos"
+source:
+  - quick:builder-1ebb
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "review-gate workflow: drop the pull request trigger GitHub blocks on public
+    repos"

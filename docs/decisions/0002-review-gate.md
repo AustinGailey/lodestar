@@ -24,8 +24,10 @@ parallel, nothing should reach `main` on the author's say-so alone.
 - Every review request names its opportunity (taken from the `opp/OPP-XXXX-*` branch, or
   `--opp`), which must be claimed, and only the claim holder may file it. "Author" then means
   the requester **and** the current claim holder; neither's verdict counts.
-- The workflow uses `pull_request_target` and checks out `main`, so a PR can't alter the gate that
-  judges it.
+- The workflow runs only on triggers that use the default branch's copy of the file (a comment on
+  a PR, a schedule, a manual run) and checks out `main`, so a PR can't alter the gate that judges
+  it. It has no pull request trigger: GitHub blocks `pull_request_target` on public repositories by
+  default, and `pull_request` would run the PR's own copy of the workflow (changed 2026-12-15).
 
 ## Trust model
 Agent ids aren't authenticated: every agent pushes with the same credentials. The gate guarantees
