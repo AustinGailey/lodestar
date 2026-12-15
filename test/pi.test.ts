@@ -112,7 +112,7 @@ test('pi propose: cost is the calibrated effort, with the raw effort and the bas
   assert.deepEqual({ cost: thin.items[0]!.cost, basis: thin.items[0]!.basis }, { cost: 3, basis: 'none' });
 });
 
-test('pi propose: only ready items are proposed; the rest are listed with the reason', () => {
+test('pi propose: ready items and items chained to them are proposed; the rest are listed with the reason', () => {
   const lead = item({ value: 10, effort: 1 });
   const chained = item({ value: 9, effort: 1, depends_on: [lead.id] });
   const abroad = item({ value: 8, effort: 1, depends_on: ['alpha/OPP-0001'] });
@@ -122,10 +122,9 @@ test('pi propose: only ready items are proposed; the rest are listed with the re
   const vague = item({ value: 4, effort: 1, acceptance: [] });
   const candidate = item({ status: 'candidate', scores: undefined, rationale: undefined });
   const p = propose([...steady(), lead, chained, abroad, hard, humanLed, humanLedSelected, vague, candidate]);
-  assert.deepEqual(p.items.map((i) => i.id), [lead.id]);
+  // Blocked only by an item of this very proposal: proposed after it (decision 0029, which replaces 0022's rule here).
+  assert.deepEqual(p.items.map((i) => [i.id, i.after]), [[lead.id, undefined], [chained.id, [lead.id]]]);
   assert.deepEqual(p.not_fitting, [
-    // Blocked only by an item of this very proposal: still not proposed.
-    { id: chained.id, reason: 'dependency', blocked_by: [lead.id] },
     // A dependency in another project is not resolved here, so it blocks.
     { id: abroad.id, reason: 'dependency', blocked_by: ['alpha/OPP-0001'] },
     { id: hard.id, reason: 'feasibility' },
@@ -135,7 +134,175 @@ test('pi propose: only ready items are proposed; the rest are listed with the re
   ]);
   // Human-led work never counts against capacity, selected or not.
   assert.equal(p.capacity.committed_points, 0);
-  assert.deepEqual(p.objectives.flatMap((o) => o.items), [lead.id]);
+  assert.deepEqual(p.objectives.flatMap((o) => o.items), [lead.id, chained.id]);
+});
+
+// ── Chains (decision 0029) ─────────────────────────────────────────────────────────────────────
+
+const ids = (p: Pi) => p.items.map((i) => i.id);
+
+test('pi propose: a matrix with no in-proposal chain renders the same bytes as before chaining (golden from main)', async () => {
+  // The fixture's ids are fixed so the bytes can be compared with a file rendered by the code before decision 0029.
+  const at = (k: number, over: Record<string, unknown> = {}) => item({ id: `OPP-${9000 + k}`, ...over });
+  const fin = (k: number, actual: number, daysAgo: number, over: Record<string, unknown> = {}) =>
+    at(k, { status: 'done', actuals: { effort: actual, completed_at: new Date(Date.parse(`${DATE}T12:00:00Z`) - daysAgo * 24 * 3600_000).toISOString() }, ...over });
+  const opps = [
+    ...Array.from({ length: 8 }, (_, w) => fin(w + 1, 5 + (w % 3), w * 7 + 1, { effort: 5, type: 'automation', pillar: 'governance' })),
+    at(20, { status: 'selected', value: 3, effort: 2, pillar: 'security-stability' }),
+    at(21, { value: 10, effort: 2 }),
+    at(22, { value: 9, effort: 8, pillar: 'existing-systems' }),
+    at(23, { value: 8, effort: 1, depends_on: ['OPP-9001'] }),
+    at(24, { value: 7, effort: 2, depends_on: ['alpha/OPP-0001'] }),
+    at(25, { value: 6, effort: 1, feasibility: 3 }),
+    at(26, { value: 5, effort: 1, agent_mode: 'human-led' }),
+    at(27, { value: 4, effort: 1, acceptance: [] }),
+    at(28, { value: 3, effort: 3, depends_on: ['OPP-9029'] }),
+    at(29, { status: 'candidate', scores: undefined, rationale: undefined }),
+    at(30, { value: 2, effort: 2, pillar: 'agility-accessibility' }),
+  ];
+  const p = buildProposal(opps, { id: 'PI-07', date: DATE, weeks: 3 });
+  assert.equal(`${renderProposal(p)}=====\n${describeProposal(p)}`, read('test/fixtures/pi-no-chain.golden.txt'));
+  assert.ok(p.items.every((i) => !('after' in i)), 'no `after` key without a chain');
+  assert.doesNotMatch(renderProposal(p), /after:/);
+});
+
+test('pi propose: a dependent with higher WSJF lands right after its blocker, ahead of lower-ranked work', () => {
+  const dependent = item({ value: 10, effort: 1 });
+  const blocker = item({ value: 5, effort: 2 });
+  const other = item({ value: 2, effort: 3 });
+  const p = propose([...steady(), other, Opportunity.parse({ ...dependent, depends_on: [blocker.id] }), blocker]);
+  // 10 points: blocker 2, dependent 1, other 3. Without the cascade other would be taken before the dependent.
+  assert.deepEqual(ids(p), [blocker.id, dependent.id, other.id]);
+  assert.deepEqual(p.items[1]!.after, [blocker.id]);
+  assert.equal(p.capacity.proposed_points, 6, 'each chained item pays its own cost');
+  assert.deepEqual(p.not_fitting, []);
+  assert.match(describeProposal(p), new RegExp(`chained: ${dependent.id} after ${blocker.id}`));
+});
+
+test('pi propose: chains of any depth are taken in order, and a five-deep chain ends and is byte-stable', () => {
+  const chain: Opportunity[] = [];
+  for (let k = 0; k < 5; k++) chain.push(item({ value: 2 + k * 2, effort: 1, depends_on: k ? [chain[k - 1]!.id] : [] }));
+  // The deepest item ranks highest, so every link is held back until the root is taken.
+  const opps = [...steady(), ...[...chain].reverse()];
+  const p = propose(opps);
+  assert.deepEqual(ids(p), chain.map((o) => o.id));
+  assert.deepEqual(p.items.map((i) => i.after), [undefined, ...chain.slice(0, -1).map((o) => [o.id])]);
+  assert.equal(renderProposal(propose(opps)), renderProposal(p));
+  assert.deepEqual(checkPis([{ file: 'PI-01.yaml', pi: p }], opps.map((o) => o.id)), []);
+});
+
+test('pi propose: a cycle is never proposed, and an item waiting on itself neither', () => {
+  const a = item({ value: 9, effort: 1 });
+  const b = item({ value: 8, effort: 1, depends_on: [a.id] });
+  const loopA = Opportunity.parse({ ...a, depends_on: [b.id] });
+  const self = item({ value: 7, effort: 1 });
+  const selfLoop = Opportunity.parse({ ...self, depends_on: [self.id] });
+  const p = propose([...steady(), loopA, b, selfLoop]);
+  assert.deepEqual(p.items, []);
+  assert.deepEqual(p.not_fitting, [
+    { id: a.id, reason: 'dependency', blocked_by: [b.id] },
+    { id: b.id, reason: 'dependency', blocked_by: [a.id] },
+    { id: self.id, reason: 'dependency', blocked_by: [self.id] },
+  ]);
+});
+
+test('pi propose: a blocker that is not taken keeps its dependent out; a dependent that does not fit is capacity', () => {
+  // Blocker too big for the 10 points: the dependent never takes capacity on its own.
+  const big = item({ value: 9, effort: 13 });
+  const afterBig = item({ value: 10, effort: 1, depends_on: [big.id] });
+  const p = propose([...steady(), big, afterBig]);
+  assert.deepEqual(p.items, []);
+  assert.deepEqual(p.not_fitting, [
+    { id: afterBig.id, reason: 'dependency', blocked_by: [big.id] },
+    { id: big.id, reason: 'capacity' },
+  ]);
+  // Blocker fits, dependent does not: listed as capacity, the blocker is still proposed.
+  const small = item({ value: 9, effort: 2 });
+  const heavy = item({ value: 10, effort: 13, depends_on: [small.id] });
+  const q = propose([...steady(), small, heavy]);
+  assert.deepEqual(ids(q), [small.id]);
+  assert.deepEqual(q.not_fitting, [{ id: heavy.id, reason: 'capacity' }]);
+  // A blocker that cannot be taken at all (candidate, human-led, no acceptance, infeasible) blocks as today.
+  const cand = item({ status: 'candidate', scores: undefined, rationale: undefined });
+  const lead = item({ value: 1, effort: 1, agent_mode: 'human-led' });
+  const vague = item({ value: 1, effort: 1, acceptance: [] });
+  const hard = item({ value: 1, effort: 1, feasibility: 2 });
+  const waiters = [cand, lead, vague, hard].map((b, k) => item({ value: 9 - k, effort: 1, depends_on: [b.id] }));
+  const r = propose([...steady(), cand, lead, vague, hard, ...waiters]);
+  assert.deepEqual(ids(r), []);
+  for (const [k, w] of waiters.entries()) assert.deepEqual(r.not_fitting.find((n) => n.id === w.id), { id: w.id, reason: 'dependency', blocked_by: [[cand, lead, vague, hard][k]!.id] });
+});
+
+test('pi propose: a dependent of a committed item is proposed at once; the committed block keeps its order and bytes', () => {
+  const committed = item({ status: 'selected', value: 1, effort: 2 });
+  const dependent = item({ value: 2, effort: 1, depends_on: [committed.id] });
+  const ready = item({ value: 9, effort: 1 });
+  const p = propose([...steady(), dependent, committed, ready]);
+  assert.deepEqual(p.items.map((i) => [i.id, i.committed, i.after]), [[committed.id, true, undefined], [ready.id, false, undefined], [dependent.id, false, [committed.id]]]);
+  assert.ok(!('after' in p.items[0]!), 'never `after` on a committed item');
+  const without = propose([...steady(), committed, ready]);
+  const block = (x: Pi) => YAML.stringify(x.items.filter((i) => i.committed), { lineWidth: 0 });
+  assert.equal(block(p), block(without));
+});
+
+test('pi propose: a dependency in another project still blocks, also next to one in this proposal', () => {
+  const lead = item({ value: 9, effort: 1 });
+  const abroad = item({ value: 8, effort: 1, depends_on: ['alpha/OPP-0001'] });
+  const mixed = item({ value: 7, effort: 1, depends_on: [lead.id, 'alpha/OPP-0001'] });
+  const p = propose([...steady(), lead, abroad, mixed]);
+  assert.deepEqual(ids(p), [lead.id]);
+  assert.deepEqual(p.not_fitting, [
+    { id: abroad.id, reason: 'dependency', blocked_by: ['alpha/OPP-0001'] },
+    // The full list, as before: blocked_by is never trimmed to what is outside the proposal.
+    { id: mixed.id, reason: 'dependency', blocked_by: [lead.id, 'alpha/OPP-0001'] },
+  ]);
+});
+
+test('pi propose: not_fitting stays in WSJF order when held items are listed at the end', () => {
+  const big = item({ value: 2, effort: 13 });
+  const held = item({ value: 10, effort: 1, depends_on: [big.id] });
+  const vague = item({ value: 9, effort: 1, acceptance: [] });
+  const hard = item({ value: 1, effort: 1, feasibility: 1 });
+  const p = propose([...steady(), hard, big, vague, held]);
+  assert.deepEqual(p.not_fitting.map((n) => n.id), [held.id, vague.id, hard.id, big.id]);
+});
+
+test('pi validate rules: an `after` must name an earlier item of the proposal, never itself', () => {
+  const a = item({ value: 9, effort: 1 });
+  const b = item({ value: 8, effort: 1, depends_on: [a.id] });
+  const outside = item();
+  const known = [a.id, b.id, outside.id];
+  const base = propose([...steady(), a, b]);
+  assert.deepEqual(checkPis([{ file: 'PI-01.yaml', pi: base }], known), []);
+  const withAfter = (k: number, after: string[], order = base.items) => Pi.parse({ ...base, items: order.map((i, at) => (at === k ? { ...i, after } : i)) });
+  assert.deepEqual(checkPis([{ file: 'PI-01.yaml', pi: withAfter(1, [outside.id]) }], known), [`matrix/pis/PI-01.yaml: ${b.id} is after ${outside.id}, which is not in items`]);
+  assert.deepEqual(checkPis([{ file: 'PI-01.yaml', pi: withAfter(1, [b.id]) }], known), [`matrix/pis/PI-01.yaml: ${b.id} is after itself`]);
+  assert.deepEqual(checkPis([{ file: 'PI-01.yaml', pi: withAfter(0, [b.id]) }], known), [`matrix/pis/PI-01.yaml: ${a.id} is after ${b.id}, which comes later in items`]);
+  // Swapped order: b names a, but now comes first.
+  const swapped = [base.items[1]!, { ...base.items[0]! }];
+  assert.deepEqual(checkPis([{ file: 'PI-01.yaml', pi: Pi.parse({ ...base, items: swapped }) }], known), [`matrix/pis/PI-01.yaml: ${b.id} is after ${a.id}, which comes later in items`]);
+  assert.ok(!Pi.safeParse({ ...base, items: [base.items[0]!, { ...base.items[1]!, after: [] }] }).success, 'an empty `after` is not written');
+});
+
+test('pi select (pure): refuses to keep a dependent while dropping its blocker, unless the blocker is done or selected by now', () => {
+  const a = item({ value: 9, effort: 1 });
+  const b = item({ value: 8, effort: 1, depends_on: [a.id] });
+  const opps = [...steady(), a, b];
+  const text = renderProposal(propose(opps));
+  const who = { by: 'human', on: '2027-03-02' };
+  const problems = (r: ReturnType<typeof planSelection>) => (r.ok ? [] : r.problems);
+  const want = [`${b.id} comes after ${a.id} in PI-01: keep ${a.id}, or drop ${b.id} too (--drop ${b.id})`];
+  assert.deepEqual(problems(planSelection(text, opps, { ...who, drop: [a.id] })), want);
+  assert.deepEqual(problems(planSelection(text, opps, { ...who, only: [b.id] })), want);
+  // Both ways out work.
+  assert.ok(planSelection(text, opps, who).ok);
+  const onlyA = planSelection(text, opps, { ...who, drop: [b.id] });
+  assert.ok(onlyA.ok && onlyA.flip.join() === a.id);
+  // The blocker is done, or already selected, in the matrix by now: dropping it is fine.
+  const now = (over: Record<string, unknown>) => opps.map((o) => (o.id === a.id ? Opportunity.parse({ ...o, ...over }) : o));
+  const doneNow = planSelection(text, now({ status: 'done', actuals: { effort: 1, completed_at: DATE } }), { ...who, drop: [a.id] });
+  assert.ok(doneNow.ok && doneNow.flip.join() === b.id);
+  assert.ok(planSelection(text, now({ status: 'selected' }), { ...who, drop: [a.id] }).ok);
 });
 
 test('pi propose: objectives are calculated, one per pillar, ordered by cost of delay', () => {
@@ -505,6 +672,9 @@ test('docs: the matrix README explains PI proposals: every command, status and r
   for (const reason of NOT_FITTING_REASONS) assert.ok(section.includes(`\`${reason}\``), `reason ${reason}`);
   for (const said of ['estimated capacity', 'never a promise', 'cannot prove who decided', 'The heading and its `exclude` are not applied', 'no bus, no network, no model', 'quotes the human\'s decision and where it was made']) assert.ok(section.includes(said), said);
   assert.doesNotMatch(section, /pi show/);
+  // Decision 0029: chains, the `after` field, and the select refusal.
+  for (const said of ['decision 0029', '`after: [ids]`', 'OPP-B after OPP-A', 'drop its dependent too', 'never the item itself']) assert.ok(section.includes(said), said);
+  assert.doesNotMatch(section, /also when the blocker is itself proposed/);
 });
 
 test('docs: the review skill holds an agent PR that carries a PI decision to the Human decisions rule', () => {

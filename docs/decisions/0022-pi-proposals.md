@@ -53,6 +53,7 @@ work. It is how a human commits to a set of objectives, and `selected` items go 
   item blocked only by a proposed item goes to `not_fitting` with reason `dependency` and the
   blocking id. A dependency in another project is not resolved (that needs the portfolio index and
   a fetch), so it blocks too. Chaining is a candidate item, not part of this.
+  *Superseded for blockers inside the proposal by decision 0029 (chains, OPP-0084).*
 - **Capacity is an estimate, never a promise.** The window defaults to `DEFAULT_WEEKS` (8). The
   file records the window, the finished items and points in it and the weeks with no finished
   work. A `warnings` list is written and printed when the window has fewer than `MIN_SAMPLES`
