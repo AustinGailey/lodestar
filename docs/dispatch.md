@@ -161,7 +161,7 @@ heading's `exclude`, a claimed item, an item whose dependencies are not done, or
 or rejected on `main`. It uses the same functions as `lodestar next` (`nextReady`) and
 `lodestar claim` (`workVerdict`), so a change to those rules changes dispatch too.
 
-The dashboard's Dispatch command is a different thing and has not changed: a human's order for one
+The Observatory's Dispatch command is a different thing and has not changed: a human's order for one
 item, with no limit and no slot. With `LODESTAR_DISPATCH_CMD` set it starts the same launch
 command.
 
@@ -180,12 +180,12 @@ Any of these stops new launches at once. Only the last one is a change to the re
   from has it.
 
 Sessions that are already running are not stopped by dispatch: release their claims from the
-dashboard or with `lodestar release OPP-XXXX --force`, and end the sessions where they run.
+Observatory or with `lodestar release OPP-XXXX --force`, and end the sessions where they run.
 
 ## Risks
 
 - **Spend.** Every session costs money. The limit, the daily ceiling, and the stop after 2 failed
-  starts bound it; every launch is a bus event the dashboard shows. While the weekly spend cap
+  starts bound it; every launch is a bus event the Observatory shows. While the weekly spend cap
   pauses pickup (`lodestar spend`, docs/autonomy.md), a pass launches nothing, dry run included.
 - **Identity.** Bus identities are declared, not authenticated (decision 0002). The limits stop
   mistakes and well-behaved agents, not a malicious one with push access.
