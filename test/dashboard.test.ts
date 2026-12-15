@@ -11,12 +11,12 @@ import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 import type { AgentRecord } from '../src/bus/agents.ts';
 import type { Claim } from '../src/bus/claims.ts';
-import { layoutGraph, NODE_H, NODE_W } from '../src/dashboard/layout.ts';
+import { fitLayout, layoutGraph, MAP_FIT, NODE_H, NODE_W, NODE_WIDTHS, type Layout } from '../src/dashboard/layout.ts';
 import { agentLabels, buildDashboard, coarseAge, type DashboardInputs } from '../src/dashboard/model.ts';
-import { CSP, renderDashboard } from '../src/dashboard/render.ts';
-import { ticks } from '../src/dashboard/svg.ts';
+import { CSP, renderDashboard, TOP_ROWS } from '../src/dashboard/render.ts';
+import { ticks, velocityCap, wrap } from '../src/dashboard/svg.ts';
 import { anchorId, clean, esc, html } from '../src/dashboard/text.ts';
-import { CSS, PALETTE, TYPE, type Palette } from '../src/dashboard/theme.ts';
+import { CSS, DONE_MIX, PALETTE, TYPE, type Palette } from '../src/dashboard/theme.ts';
 import { git } from '../src/git.ts';
 import { PILLAR_FILL } from '../src/matrix/graph.ts';
 import { PILLARS, type Opportunity as Opp } from '../src/matrix/schema.ts';
@@ -120,7 +120,7 @@ test('dashboard: one page with the ranked matrix, the dependency map, the burndo
 
 test('dashboard: the map draws only items with a dependency arrow, and says how many open items it leaves out', () => {
   const out = page();
-  const drawn = [...out.matchAll(/<text class="n-id" x="12" y="23">(OPP-\d{4})<\/text>/g)].map((m) => m[1]);
+  const drawn = [...out.matchAll(/<text class="n-id" x="12" y="25">(OPP-\d{4})<\/text>/g)].map((m) => m[1]);
   assert.deepEqual(drawn, ['OPP-0001', 'OPP-0003', 'OPP-0004', 'OPP-0005'], 'the same node set as `lodestar graph`, less the items with no arrow');
   assert.ok(out.includes('2 open items have no dependency arrow and are not drawn: see the <a href="#matrix">ranked matrix</a>.'));
   assert.equal(count(out, /<path class="edge blocking"/g), 2);
@@ -138,8 +138,11 @@ test('dashboard: with the bus not read the page still renders and says so; with 
   assert.ok(noBus.includes('<p class="tile-note">bus not read</p>'));
   assert.ok(!noBus.includes('builder-a1'));
   const noSprint = page({ sprint: { note: 'No sprint file yet, so there is no burndown to show.' } });
-  assert.ok(noSprint.includes('<p class="empty">No sprint file yet, so there is no burndown to show.</p>'));
-  assert.ok(!noSprint.includes('burndown-title') && noSprint.includes('no sprint to show'));
+  // No sprint: one compact line where the chart would be, after a velocity card that has the full width.
+  assert.ok(noSprint.includes('<section class="card slim" id="burndown" aria-labelledby="burndown-h"><h2 id="burndown-h">Sprint burndown</h2><p class="note">No sprint file yet, so there is no burndown to show.</p></section>'));
+  assert.ok(!noSprint.includes('burndown-title') && noSprint.includes('no sprint to show') && !noSprint.includes('<div class="two">'));
+  assert.ok(noSprint.includes('<section class="card solo" id="velocity"') && noSprint.indexOf('id="velocity"') < noSprint.indexOf('id="burndown"'));
+  assert.ok(noSprint.includes('<a href="#burndown">'), 'the nav link still lands somewhere');
   const empty = page({ opps: [], bus: { claims: [], agents: [] }, sprint: { note: 'none' } });
   assert.ok(empty.includes('No open items.') && empty.includes('No agent has registered on the bus.'));
   // 90 items in one chain and a wide fan: it renders, and every row is there.
@@ -211,7 +214,7 @@ test('dashboard: a human is shown as "human", an id with an @ by its role, any o
   assert.equal(agentLabels([agent('zoe', 'human')]).get('zoe'), 'human');
   const out = page({ bus: { claims: [claim('OPP-0003', 'zoe'), claim('OPP-0006', 'pat@example.invalid')], agents: [agent('zoe', 'human'), agent('pat@example.invalid', 'builder')] } });
   assert.ok(!out.includes('zoe') && !out.includes('pat@') && !out.includes('example.invalid') && !body(out).includes('@'));
-  assert.ok(out.includes('<span class="id">human</span>') && out.includes('<span class="id">builder</span>'));
+  assert.ok(out.includes('<span class="agent">human</span>') && out.includes('<span class="agent">builder</span>'));
 });
 
 test('dashboard: notes, decisions, summaries, sources, branches, commits, cursors and paths are not in the page', () => {
@@ -239,7 +242,7 @@ test('dashboard: with a private-names list, titles, goals, milestones and agent 
   assert.ok(masked.includes('***') && masked.includes('A public title'));
   const closed = page({ ...over, privacy: 'unreadable' });
   assert.ok(!/zephy/i.test(closed) && !closed.includes('A public title') && !closed.includes('Win '), 'fail closed: no title, goal, milestone or agent id at all');
-  assert.ok(closed.includes('(title withheld)') && closed.includes('<span class="id">builder</span>'));
+  assert.ok(closed.includes('(title withheld)') && closed.includes('<span class="agent">builder</span>'));
   assert.ok(closed.includes('OPP-0001') && closed.includes('SPRINT-01'), 'ids and numbers are still there');
   assert.ok(/zephy/i.test(page(over)), 'with no list configured nothing is masked');
 });
@@ -295,10 +298,79 @@ test('dashboard: built for a phone and for assistive technology', () => {
   assert.equal(TYPE.body, 16);
   assert.ok(CSS.includes(`font:${TYPE.body}px/1.5 system-ui`));
   assert.ok(!/font-size:\s*(?:[0-9]|1[0-2])(?:\.\d+)?px/.test(CSS), 'no text under 13px');
-  const widths = [...CSS.matchAll(/(?:^|[;{\s])(?:min-)?width:\s*(\d+)px/g)].map((w) => Number(w[1]));
-  assert.ok(widths.every((w) => w <= 328), `fixed widths: ${widths.join(', ')}`);
+  // (The one wider rule, the full table's minimum width, sits in the block for screens wider than a phone.)
+  const wide = CSS.indexOf('@media (min-width:641px){');
+  const narrow = CSS.slice(0, wide) + CSS.slice(CSS.indexOf('@media (max-width:860px){'));
+  assert.ok(wide > 0 && narrow.length < CSS.length);
+  const widths = [...narrow.matchAll(/(?:^|[;{\s])(?:min-)?width:\s*(\d+)px/g)].map((w) => Number(w[1]));
+  assert.ok(widths.length > 3 && widths.every((w) => w <= 328), `fixed widths: ${widths.join(', ')}`);
   assert.ok(CSS.includes('@media (max-width:640px)') && CSS.includes('@media (prefers-color-scheme:dark)'));
   assert.ok(!/gradient|box-shadow|animation|transition|@font-face/.test(CSS), 'no gradients, shadows, animation or fonts to fetch');
+});
+
+test('dashboard: long values and long unbroken words wrap instead of widening the page', () => {
+  // A velocity with two decimals is shown with one, and its unit is a separate piece that may drop to the next line.
+  const items = [done('OPP-0001', '2026-12-01', { actuals: { effort: 13, completed_at: '2026-12-01T12:00:00Z' } }), done('OPP-0002', '2026-12-09', { actuals: { effort: 186, completed_at: '2026-12-09T12:00:00Z' } }), opp('OPP-0003')];
+  const model = buildDashboard(inputs({ opps: items, sprint: { note: 'none' } }), NOW);
+  assert.equal(model.stats.pointsPerWeek, 24.88);
+  const fast = renderDashboard(model);
+  assert.ok(fast.includes('<p class="tile-value"><span>24.9</span><span class="tile-unit">points/week</span></p>') && !fast.includes('24.88'));
+  assert.ok(fast.includes('Average, 24.9 points/week') && fast.includes('>avg 24.9</text>'));
+
+  // One long token in the goal, a title, a milestone and an agent id: each lands in an element that wraps anywhere.
+  const token = 'https://tracker.example.invalid/projects/alpha/milestones/first-usable-release-candidate';
+  const longSprint = Sprint.parse({ id: 'SPRINT-01', status: 'draft', start: '2026-12-08', end: '2026-12-10', goal: `Ship ${token} soon`, items: ['OPP-0003'] });
+  const who = 'builder-' + 'x'.repeat(60);
+  const out = page({
+    opps: [opp('OPP-0003', { title: `T-${token}`, milestone: `M-${token}` }), opp('OPP-0004', { depends_on: ['OPP-0003'] })],
+    bus: { claims: [claim('OPP-0003', who)], agents: [agent(who, 'builder')] },
+    sprint: { sprint: longSprint, burndown: buildBurndown(longSprint, { commit: 'a'.repeat(40), shallow: false, items: [{ id: 'OPP-0003', points: 3, doneOn: null }] }, DAY) },
+  });
+  assert.ok(new RegExp(`<p class="note">[^<]*Goal: Ship ${token} soon</p>`).test(out));
+  assert.ok(out.includes(`<span class="title">T-${token}</span>`));
+  assert.ok(new RegExp(`<span class="under c2">.*? · M-${token}</span>`).test(out) && new RegExp(`<span class="detail">[^\\n]*? · M-${token}<br>`).test(out));
+  assert.ok(out.includes(`<span class="agent">${who}</span>`) && new RegExp(`<span class="detail">[^\\n]*claimed by ${who}, `).test(out));
+  // Outside the tables' scroll regions the only places such text can be are the note, the tiles and the footer.
+  const outside = body(out).replace(/<div class="scroll"[\s\S]*?<\/div>/g, '');
+  assert.equal(count(outside, new RegExp(token.replace(/[.\/]/g, '\\$&'), 'g')), 1, 'outside a scroll region the long word is only in the goal note');
+
+  // No test measures layout, so the stylesheet is held to the rules that make this true in a browser.
+  const plain = CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (selector: string) => [...plain.matchAll(/(?<=^|\})\s*([^{}@]+)\{([^{}]*)\}/g)].filter((m) => m[1]!.split(',').map((x) => x.trim()).includes(selector)).map((m) => m[2]!).join(';');
+  for (const selector of ['.sub', '.note', '.empty', '.tile-label', '.tile-value', '.tile-note', '.title', '.under', '.detail', 'caption', 'summary', 'footer']) {
+    assert.match(rule(selector), /overflow-wrap:anywhere/, `${selector} wraps anywhere`);
+    assert.ok(!/white-space:nowrap/.test(rule(selector)), `${selector} is not kept on one line`);
+  }
+  assert.match(rule('.tile-value'), /display:flex;flex-wrap:wrap/);
+  assert.match(rule('.tile'), /min-width:0/);
+  assert.ok(!/margin-left/.test(rule('.tile-unit')), 'the unit carries no margin that could push it past the tile');
+  assert.match(rule('.agent'), /max-width:20ch;.*overflow-wrap:break-word/);
+  assert.match(rule('.card'), /min-width:0/);
+  assert.match(rule('.scroll'), /overflow-x:auto;max-width:100%/);
+});
+
+test('dashboard: the ranked matrix comes first, and past 15 rows the rest fold away without a script', () => {
+  const out = page();
+  const order = ['class="tiles"', 'id="matrix"', 'id="map"', 'id="burndown"', 'id="velocity"', 'id="agents"'].map((mark) => out.indexOf(`<section ${mark}`) + out.indexOf(`<section class="card" ${mark}`));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'tiles, matrix, map, burndown beside velocity, agents');
+  assert.ok(out.includes('<div class="two"><section class="card" id="burndown"'));
+  assert.ok(!out.includes('<details class="more">'), 'a short matrix is one table');
+
+  const many = Array.from({ length: 27 }, (_, i) => opp(`OPP-${String(i + 1).padStart(4, '0')}`));
+  const long = page({ opps: many });
+  const [head, rest] = long.split('<details class="more">') as [string, string];
+  assert.equal(TOP_ROWS, 15);
+  assert.equal(count(head, /<tr id="opp-OPP-\d{4}">/g), 15);
+  assert.equal(count(rest.split('</details>')[0]!, /<tr id="opp-OPP-\d{4}">/g), 12);
+  assert.ok(rest.startsWith('<summary>Show the other 12 items, ranks 16 to 27</summary><div class="scroll" tabindex="0" role="region" aria-label="Ranked matrix table, ranks 16 to 27"><table class="matrix"><caption>'));
+  assert.equal(new Set([...long.matchAll(/<tr id="(opp-OPP-\d{4})">/g)].map((m) => m[1])).size, 27, 'every row once, each with its own id');
+  // Both tables keep their own header row and the same columns.
+  assert.equal(count(long, /<thead><tr><th scope="col" class="num">Rank<\/th>/g), 2);
+  assert.equal(count(long, /<colgroup><col class="k-rank"><col class="k-item">/g), 2);
+  assert.ok(CSS.includes('.matrix{table-layout:fixed}'));
+  // A few rows past 15 are not worth a fold.
+  assert.ok(!page({ opps: many.slice(0, 18) }).includes('<details class="more">'));
+  assert.ok(page({ opps: many.slice(0, 19) }).includes('<summary>Show the other 4 items, ranks 16 to 19</summary>'));
 });
 
 /** WCAG 2 relative luminance and contrast ratio. */
@@ -310,6 +382,8 @@ const contrast = (a: string, b: string) => {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi! + 0.05) / (lo! + 0.05);
 };
+/** `share` of color `a` over `b`, channel by channel in sRGB, as CSS color-mix(in srgb) does. */
+const mix = (a: string, b: string, share: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * share + parseInt(b.slice(i, i + 2), 16) * (1 - share)).toString(16).padStart(2, '0')).join('');
 
 test('dashboard: light and dark palettes meet WCAG AA: 4.5:1 for text, 3:1 for marks that carry meaning', () => {
   assert.deepEqual(PALETTE.light.pillar, PILLAR_FILL, 'the light pillar fills are the ones `lodestar graph` uses');
@@ -322,6 +396,13 @@ test('dashboard: light and dark palettes meet WCAG AA: 4.5:1 for text, 3:1 for m
       // A claimed or selected border sits between the pillar fill and the surface.
       assert.ok(contrast(p.accent, p.pillar[k]) >= 3, `${mode}: accent on ${k} is ${contrast(p.accent, p.pillar[k]).toFixed(2)}:1`);
     }
+    // On the map a finished item is a muted box: its pillar color mixed into the surface, with muted text.
+    for (const k of PILLARS) {
+      const mixed = mix(p.pillar[k], p.surface, DONE_MIX / 100);
+      assert.ok(contrast(p.muted, mixed) >= 4.5, `${mode}: muted text on a finished ${k} box is ${contrast(p.muted, mixed).toFixed(2)}:1`);
+    }
+    // The "claimed" tag: surface-colored text on the accent.
+    assert.ok(contrast(p.surface, p.accent) >= 4.5, `${mode}: tag text is ${contrast(p.surface, p.accent).toFixed(2)}:1`);
     for (const [name, mark] of [['series', p.series], ['accent', p.accent], ['strong border', p.strong], ['reference line', p.muted]] as const) {
       assert.ok(contrast(mark, p.surface) >= 3, `${mode}: ${name} on surface is ${contrast(mark, p.surface).toFixed(2)}:1`);
     }
@@ -346,7 +427,112 @@ test('dashboard layout: layers run left to right, no two boxes overlap, the resu
   const cyclic = layoutGraph(['A', 'B', 'C'], [{ from: 'A', to: 'B' }, { from: 'B', to: 'C' }, { from: 'C', to: 'A' }, { from: 'A', to: 'A' }, { from: 'A', to: 'missing' }]);
   assert.equal(cyclic.boxes.length, 3);
   assert.equal(cyclic.paths.length, 3);
-  assert.deepEqual(layoutGraph([], []), { width: 0, height: 0, boxes: [], paths: [] });
+  assert.deepEqual(layoutGraph([], []), { width: 0, height: 0, orientation: 'lr', nodeW: NODE_W, nodeH: NODE_H, boxes: [], paths: [] });
+});
+
+/** The corner points of a path made of M, L and Q commands. */
+const corners = (d: string): [number, number][] => [...d.matchAll(/([MLQ])([^MLQz]+)/g)].map((m) => m[2]!.trim().split(/\s+/).map(Number)).map((v) => [v.at(-2)!, v.at(-1)!]);
+/** True when a line of the layout runs through a box (a touch at the box's edge does not count). */
+const through = (l: Layout): string | null => {
+  for (const p of l.paths) {
+    const pts = corners(p.d);
+    for (let i = 1; i < pts.length; i++) {
+      const [x1, y1] = pts[i - 1]!;
+      const [x2, y2] = pts[i]!;
+      for (const b of l.boxes) if (Math.max(x1, x2) > b.x + 1 && Math.min(x1, x2) < b.x + b.w - 1 && Math.max(y1, y2) > b.y + 1 && Math.min(y1, y2) < b.y + b.h - 1) return `${p.from}>${p.to} runs through ${b.id}`;
+    }
+  }
+  return null;
+};
+
+test('dashboard layout: arrows keep to the gutters, long ones get waypoints, crossings are cut, and the direction that fits is chosen', () => {
+  // A dependency three layers back: its arrow goes round the boxes between, never behind them.
+  const ids = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const edges = [{ from: 'A', to: 'B' }, { from: 'B', to: 'C' }, { from: 'C', to: 'D' }, { from: 'A', to: 'D' }, { from: 'A', to: 'E' }, { from: 'E', to: 'F' }, { from: 'B', to: 'F' }];
+  for (const orientation of ['lr', 'tb'] as const) {
+    const l = layoutGraph(ids, edges, { orientation });
+    assert.equal(through(l), null, orientation);
+    assert.equal(l.paths.length, edges.length);
+    const long = l.paths.find((p) => p.from === 'A' && p.to === 'D')!;
+    assert.ok(corners(long.d).length > 2, 'the long arrow bends round what is between');
+    for (const p of l.paths) {
+      assert.ok(corners(p.d).every(([x, y]) => x >= 0 && y >= 0 && x <= l.width && y <= l.height), 'inside the drawing');
+      // Every stretch is level or upright, apart from the rounded corners.
+      const pts = corners(p.d);
+      for (let i = 1; i < pts.length; i++) assert.ok(Math.abs(pts[i]![0] - pts[i - 1]![0]) < 13 || Math.abs(pts[i]![1] - pts[i - 1]![1]) < 13, `${p.from}>${p.to} has a slanted stretch`);
+      assert.match(p.head, /^M[\d.]+ [\d.]+ L[\d.]+ [\d.]+ L[\d.]+ [\d.]+ z$/);
+    }
+  }
+  // The 40-node fixture and a tangle of cycles: still no arrow behind a box.
+  const big = Array.from({ length: 40 }, (_, i) => `N${String(i).padStart(2, '0')}`);
+  const bigEdges = big.flatMap((id, i) => [i >= 3 ? { from: big[i - 3]!, to: id } : null, i % 5 === 0 && i >= 7 ? { from: big[i - 7]!, to: id } : null, i % 9 === 0 && i > 0 ? { from: id, to: big[i - 9]! } : null]).filter((e) => e !== null);
+  assert.equal(through(layoutGraph(big, bigEdges)), null);
+  assert.equal(through(layoutGraph(big, bigEdges, { orientation: 'tb' })), null);
+
+  // Crossings: by id the two arrows would cross; the order within the layer is changed so they do not.
+  const x = layoutGraph(['R', 'A', 'B', 'C', 'D'], [{ from: 'R', to: 'A' }, { from: 'R', to: 'B' }, { from: 'A', to: 'D' }, { from: 'B', to: 'C' }]);
+  const y = (id: string) => x.boxes.find((b) => b.id === id)!.y;
+  assert.ok((y('A') - y('B')) * (y('D') - y('C')) > 0, 'A is on the same side of B as D is of C');
+
+  // Separate groups are laid out apart and never share an arrow lane.
+  const two = layoutGraph(['A', 'B', 'P', 'Q'], [{ from: 'A', to: 'B' }, { from: 'P', to: 'Q' }]);
+  assert.equal(two.boxes.find((b) => b.id === 'A')!.y, two.boxes.find((b) => b.id === 'P')!.y, 'two small groups sit side by side');
+  assert.ok(two.width <= MAP_FIT);
+
+  // Direction: five layers fit left to right; a long chain is turned top to bottom; a map too big for either scrolls.
+  const chain = (n: number) => Array.from({ length: n }, (_, i) => `C${String(i).padStart(2, '0')}`);
+  const link = (c: string[]) => c.slice(1).map((to, i) => ({ from: c[i]!, to }));
+  const five = fitLayout(chain(5), link(chain(5)));
+  assert.ok(five.orientation === 'lr' && five.width <= MAP_FIT && (NODE_WIDTHS as readonly number[]).includes(five.nodeW));
+  const nine = fitLayout(chain(9), link(chain(9)));
+  assert.ok(nine.orientation === 'tb' && nine.width <= MAP_FIT && nine.nodeW === NODE_W);
+  const wideIds = [...chain(9), ...Array.from({ length: 9 }, (_, i) => `W${i}`)];
+  const wideMap = fitLayout(wideIds, [...link(chain(9)), ...Array.from({ length: 9 }, (_, i) => ({ from: 'C00', to: `W${i}` }))]);
+  assert.ok(wideMap.width > MAP_FIT, 'too many layers one way and too many boxes the other: it keeps its size and scrolls');
+  assert.deepEqual(fitLayout(wideIds.slice().reverse(), [...link(chain(9)), ...Array.from({ length: 9 }, (_, i) => ({ from: 'C00', to: `W${i}` }))].reverse()), wideMap, 'the choice does not depend on input order');
+  // The page says which way the map runs, and draws every arrow under every box.
+  const out = page();
+  assert.match(out, /dependency arrows, drawn (left to right|top to bottom) from each dependency/);
+  assert.ok(out.lastIndexOf('<path class="edge') < out.indexOf('<g class="node') && out.lastIndexOf('<path class="head') < out.indexOf('<g class="node'));
+  assert.ok(out.includes('A → B: B depends on A') && out.includes('<g class="tag"><rect') && />claimed<\/text>/.test(out) && />stale<\/text>/.test(out));
+  assert.ok(/\.node\.s-done>rect,\.node\.s-rejected>rect\{[^}]*fill:color-mix\(in srgb,var\(--fill\) \d+%,var\(--surface\)\)/.test(CSS) && !/\.node[^{]*\{[^}]*opacity/.test(CSS), 'finished boxes are muted, not see-through');
+  // A claimed, blocked node still shows its status, its score and "blocked".
+  const claimed = page({ bus: { claims: [claim('OPP-0004', 'builder-a1')], agents: [agent('builder-a1', 'builder')] } });
+  const node4 = /<g class="node p-security-stability s-scored claimed">[\s\S]*?<\/g><\/g>/.exec(claimed)![0];
+  assert.ok(node4.includes('>scored</text>') && node4.includes('>WSJF 5.00</text>') && node4.includes('>blocked</text>') && node4.includes('>claimed</text>'));
+});
+
+test('dashboard map: a title takes two lines, breaks at spaces and hyphens, and ends in an ellipsis only when it must', () => {
+  assert.deepEqual(wrap('Credential vault and audit log', 22), ['Credential vault and', 'audit log']);
+  assert.deepEqual(wrap('Short', 22), ['Short']);
+  assert.deepEqual(wrap('Discovery: version-control feed, read-only, behind an interface', 22), ['Discovery: version-', 'control feed, read-…']);
+  assert.deepEqual(wrap('x'.repeat(60), 20), ['x'.repeat(20), 'x'.repeat(19) + '…']);
+  for (const t of ['a b c d e f g h i j k l m n o p q r s t u v w x y z', 'Supercalifragilistic-expialidocious and more words after it', '日本語のタイトルがとても長い場合の折り返し確認用テキスト']) {
+    const lines = wrap(t, 20);
+    assert.ok(lines.length <= 2 && lines.every((l) => [...l.replace('…', '.')].reduce((n, ch) => n + (ch.codePointAt(0)! >= 0x1100 ? 2 : 1), 0) <= 20), lines.join(' | '));
+  }
+  const out = page({ opps: [opp('OPP-0001', { title: 'Credential vault and audit log for every agent' }), opp('OPP-0002', { depends_on: ['OPP-0001'] })] });
+  assert.equal(count(/<g class="node[^>]*><title>OPP-0001[\s\S]*?<\/g>/.exec(out)![0], /<text class="n-title"/g), 2);
+});
+
+test('dashboard charts: one tall week is cut off and labelled, so it does not flatten the others', () => {
+  assert.equal(velocityCap([13, 0, 0, 0, 0, 0, 0, 186], 24.88), 24.88, 'the axis follows the average, not the one tall week');
+  assert.equal(velocityCap([3, 0, 8, 5, 7, 0, 8, 5], 4.5), 8, 'ordinary weeks: the tallest');
+  assert.equal(velocityCap([0, 0, 0, 0], 0), 0);
+  assert.equal(velocityCap([10, 9], 9.5), 10);
+  const items = [done('OPP-0001', '2026-10-27', { actuals: { effort: 13, completed_at: '2026-10-27T12:00:00Z' } }), done('OPP-0002', '2026-12-12', { actuals: { effort: 186, completed_at: '2026-12-12T12:00:00Z' } }), opp('OPP-0003')];
+  const out = page({ opps: items });
+  const chart = /<svg class="plot" role="img" aria-labelledby="velocity-title[\s\S]*?<\/div>/.exec(out)![0];
+  assert.equal(count(chart, /<svg class="brk" aria-hidden="true"/g), 1, 'one bar is drawn cut off');
+  assert.ok(chart.includes('>186</text>') && chart.includes('>13</text>'), 'both values are written');
+  assert.ok(chart.includes('The axis stops at 30: one taller week is drawn cut off, with the value written above.'));
+  const bars = [...chart.matchAll(/<rect class="bar"[^>]* y="([\d.]+)"[^>]* height="([\d.]+)"/g)].map((m) => Number(m[2]));
+  assert.ok(Math.min(...bars) > 60, `the small week is still a real bar: ${bars.join(', ')}`);
+  // The average is named in the margin, outside the plot, and a value never sits on the average line.
+  assert.ok(/<\/svg><svg aria-hidden="true" width="\d+" height="\d+"><text x="6" y="[\d.]+">avg 24.9<\/text><\/svg><\/div>$/.test(chart));
+  const avg = Number(/<line class="ref" x1="0" x2="100%" y1="([\d.]+)"/.exec(chart)![1]);
+  for (const m of chart.matchAll(/<text class="val"[^>]* y="([\d.]+)"/g)) assert.ok(avg < Number(m[1]) - 14 || avg > Number(m[1]) + 2, `label at ${m[1]}, average line at ${avg}`);
+  assert.match(CSS, /svg text\.val\{[^}]*paint-order:stroke;stroke:var\(--surface\)/);
 });
 
 test('dashboard charts: round axis ticks that cover the data', () => {
@@ -383,6 +569,13 @@ test('dashboard (cli): writes one file from the checkout and the bus, read-only,
   assert.equal(run(dir, ['dashboard', '--out', target, '--date', 'tomorrow']).code, 1);
   assert.equal(run(dir, ['dashboard', '--out', target, '--weeks', '0']).code, 1);
   assert.equal(run(dir, ['dashboard', '--out', target, '--sprint', 'nope']).code, 1);
+  // --out that cannot be written: one `error:` line, no stack trace, nothing written.
+  for (const [bad, why] of [[dir, /is a folder/], [join(dir, 'no-such-folder', 'out.html'), /its folder does not exist/]] as const) {
+    const r = run(dir, ['dashboard', '--out', bad, '--date', '2027-03-03', '--no-bus']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, why);
+    assert.ok(r.err.startsWith('error: --out ') && r.err.trim().split('\n').length === 1 && !/\n\s+at /.test(r.err), r.err);
+  }
 
   // No bus branch yet and no sprint file: the page still comes out, with a note for each.
   const first = run(dir, ['dashboard', '--out', target, '--date', '2027-03-03']);
@@ -407,8 +600,8 @@ test('dashboard (cli): writes one file from the checkout and the bus, read-only,
   const a = run(dir, ['dashboard', '--out', target, '--date', '2027-03-03']);
   assert.equal(a.code, 0, a.err);
   out = readFileSync(target, 'utf8');
-  assert.ok(out.includes('SPRINT-01') && out.includes('Goal: Both fixtures') && out.includes('3<span class="tile-unit">of 6 points</span>'));
-  assert.ok(out.includes('<span class="id">builder-f1</span>') && out.includes('<a href="#opp-OPP-0102">OPP-0102</a>'));
+  assert.ok(out.includes('SPRINT-01') && out.includes('Goal: Both fixtures') && out.includes('<span>3</span><span class="tile-unit">of 6 points</span>'));
+  assert.ok(out.includes('<span class="agent">builder-f1</span>') && out.includes('<a href="#opp-OPP-0102">OPP-0102</a>'));
   for (const secret of ['AGENT-NOTE-TEXT', 'CLAIM-NOTE-TEXT', dir, 'opp/OPP-0102', 'origin', 'test@example.invalid']) assert.ok(!out.includes(secret), secret);
   // The bus was written minutes ago by the wall clock, yet with --date the page does not depend on when it is run.
   const again = join(dir, 'again.html');

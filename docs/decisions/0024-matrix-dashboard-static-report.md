@@ -31,12 +31,19 @@ is passed around must not carry what the repo keeps to itself.
    emitting it for documents that have one. The dashboard draws the same data itself:
    `buildGraph()` was extracted from `renderGraph` (a golden test, committed first, holds the
    Mermaid output byte-identical) and both draw from it, with one shared pillar color map. The
-   layout is a small deterministic layered one with fixed-size boxes. The map draws only items
-   that have a dependency arrow and states how many open items it leaves to the table.
+   layout is a small deterministic layered one with boxes of one size: waypoints for arrows that
+   span several layers, barycenter ordering to cut crossings, and right-angled arrows that run
+   only in the gutters between layers, so none passes behind a box. It picks the first of left to
+   right or top to bottom, and of three box widths, that fits the card on a 1280px screen. The map
+   draws only items that have a dependency arrow and states how many open items it leaves to the
+   table.
 4. **Charts in percentages across, pixels down.** Without script a chart cannot measure itself, and
    a scaled `viewBox` shrinks its text on a phone. So the burndown and velocity charts place marks
-   by percentage of the width and keep text at a fixed size; the map keeps its natural size inside
-   a scroll region.
+   by percentage of the width and keep text at a fixed size; the map keeps its natural size, in a
+   scroll region for when it is wider than the screen. The ranked matrix folds its rows past the
+   fifteenth into a `<details>` element, which needs no script; on a screen wider than a phone the
+   stylesheet opens that fold where the browser lets CSS do so (`::details-content`), and elsewhere
+   the reader opens it with one tap.
 5. **One path for every string.** The page is built with a template tag that cleans and escapes
    every value (`clean()` then `esc()`), in HTML text, attributes and SVG alike. Ids used in `id=`
    and anchors are reduced to `[A-Za-z0-9_-]`. The stylesheet is a constant.
@@ -62,6 +69,11 @@ is passed around must not carry what the repo keeps to itself.
   their first paragraph; rewording the older docs is left to its own item.
 - No interactivity: no sorting, filtering, search or tooltips. If they are wanted, they are new
   items and would need this decision revisited, since each needs script.
-- A deep or wide dependency map scrolls sideways inside its frame on any screen. Long edges can
-  pass behind boxes; the layout does not route around them.
+- A dependency map too deep and too wide to fit either way scrolls sideways inside its frame, and
+  on a phone the map nearly always does. Arrows out of one item share a trunk, so where trunks
+  meet at a box the reader follows a line rather than seeing each arrow apart.
+- Text is never measured (no script, no font metrics): a title on the map is wrapped by counting
+  characters against a cautious width, so a line can end early, and is cut after two lines.
+- A link from the map to a folded row opens the fold only in browsers that open `<details>` for a
+  link target; in others the reader opens it first.
 - The page is a snapshot. Hosting it, refreshing it or publishing it on a schedule is not built.

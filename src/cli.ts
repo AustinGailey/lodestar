@@ -861,7 +861,14 @@ async function main(argv: string[]) {
       const html = renderDashboard(
         buildDashboard({ opps, bus: view ? { claims: listClaims(view), agents: listAgents(view) } : null, sprint: sprintForDashboard(repo, flags.sprint, new Date(now).toISOString().slice(0, 10)), weeks, privacy }, now),
       );
-      writeFileSync(flags.out, html);
+      try {
+        writeFileSync(flags.out, html);
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code === 'EISDIR') fail(`--out ${flags.out} is a folder: give the name of the HTML file to write`);
+        if (code === 'ENOENT') fail(`--out ${flags.out}: its folder does not exist, create it first`);
+        fail(`--out ${flags.out} could not be written${code ? ` (${code})` : ''}`);
+      }
       return console.log(`wrote ${flags.out} (the static Matrix dashboard; open it in any browser)`);
     }
 

@@ -32,4 +32,6 @@ actuals:
     through one clean-and-escape path; notes, decisions, branches, paths and commits are never
     embedded; private names are masked, fail closed. One `now` drives all ages, so `--date` gives
     the same bytes. Larger than estimated: the no-script rule meant hand-drawn responsive SVG and a
-    small layout engine. Decision 0024, docs/dashboard.md."
+    small layout engine. After review: nothing widens the page at 320px and up, the map routes its
+    arrows round the boxes and fits its card where it can, and a long matrix folds past row 15.
+    Decision 0024, docs/dashboard.md."

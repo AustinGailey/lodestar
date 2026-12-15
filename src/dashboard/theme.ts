@@ -66,6 +66,9 @@ export const PALETTE: { light: Palette; dark: Palette } = {
 };
 
 /** The type scale: small, body, section heading, headline. Body is 16px at every width. */
+/** How much of its pillar color a finished item keeps on the map; the rest is the card's surface. */
+export const DONE_MIX = 45;
+
 export const TYPE = { small: 13, body: 16, heading: 20, headline: 28 } as const;
 
 const vars = (p: Palette) =>
@@ -90,7 +93,7 @@ export const CSS = `
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:${TYPE.body}px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
-.page{max-width:1120px;margin:0 auto;padding:32px 24px 48px}
+.page{max-width:1200px;margin:0 auto;padding:32px 24px 48px}
 h1{font-size:${TYPE.headline}px;line-height:1.2;margin:0;font-weight:650;letter-spacing:-0.01em}
 h2{font-size:${TYPE.heading}px;line-height:1.3;margin:0;font-weight:650}
 p{margin:0}
@@ -107,9 +110,11 @@ nav a{padding:4px 0}
 
 .tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px;margin-bottom:16px}
 .tile,.card{background:var(--surface);border:1px solid var(--line);border-radius:10px}
-.tile{padding:16px 20px}
-.tile-value{font-size:${TYPE.headline}px;line-height:1.2;font-weight:650;margin:4px 0 2px}
-.tile-unit{font-size:${TYPE.small}px;font-weight:400;color:var(--muted);margin-left:4px}
+.tile{padding:16px 20px;min-width:0}
+.tile-value{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:6px;font-size:${TYPE.headline}px;line-height:1.2;font-weight:650;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.tile-unit{font-size:${TYPE.small}px;line-height:1.5;font-weight:400;color:var(--muted)}
+/* Free text never widens the page: a long unbroken word wraps wherever it must. */
+.sub,.note,.empty,.tile-label,.tile-value,.tile-note,.title,.under,.detail,caption,summary,footer{overflow-wrap:anywhere}
 
 .card{padding:24px;margin-bottom:16px;min-width:0}
 .card>h2{margin-bottom:4px}
@@ -117,9 +122,14 @@ nav a{padding:4px 0}
 .card>.note+.note{margin-top:-8px}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .empty{padding:24px 0 8px;color:var(--muted)}
+.slim{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;padding:16px 24px}
+.slim>h2{font-size:${TYPE.body}px;margin:0}
+.slim>.note{margin:0}
+.solo .split{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:8px 48px;align-items:start}
+.solo details{margin-top:12px}
 
-.legend{padding:16px 24px;display:grid;grid-template-columns:auto 1fr;gap:8px 24px;align-items:center;font-size:${TYPE.small}px}
-.legend h2{font-size:${TYPE.small}px;color:var(--muted);font-weight:600;text-transform:none}
+.legend{display:grid;grid-template-columns:auto 1fr;gap:6px 20px;align-items:center;font-size:${TYPE.small}px;margin:12px 0 20px}
+.legend h3{font-size:${TYPE.small}px;line-height:1.5;margin:0;color:var(--muted);font-weight:600}
 .legend ul,.keys{display:flex;flex-wrap:wrap;gap:6px 20px;list-style:none;margin:0;padding:0}
 .legend li,.keys li{display:inline-flex;align-items:center;gap:8px}
 .sw{display:inline-block;width:14px;height:14px;border-radius:4px;background:var(--fill);border:1px solid var(--strong);flex:none}
@@ -134,6 +144,11 @@ nav a{padding:4px 0}
 .key.dep{border-top:1.5px solid var(--strong)}
 .key.blocks{border-top:3px solid var(--accent)}
 .key.bar{width:12px;height:12px;border:0;border-radius:3px 3px 0 0;background:var(--series)}
+.arrow{display:inline-block;position:relative;width:24px;height:10px;flex:none}
+.arrow::before{content:"";position:absolute;left:0;right:6px;top:4px;border-top:1.5px solid var(--strong)}
+.arrow::after{content:"";position:absolute;right:0;top:0;border-left:8px solid var(--strong);border-top:5px solid transparent;border-bottom:5px solid transparent}
+.tagkey{display:inline-block;padding:0 9px;border-radius:999px;border:1.5px solid var(--accent);background:var(--accent);color:var(--surface);font-weight:600;line-height:1.3}
+.tagkey.stale{background:var(--surface);color:var(--accent);border-style:dashed}
 ${pillarRules}
 
 .chip{display:inline-block;padding:1px 8px;border-radius:999px;border:1.5px solid var(--strong);font-size:${TYPE.small}px;line-height:1.5;white-space:nowrap}
@@ -154,23 +169,36 @@ tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}
 th:last-child,td:last-child{padding-right:0}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .id{font-weight:650;white-space:nowrap}
-.nowrap{white-space:nowrap}
-.under{display:block;font-size:${TYPE.small}px;color:var(--muted);margin-top:2px;white-space:nowrap}
+/* An agent id of ordinary length stays whole; a very long one wraps instead of widening its table. */
+.agent{display:inline-block;max-width:20ch;font-weight:650;overflow-wrap:break-word;vertical-align:top}
+.matrix .agent{max-width:100%;font-weight:400}
+.under{display:block;font-size:${TYPE.small}px;color:var(--muted);margin-top:2px}
 .hold{display:inline-block;margin-right:20px;vertical-align:top}
 .item .title{overflow-wrap:anywhere}
-.matrix .item{width:44%}
+.matrix{table-layout:fixed}
+.k-rank{width:5%}
+.k-item{width:39%}
+.k-status{width:10%}
+.k-wsjf{width:7%}
+.k-est{width:8%}
+.k-ready{width:18%}
+.k-who{width:13%}
+.more{margin-top:0}
+.more>summary{margin:12px 0 4px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;color:var(--ink)}
 td a,.detail a{white-space:nowrap}
 .detail{display:none;margin-top:4px}
 tr:target th,tr:target td{background:color-mix(in srgb,var(--series) 12%,transparent)}
 details{margin-top:16px}
 summary{cursor:pointer;color:var(--muted);width:fit-content}
-details table{margin-top:8px;max-width:420px}
-details th,details td{padding:4px 12px 4px 0;font-size:${TYPE.small}px}
+.data table{margin-top:8px;max-width:420px}
+.data th,.data td{padding:4px 12px 4px 0;font-size:${TYPE.small}px}
 
 .chart{display:flex;align-items:flex-start;margin-top:8px}
 .chart svg{display:block;flex:none}
 .chart>svg{overflow:visible}
 .chart .plot{flex:1 1 0;min-width:0;width:100%}
+.chart .brk{overflow:visible}
+.brk path{fill:none;stroke:var(--surface);stroke-width:3.5}
 .axis-title{margin-top:12px}
 .axis-title.x{text-align:center;margin-top:4px}
 .keys{margin-top:12px;color:var(--muted)}
@@ -181,30 +209,51 @@ svg text{font-size:${TYPE.small}px;fill:var(--muted);font-family:inherit}
 .ref{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:6 4}
 .dot{fill:var(--series);stroke:var(--surface);stroke-width:2}
 .bar{fill:var(--series)}
-svg text.val{fill:var(--ink);font-weight:600}
+svg text.val{fill:var(--ink);font-weight:600;paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
 
 .map{display:block}
-.node rect{fill:var(--fill);stroke:var(--strong);stroke-width:1.5}
+.node>rect{fill:var(--fill);stroke:var(--strong);stroke-width:1.5}
 .node text{fill:var(--pillar-ink)}
 .node .n-id{font-weight:700}
-.node.s-candidate rect{stroke-dasharray:5 4}
-.node.s-selected rect{stroke:var(--ink);stroke-width:3}
-.node.s-done rect,.node.s-rejected rect{stroke:var(--line);fill-opacity:.55}
-.node.claimed rect{stroke:var(--accent);stroke-width:3.5}
-.node.stale rect{stroke:var(--accent);stroke-width:3.5;stroke-dasharray:7 5}
+.node.s-candidate>rect{stroke-dasharray:5 4}
+.node.s-selected>rect{stroke:var(--ink);stroke-width:3}
+/* A finished item is a muted box, still opaque: no arrow shows through any box. */
+.node.s-done>rect,.node.s-rejected>rect{stroke:var(--line);fill:color-mix(in srgb,var(--fill) ${DONE_MIX}%,var(--surface))}
+.node.s-done text,.node.s-rejected text{fill:var(--muted)}
+.node.claimed>rect{stroke:var(--accent);stroke-width:3}
+.node.stale>rect{stroke:var(--accent);stroke-width:3;stroke-dasharray:7 5}
+.node .n-flag{font-weight:700}
+.node .tag rect{fill:var(--accent);stroke:var(--accent);stroke-width:1.5}
+.node .tag text{fill:var(--surface);font-weight:600}
+.node.stale .tag rect{fill:var(--surface);stroke-dasharray:4 3}
+.node.stale .tag text{fill:var(--accent)}
 .map a{text-decoration:none}
-.map a:focus-visible rect{stroke:var(--series);stroke-width:4}
-.edge{fill:none;stroke:var(--strong);stroke-width:1.5}
+.map a:focus-visible .node>rect{stroke:var(--series);stroke-width:4}
+.edge{fill:none;stroke:var(--strong);stroke-width:1.5;stroke-linejoin:round}
 .head{fill:var(--strong)}
-.edge.blocking{stroke:var(--accent);stroke-width:2.5}
+.edge.blocking{stroke:var(--accent);stroke-width:2}
+#map .keys{margin-top:16px}
 .head.blocking{fill:var(--accent)}
 
 footer{margin-top:24px;max-width:80ch}
 footer p+p{margin-top:4px}
 
+/* Wider than a phone: every ranked row is on show. Where the browser can open the fold from CSS it reads as one table. */
+@media (min-width:641px){
+  .matrix{min-width:780px}
+  @supports selector(::details-content){
+    .more>summary{display:none}
+    .more::details-content{content-visibility:visible;display:block}
+    .more caption{padding:0}
+    .more .matrix{border-top:1px solid var(--line)}
+    .more thead th{padding-top:0;padding-bottom:0;border:0;line-height:0;color:transparent}
+    .more caption{line-height:0;color:transparent}
+  }
+}
 @media (max-width:860px){
   .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}
   .two{grid-template-columns:minmax(0,1fr)}
+  .solo .split{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:640px){
   .page{padding:20px 16px 32px}
@@ -212,8 +261,12 @@ footer p+p{margin-top:4px}
   .tile{padding:12px 16px}
   .tile:last-child{grid-column:1/-1}
   .card{padding:16px}
-  .legend{grid-template-columns:minmax(0,1fr);gap:4px;padding:16px}
+  .legend{grid-template-columns:minmax(0,1fr);gap:4px}
   .legend ul{margin-bottom:8px}
+  .slim{padding:12px 16px}
+  /* On a phone the table sizes itself: three columns, the item taking what the two numbers leave. */
+  .matrix{table-layout:auto}
+  .matrix col{width:auto}
   .c2,.under.c2{display:none}
   .detail{display:block}
   .x-alt{display:none}
@@ -221,7 +274,10 @@ footer p+p{margin-top:4px}
 }
 @media print{
   body{background:#fff}
-  .card,.tile{break-inside:avoid}
+  .tile,.two .card,.slim{break-inside:avoid}
   .scroll{overflow:visible}
+  @supports selector(::details-content){
+    details::details-content{content-visibility:visible;display:block}
+  }
 }
 `;

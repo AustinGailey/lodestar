@@ -14,7 +14,7 @@ npx lodestar dashboard --out dashboard.html --sprint SPRINT-02 --weeks 12 --no-b
 
 | Flag | Meaning |
 |---|---|
-| `--out FILE` | Required. The HTML file to write. Nothing else is written. |
+| `--out FILE` | Required. The HTML file to write. Nothing else is written. An existing file is overwritten without asking (a symlink is followed); a folder, or a path whose folder does not exist, is an `error:` and nothing is written. |
 | `--date YYYY-MM-DD` | The day the page is for (UTC). Default: today. |
 | `--sprint SPRINT-NN` | Which sprint's burndown to show. Default: the highest-numbered one. |
 | `--weeks N` | How many weeks the velocity trend covers, 1 to 104. Default: 8. |
@@ -30,19 +30,35 @@ npx lodestar dashboard --out dashboard.html --sprint SPRINT-02 --weeks 12 --no-b
 
 ## What is on the page
 
-- **Key numbers**: open items, ready items, claimed items, estimated velocity, sprint points remaining.
-- **Sprint burndown**: points remaining at the end of each day against the ideal line, read from git
-  history exactly as `lodestar sprint burndown` reads it. The sprint's goal is shown.
-- **Velocity trend**: actual points finished per week, with the average. An estimate of pace, never a promise.
+In this order:
+
+- **Key numbers**: open items, ready items, claimed items, estimated velocity (one decimal), sprint
+  points remaining.
+- **Ranked matrix**: every open item by WSJF, with status, estimate, readiness and holder, under a
+  legend of the pillars and statuses. The first 15 rows are always shown. With 19 rows or more the
+  rest sit in a fold ("Show the other 12 items, ranks 16 to 27"), a plain `<details>` element: on a
+  phone the reader taps it open; on a wider screen, and in print, the stylesheet opens it where the
+  browser allows, and the two parts read as one table.
 - **Dependency map**: the same items as `lodestar graph`, but only those with at least one dependency
   arrow. The page says how many open items have none and points to the table. The pillar colors are
-  the ones `graph` uses.
+  the ones `graph` uses. An arrow runs from a dependency to the item that needs it (A → B: B depends
+  on A); it is thick and colored while A is not done. Arrows are drawn with right angles in the
+  gutters between the boxes and never behind a box; arrows out of one item leave as one trunk.
+  Finished items are muted boxes. A claimed item has the accent border and a "claimed" tag ("stale"
+  once the claim has gone stale), and still shows its status, its WSJF and "blocked". A title takes
+  up to two lines. The map is laid out left to right, or top to bottom when that is what fits the
+  card on a 1280px screen; one that fits neither way keeps its size and scrolls inside its frame.
+- **Sprint burndown**: points remaining at the end of each day against the ideal line, read from git
+  history exactly as `lodestar sprint burndown` reads it. The sprint's goal is shown. With no sprint
+  to chart there is one line saying why instead of an empty chart.
+- **Velocity trend**: actual points finished per week, with the average named at the right edge. An
+  estimate of pace, never a promise. When one week towers over the rest (more than twice the
+  average and twice the next-tallest week), the axis stops there and that bar is drawn cut off with
+  its value written above it, so the other weeks stay readable. The table has every number.
 - **Agents and claims**: who is registered, who is live, and what each one holds.
-- **Ranked matrix**: every open item by WSJF, with status, estimate, readiness and holder.
 
-Status is never shown by color alone: every status has its word and its own border style, and one
-legend at the top covers the table, the map and the charts. Each chart has a table under it with the
-same numbers.
+Status is never shown by color alone: every status has its word and its own border style, and the
+legends sit with the table and the map they explain. Each chart has a table with the same numbers.
 
 ## What the words mean
 
@@ -95,9 +111,10 @@ altogether (titles read "(title withheld)") and a warning goes to stderr.
 
 ## Phone and accessibility
 
-At 360px the page is a single column and never scrolls sideways. The table keeps its key columns
-and repeats the rest in a line under each item; the dependency map keeps its natural size and
-scrolls inside its own labelled, keyboard-focusable region. Body text is 16px at every width.
+At 320px and up the page is a single column and never scrolls sideways: numbers with their units,
+titles, goals, milestones and agent ids wrap, even one long unbroken word. The table keeps its key
+columns and repeats the rest in a line under each item; the dependency map keeps its natural size
+and scrolls inside its own labelled, keyboard-focusable region. Body text is 16px at every width.
 Light and dark follow the system setting, and both palettes meet WCAG AA contrast (a test computes
 the ratios). Each chart and the map is an image with a title and a description for screen readers.
 
