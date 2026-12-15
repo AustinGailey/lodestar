@@ -1,0 +1,16 @@
+id: OPP-0098
+title: Confluence Data Center/Server as a docs source
+type: data-feed
+pillar: existing-systems
+status: candidate
+summary: "OPP-0076 (decision 0030) supports Confluence Cloud only (REST v2,
+  <name>.atlassian.net, Basic auth with an API token). A self-hosted Data Center
+  or Server instance has an arbitrary host, personal access tokens and only the
+  REST v1 API. Open questions for a plan: how the owner names the allowed host
+  without putting it in this public repo, the v1 request allowlist and paging,
+  and whether the storage-format converter is shared unchanged."
+source:
+  - OPP-0076
+depends_on: []
+agent_mode: agent+review
+acceptance: []

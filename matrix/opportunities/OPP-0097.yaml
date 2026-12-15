@@ -1,0 +1,19 @@
+id: OPP-0097
+title: Verify the Confluence docs source against a real Cloud site
+type: data-feed
+pillar: existing-systems
+status: candidate
+summary: The confluence docs source (OPP-0076, decision 0030) was built from the
+  community npm package confluence.js 3.3.1 only, not verified live, on invented
+  fixtures. Check every API assumption listed in src/docs/confluence.ts and
+  docs/docs-connector.md (endpoints, query parameters, the limit maximum, the
+  _links.next shape, page statuses, parentType, version and _links fields,
+  storage-format elements met in real pages) against a real Confluence Cloud
+  site, read-only, with an API token the site owner creates and sets in the
+  environment. Record what differs and fix it in a follow-up; nothing imported
+  goes into the repo. Like OPP-0075 for Notion.
+source:
+  - OPP-0076
+depends_on: []
+agent_mode: human-led
+acceptance: []

@@ -124,7 +124,8 @@ verdict and the lock still held. The gate is Python (`reliability/lodestar/gate.
   release then has an `aborted` row and no verdict. Someone has to check what is live.
 - A repeated `--done` (a CI step re-run after exit 3 or 4, say) finds no lock and a row for its token, and is refused
   with exit 1 and nothing recorded. Without this, it recorded `published` and so cleared the Needs-you item of a
-  release that was still live. Found in review; the plan's "no lock: as today" still holds for a token never seen.
+  release that was still live. Found in review; the plan's "no lock: as today" still holds for a token never seen
+  (amended in part by 0041: with no lock, `--done` now refuses every token).
 - `--done` for an app with no lock and a token never seen (one typed after an `--abort` is not one of these: the
   `aborted` row has the token) still records `published` without running anything, as before. Refusing that too, and
   making `--done` / `--abort` without a token a usage error, is filed as OPP-0096.

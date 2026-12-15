@@ -2,7 +2,7 @@ id: OPP-0087
 title: "Docs: say Observatory, not dashboard, where the Observatory is meant"
 type: build
 pillar: risks-opportunities
-status: scored
+status: done
 summary: autonomy.md, course-panel.md and dispatch.md call the Observatory 'the
   dashboard'. Since OPP-0014 there is a separate static Matrix dashboard, so
   those lines are ambiguous. Reword them to name the Observatory.
@@ -10,7 +10,14 @@ source:
   - OPP-0014
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - In docs/autonomy.md, docs/course-panel.md and docs/dispatch.md, every
+    "dashboard" that means the Observatory says Observatory; "dashboard" left
+    in those files (if any) means the static Matrix dashboard.
+  - Decision records and the reliability health dashboard wording are
+    unchanged.
+  - No code, test or rendered UI text changes; npm run check passes
+    (including privacy check).
 scores:
   value: 2
   time_criticality: 1
@@ -33,3 +40,12 @@ rationale:
   effort: "Word changes in three docs, no tests beyond npm run check; velocity
     confirms 1 for build items. Confidence high. Evidence: docs/autonomy.md,
     docs/course-panel.md, docs/dispatch.md."
+actuals:
+  effort: 1
+  completed_at: 2026-12-15
+  pr: https://github.com/AustinGailey/lodestar/pull/37
+  notes: "Eleven wording changes across three docs (two link to
+    observatory.md); none of those files says dashboard any more. course-panel.md
+    changes nouns only, its statements about the human-only route, token and
+    localhost are otherwise word for word. The visible Course panel error
+    string in src/warroom/settings-panel.js is filed as OPP-0102 for Austin."

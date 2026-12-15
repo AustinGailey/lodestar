@@ -48,7 +48,8 @@ flowchart LR
    is a post another run already took (see [The send lock](#the-send-lock)). Only then does it
    hand the post to the channel's adapter and mark it published with the link the adapter
    returns; that last step checks the legal gate once more inside the bus transaction and removes
-   the lock. It prints one line per post and exits 1 if any send failed. When the adapter itself
+   the lock. It prints one line per post and exits 1 if any send failed, or 3 if nothing failed
+   but at least one post is held and needs a human (see [The send lock](#the-send-lock)). When the adapter itself
    reports that nothing was sent, the failure is recorded on the post (the last five attempts),
    the lock is removed in the same commit and the next run tries again. One exception: when an
    adapter cannot tell whether the post went out (it throws an error with `uncertain: true`, see
@@ -72,7 +73,7 @@ prints:
 blocked   <id> to <channel>: another run is sending it (by <agent>, since <time>)
 ```
 
-`blocked` is not a failure, so the exit code does not change. The lock is not an approval: it is
+`blocked` is not a failure, so a fresh lock does not change the exit code. The lock is not an approval: it is
 taken only for a post that is already approved, past the legal gate and due, and it lets nobody
 skip either gate.
 
@@ -99,7 +100,20 @@ minutes the wording changes, and nothing else:
 blocked   <id> to <channel>: held: a run by <agent> took this post at <time> and recorded no result. Check the channel, then record it with `lodestar posts published <id>`, or reject it and queue it again
 ```
 
-`posts due` and `posts list` show the same on the post's line. A human looks at the channel and
+`posts due` and `posts list` show the same on the post's line. Two more places point at it
+([decision 0045](decisions/0045-held-post-signals.md)); both only report, and neither frees the
+lock, writes to the post or sends anything:
+
+- `posts run` prints `N post(s) held: a human settles each (docs/publishing.md#the-send-lock)`
+  under its results and **exits 3** when at least one post is held (an old or unreadable lock,
+  or a send hold) and nothing failed, so a scheduler sees it. A failure still exits 1; a fresh
+  lock and every other `blocked` post (not approved, legal, schedule) keep exit 0. Exit 3 here
+  is this command's own code: for `score` it means something else;
+- `lodestar reap` (also with `--dry-run`) prints one line per held post:
+  `held post <id> to <channel>: <the same words>`. It writes no message about it and makes no
+  commit for it.
+
+A human looks at the channel and
 settles it one of two ways:
 
 - the post is there: `npx lodestar posts published ID --link URL`. This sends nothing, records
@@ -325,9 +339,10 @@ create accounts, tokens or webhooks, and it does not ask for a secret to be past
   from before the [send lock](#the-send-lock) does not look at the lock and does not take it: it
   can still send a post that another run is sending, or one that is held. The "at most once"
   promise holds only when every machine and scheduler that runs `posts run` knows the lock.
-- A lock nobody finished never expires. The post stays `blocked` until a human settles it, and
-  `blocked` does not change the exit code, so a scheduler will not flag it: look at `posts due`
-  or `posts list`.
+- A lock nobody finished never expires. The post stays `blocked` until a human settles it.
+  `posts run` exits 3 while such a post (or a send hold) is there and nothing failed, and
+  `lodestar reap` lists it, but nothing sends a message about it: whoever runs the scheduler
+  must act on exit 3.
 - A human who rejects a post, or a legal fail, stops it only if it lands before the run takes the
   post's send lock. After that the adapter is called, and once the adapter has it, it is out.
 - The kind is the author's word. Hold windows take the longer of kind and channel, and

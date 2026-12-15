@@ -4,7 +4,7 @@
  * and the review gate for every agent. The list functions now skip such a file and say so here:
  * each skipped path is remembered once per process, and the CLI prints them when it exits.
  */
-import type { BusView } from './bus.ts';
+import { BusConflict, type BusView } from './bus.ts';
 
 export interface Skipped {
   path: string;
@@ -72,4 +72,46 @@ export const parseJson = <T>(_: string, text: string) => JSON.parse(text) as T;
 export function missingString(record: object, fields: readonly string[]): string | null {
   const bad = fields.find((f) => !isStr((record as Record<string, unknown>)[f]));
   return bad ? `"${bad}" is missing or not a string` : null;
+}
+
+/**
+ * A record read by path (one claim, one presence record) that does not parse, cannot be read or
+ * has the wrong shape. It names the file and the repair, so nobody gets a bare JSON SyntaxError.
+ * It is a BusConflict: the transaction it is thrown in writes nothing.
+ */
+export class MalformedRecord extends BusConflict {
+  constructor(
+    readonly path: string,
+    readonly why: string,
+  ) {
+    super(`malformed bus record ${path}: ${why}. A human repairs or removes it on the bus (\`lodestar validate --bus\` lists every malformed record)`);
+    this.name = 'MalformedRecord';
+  }
+}
+
+/**
+ * Read one record by path, with the same shape check its list function uses (`problem`). Null when
+ * the file is absent; a file that does not parse, cannot be read or has the wrong shape throws
+ * `MalformedRecord` and is remembered for `skippedRecords`, like a skipped list entry.
+ */
+export function readOne<T>(view: BusView, path: string, parse: (path: string, text: string) => T, problem: (record: T) => string | null): T | null {
+  // `read` gives null both for an absent file and for one git cannot open; only a listed path exists.
+  const text = view.read(path);
+  if (text === null) {
+    if (!view.commit || !view.list(path.slice(0, path.lastIndexOf('/'))).includes(path)) return null;
+  }
+  let why: string | null;
+  let record: T | undefined;
+  try {
+    if (text === null) throw new Error('cannot be read');
+    record = parse(path, text);
+    why = record !== null && typeof record === 'object' && !Array.isArray(record) ? problem(record) : 'not an object';
+  } catch (e) {
+    why = brief(e);
+  }
+  if (why !== null) {
+    seen.set(path, why);
+    throw new MalformedRecord(path, why);
+  }
+  return record!;
 }

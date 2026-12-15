@@ -187,3 +187,41 @@ export function rejectedLockNote(post: { sending?: unknown }, now = Date.now()):
   if (!lock) return undefined;
   return `note: a run by ${lock.by} took this post at ${lock.at} and recorded no result, so it may already be out: check the channel. No run will send it now.`;
 }
+
+/**
+ * Why a send hold stops a post, in one line: an earlier send may have gone out and nobody knows.
+ * `since` is shown as given; callers pass a time or words, never a raw record field.
+ */
+export function heldNote(id: unknown, since: string): string {
+  return `held: an earlier send may have gone out (${since}). Check the channel, then record it with ${publishedCommand(id)}, or reject it and queue it again`;
+}
+
+/** A post that a human must settle: a run took it and recorded no result, or a send may have gone out. */
+export interface HeldPost {
+  id: string;
+  channel: string;
+  /** The same words `posts run` shows for it (`lockNote` or `heldNote`). Bounded parts, but print it through `oneLine`. */
+  note: string;
+}
+
+/**
+ * Approved posts that no run will send until a human settles them: a send lock older than
+ * `LOCK_FRESH_MS` (or one whose time cannot be read or is in the future), or a send hold. A fresh
+ * lock is a run at work and is not listed. Pure: it reads records and changes nothing, so nothing
+ * here expires, clears or frees a lock (docs/decisions/0025-publish-send-lock.md).
+ */
+export function heldPosts(posts: QueuedPost[], now = Date.now()): HeldPost[] {
+  const out: HeldPost[] = [];
+  for (const p of posts) {
+    if (p.state !== 'approved') continue;
+    const lock = lockView(p, now);
+    let note: string | undefined;
+    if (lock && !lock.fresh) note = lockNote(p, now);
+    else if (p.sendHeld !== undefined) {
+      const at: unknown = (p.sendHeld as { at?: unknown } | null)?.at;
+      note = heldNote(p.id, typeof at === 'string' ? oneLine(at, LOCK_PART_MAX) || 'time not recorded' : 'time not recorded');
+    }
+    if (note) out.push({ id: p.id, channel: p.channel, note });
+  }
+  return out;
+}

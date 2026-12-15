@@ -1,0 +1,17 @@
+{
+  "results": [
+    {
+      "id": "7731001",
+      "key": "ZEBRAMARKER7731",
+      "name": "Space ZEBRA-MARKER-7731",
+      "type": "global",
+      "status": "current",
+      "_links": {
+        "webui": "/spaces/ZEBRAMARKER7731"
+      }
+    }
+  ],
+  "_links": {
+    "base": "https://zebra-marker-7731.atlassian.net/wiki"
+  }
+}

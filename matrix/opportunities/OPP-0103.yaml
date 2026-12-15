@@ -1,0 +1,20 @@
+id: OPP-0103
+title: "Release gate: --abort with no lock and an unseen token records an aborted row"
+type: build
+pillar: security-stability
+status: candidate
+summary: "Found while building OPP-0096 (left out of scope by its plan review).
+  `lodestar release <app> --abort <token>` with no lock and a token that has
+  no row (a typo, another app's token) still records an `aborted` row and
+  exits 0, while `--done` in the same case now refuses (decision 0041). An
+  `aborted` row for a token nobody issued is noise in the releases table and
+  the changelog. Question for scoring: should --abort with no lock also exit 1
+  and record nothing, or is a harmless aborted row the right answer for a
+  cleanup step that may run twice? Evidence: reliability/lodestar/gate.py
+  (_abort), docs/decisions/0041-release-gate-done-needs-a-lock.md
+  ('Consequences and limits')."
+source:
+  - OPP-0096
+depends_on: []
+agent_mode: agent+review
+acceptance: []

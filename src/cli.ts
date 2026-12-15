@@ -6,8 +6,8 @@ import { parseArgs } from 'node:util';
 import YAML from 'yaml';
 import { git, repoRoot } from './git.ts';
 import { BUS_BRANCH, BusConflict, fetchBus, transact, type BusView } from './bus/bus.ts';
-import { agentPath, ensureRegistered, hello, humansOf, identityOf, reviewersOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
-import { branchFor, claim, claimPath, claimRefusal, claimsHeld, heartbeat, unnamedClaimRefusal, isStale, listClaims, release, type Claim } from './bus/claims.ts';
+import { ensureRegistered, readAgent, hello, humansOf, identityOf, reviewersOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
+import { branchFor, claim, claimRefusal, readClaim, claimsHeld, heartbeat, unnamedClaimRefusal, isStale, listClaims, release, type Claim } from './bus/claims.ts';
 import { inbox, listMessages, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
@@ -36,7 +36,7 @@ import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, next
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, matrixOnMain, statusOnMain } from './matrix/durable.ts';
 import { gateOf, prHead, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
-import { skippedRecords, type Skipped } from './bus/malformed.ts';
+import { MalformedRecord, skippedRecords, type Skipped } from './bus/malformed.ts';
 import { checkBus } from './bus/check.ts';
 import { openPulls, setStatus } from './review/github.ts';
 import { githubIssues } from './sync/github-issues.ts';
@@ -47,7 +47,7 @@ import { Cap, UNITS, describeCap, describeTotals, fileCap, liftPause, pickupVerd
 import { decidePost, DuplicateRef, kindOf, listPosts, markPublished, queuePost, recordLegal, type QueuedPost } from './bus/posts.ts';
 import { adapterFor, loadPublishConfig } from './publish/config.ts';
 import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, legalRecordVerdict, legalState, lockNote, rejectedLockNote, scheduleProblem, stuckPosts } from './publish/rules.ts';
-import { describeResult, runDue } from './publish/run.ts';
+import { describeResult, heldSummary, runDue, runExitCode } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
 import { readLive } from './warroom/sources.ts';
 import { buildReport, indexSafeWarnings, renderReport } from './report/report.ts';
@@ -158,6 +158,7 @@ Observatory (the live 3D star chart of agents, gates and comms; \`warroom\` is a
                                    Warn stale claims, release them after the grace period (default 24h), archive
                                    old messages about finished items (default 30 days) and signal records older
                                    than --signal-days (default ${DEFAULT_SIGNAL_DAYS}, at least ${MIN_SIGNAL_DAYS}) outside each name's latest ${KEEP_PERIODS} periods
+                                   It also lists approved posts held by a send lock nobody finished; it never changes them
   init [--level LEVEL] [--dry-run]   Put this repo on Lodestar: backlog folder, lodestar.yaml, scripts/lodestar,
                                    review skill, a CLAUDE.md section. Writes only what is missing.
   report [PATH...] [--days N] [--json] [--out FILE] [--index [FILE]]
@@ -188,7 +189,7 @@ Publishing (docs/publishing.md): queue, legal gate, approval, hold, schedule, se
   posts legal ID --pass|--fail [--note N]   The legal gate: someone other than the author records the verdict
   posts approve|reject ID [--reason R]   Pass or stop a post (agents may approve only when the automation level allows)
   posts due [--json]               Approved posts whose time has come
-  posts run [--dry-run] [--limit N]   Send every due post through its channel's adapter and mark it published
+  posts run [--dry-run] [--limit N]   Send every due post through its channel's adapter and mark it published (exit 1: a send failed; 3: a post is held for a human)
   posts published ID [--link URL]  Record that an approved post went out by hand
 
 Automation level (docs/autonomy.md): who passes each check, from human-in-the-loop to fully agentic
@@ -688,6 +689,9 @@ async function main(argv: string[]) {
       status: { type: 'string' },
       adapter: { type: 'string' },
       'token-env': { type: 'string' },
+      space: { type: 'string' },
+      'site-env': { type: 'string' },
+      'email-env': { type: 'string' },
       tagline: { type: 'string' },
       audience: { type: 'string' },
       voice: { type: 'string' },
@@ -1149,9 +1153,10 @@ async function main(argv: string[]) {
       // Read by path, not from the list: a holder whose claim the list would skip still holds the item.
       let claimedBy: string | undefined;
       try {
-        claimedBy = view.readJson<Claim>(claimPath(id))?.agent;
-      } catch {
-        fail(`the claim on ${id} is unreadable (${claimPath(id)}), so nobody can tell whether you hold it; a human must repair or remove it on the bus`);
+        claimedBy = readClaim(view, id)?.agent;
+      } catch (e) {
+        if (!(e instanceof MalformedRecord)) throw e;
+        fail(`${e.message}. Nobody can tell whether you hold ${id}, so it is not scored`);
       }
       // An identity that declares the human role without being registered as one is treated as an agent.
       const human = isHumanActor(agent, humans);
@@ -1302,6 +1307,7 @@ async function main(argv: string[]) {
     case 'hello': {
       if (!flags.role) fail(`hello requires --role (${ROLES.join(', ')})`);
       const record = hello(repo, flags.role as Role, flags.id, flags.note);
+      if (record.replaced) console.log(`replaced your unreadable presence record ${record.replaced} with a fresh one (nothing marked read yet)`);
       console.log(`hello ${record.id} (${record.role}). Identity saved to .lodestar/agent.json.`);
       console.log('Next: `lodestar inbox`, then `lodestar next`.');
       return;
@@ -1428,8 +1434,8 @@ async function main(argv: string[]) {
       const oppId = positionals[0] ?? fail('release requires an opportunity id');
       // A claim is on an item of this repo. Another project's item is claimed and released on that project's bus.
       if (isQualified(oppId)) fail(`release takes an item of this repo (OPP-NNNN). ${oppId} is an item in another project: release it in that project's checkout`);
-      release(repo, requireAgent(repo), oppId, { force: flags.force });
-      return console.log(`released ${oppId}`);
+      const { malformed } = release(repo, requireAgent(repo), oppId, { force: flags.force });
+      return console.log(malformed ? `released ${oppId}: removed the unreadable claim ${malformed}` : `released ${oppId}`);
     }
 
     case 'post': {
@@ -1450,7 +1456,7 @@ async function main(argv: string[]) {
     case 'inbox': {
       const agent = requireAgent(repo);
       const view = fetchBus(repo);
-      const messages = inbox(view, agent, { unreadOnly: !flags.all });
+      const messages = inbox(view, agent, { unreadOnly: !flags.all, warn: (line) => console.log(`warning: ${line}`) });
       if (!messages.length) console.log(flags.all ? 'No messages.' : 'No unread messages.');
       messages.forEach(printMessage);
       // Only write when there's something to mark: the old cursor stays correct otherwise.
@@ -1509,6 +1515,9 @@ async function main(argv: string[]) {
       for (const c of plan.warn) console.log(`${verb}warn ${c.agent}: claim on ${c.opp} is stale (heartbeat ${ago(c.heartbeatAt)})`);
       for (const r of plan.release) console.log(`${verb}release ${r.claim.opp} from ${r.claim.agent} (warned ${ago(r.warnedAt)})`);
       for (const c of plan.keptForHuman) console.log(`kept ${c.opp} (${c.agent}): it carries a human decision`);
+      // Listed, never acted on: reap writes nothing about a post (docs/publishing.md#the-send-lock).
+      for (const p of plan.heldPosts) console.log(`held post ${oneLine(p.id, 100)} to ${oneLine(p.channel, 100)}: ${oneLine(p.note, 700)}`);
+      if (plan.heldPostsNote) console.log(`note: ${oneLine(plan.heldPostsNote, 300)}`);
       if (plan.archiveHeldBy) console.log(`${verb}archive no message: unreadable message record(s) ${plan.archiveHeldBy.join(', ')} could belong to any conversation; a human repairs or removes them`);
       else console.log(`${verb}archive ${plan.archive.length} old message(s)`);
       if (plan.signalsError) fail(`the signal archive step failed, nothing of it was written; the steps above are done: ${plan.signalsError}`);
@@ -1661,7 +1670,7 @@ async function main(argv: string[]) {
           // It registers builders only: a command meant for CI is no way to put a human or a
           // reviewer on the bus. Those register themselves with `lodestar hello`.
           const me = currentAgent(repo);
-          if (me && me.role !== 'builder' && !view.readJson(agentPath(me.id))) {
+          if (me && me.role !== 'builder' && !readAgent(view, me.id)) {
             fail(`refused: ${me.id} is not registered, and \`incident open\` registers builders only (LODESTAR_ROLE is ${me.role}). Run it as a builder, or register first with \`lodestar hello --role ${me.role} --id ${me.id}\``);
           }
           const { agent, registered } = ensureRegistered(repo, view);
@@ -1829,7 +1838,11 @@ async function main(argv: string[]) {
           const results = await runDue(repo, agent, { config, dryRun: flags['dry-run'], limit, humans: humansOf(fetchBus(repo)) });
           if (!results.length) return console.log('Nothing is due.');
           for (const r of results) console.log(describeResult(r));
-          if (results.some((r) => r.outcome === 'failed')) process.exit(1);
+          const summary = heldSummary(results);
+          if (summary) console.log(summary);
+          // 1: a send failed. 3: nothing failed, but a post is held and a human must settle it.
+          const code = runExitCode(results);
+          if (code) process.exit(code);
           return;
         }
         case 'published': {

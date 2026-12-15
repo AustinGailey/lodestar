@@ -291,7 +291,7 @@ test('reap on a real bus: a dry run and the real run agree when the same run rel
   assert.deepEqual(listClaims(view), []);
   assert.deepEqual(listMessages(view).filter((m) => m.opp === fix).map((m) => m.body.startsWith(REAP_TAG)), [true], 'only the 2-day-old warning is left');
   assert.equal(view.list(ARCHIVE_DIR).length, 2);
-  assert.deepEqual(both(day(33)), { warn: [], release: [], keptForHuman: [], archive: [], signals: [] }, 'and a second run finds nothing');
+  assert.deepEqual(both(day(33)), { warn: [], release: [], keptForHuman: [], heldPosts: [], archive: [], signals: [] }, 'and a second run finds nothing');
 });
 
 test('main: an item is on main by its file name, closedOnMain is unchanged, and an unreadable main is null', () => {
@@ -594,4 +594,60 @@ test('reap --signal-days: a whole number from 30 up, refused before the bus is t
   assert.match(blind.err, /signal records are left alone/);
   assert.doesNotMatch(blind.err + blind.out, /Not A Slug/);
   assert.equal(fetchBus(a!).commit, tip);
+});
+
+test('held posts: reap lists a send lock nobody finished and a send hold, and writes nothing about them', () => {
+  const { clones: [a] } = makeRemote(1);
+  const who = { name: 't', email: 't@example.invalid' };
+  const HOSTILE = 'mallory\n\u001b[31mx\u001b[0m\u202e';
+  const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
+  const record = (id: string, over: Record<string, unknown>) =>
+    JSON.stringify({ id, author: 'herald-a', theater: 'social', channel: 'x', body: 'hi', state: 'approved', queuedAt: hoursAgo(3), decidedBy: 'human', decidedAt: hoursAgo(2), ...over });
+  const files: Record<string, string> = {
+    'posts/old.json': record('old', { channel: `li\n${'c'.repeat(300)}`, sending: { run: 'a1'.repeat(8), by: HOSTILE, at: hoursAgo(5) } }),
+    'posts/fresh.json': record('fresh', { sending: { run: 'a1'.repeat(8), by: 'runner-1', at: new Date(NOW - 60_000).toISOString() } }),
+    'posts/odd.json': record('odd', { sending: 'yes' }),
+    'posts/hold.json': record('hold', { sendHeld: { at: hoursAgo(1), reason: 'no answer' } }),
+    'posts/done.json': record('done', { state: 'published', sending: { run: 'a1'.repeat(8), by: 'r', at: hoursAgo(5) } }),
+  };
+  transact(a!, 'posts', who, () => Object.entries(files).map(([path, content]) => ({ path, content })));
+  const before = fetchBus(a!);
+  const opts = { closed: new Set<string>(), humans: HUMANS, now: () => NOW, skipSignals: true };
+  for (const dryRun of [true, false]) {
+    const plan = reap(a!, reaper, { ...opts, dryRun });
+    assert.deepEqual(plan.heldPosts.map((p) => p.id).sort(), ['hold', 'odd', 'old'], `dry run: ${dryRun}`);
+    assert.equal(plan.heldPostsNote, undefined);
+    assert.match(plan.heldPosts.find((p) => p.id === 'old')!.note, /^held: a run by mallory .* took this post at .* and recorded no result\./);
+    const after = fetchBus(a!);
+    assert.equal(after.commit, before.commit, `no commit for a held post (dry run: ${dryRun})`);
+    for (const [path, content] of Object.entries(files)) assert.equal(after.read(path), content, `${path} is byte for byte as it was`);
+  }
+
+  // A posts folder that cannot be read: an empty list and a note; the claims step is the same.
+  const view = fetchBus(a!);
+  const broken = new Proxy(view, {
+    get(target, prop, receiver) {
+      if (prop === 'list') return (dir: string) => { if (dir === 'posts') throw new Error('cannot list\nsecond line'); return target.list(dir); };
+      const v = Reflect.get(target, prop, receiver);
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  });
+  const blind = reap(a!, reaper, { ...opts, dryRun: true, view: broken });
+  assert.deepEqual(blind.heldPosts, []);
+  assert.equal(blind.heldPostsNote, 'the posts could not be read, so no held post is listed (cannot list)');
+  assert.deepEqual([blind.warn, blind.release, blind.keptForHuman], [[], [], []]);
+
+  // The command line runs on the real clock: a lock taken just now is a run at work, not held.
+  files['posts/fresh.json'] = record('fresh', { sending: { run: 'a1'.repeat(8), by: 'runner-1', at: new Date().toISOString() } });
+  transact(a!, 'fresh', who, () => [{ path: 'posts/fresh.json', content: files['posts/fresh.json']! }]);
+  // The command line: one clean line per held post, the same in a dry run.
+  for (const args of [['reap', '--dry-run'], ['reap']]) {
+    const r = runCli(a!, args);
+    assert.equal(r.code, 0, r.err);
+    const lines = r.out.split('\n').filter((l) => l.startsWith('held post '));
+    assert.equal(lines.length, 3, r.out);
+    for (const line of lines) assert.doesNotMatch(line, CONTROL, line);
+    assert.ok(lines.some((l) => /^held post old to li c{97}: held: a run by mallory .* or reject it and queue it again$/.test(l)), r.out);
+    for (const [path, content] of Object.entries(files)) assert.equal(fetchBus(a!).read(path), content, path);
+  }
 });

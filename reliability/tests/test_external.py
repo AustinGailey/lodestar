@@ -560,12 +560,108 @@ class External(unittest.TestCase):
         self.assertEqual(card(), [("shop", "release")])                        # the still-live failure stays in front of a person
         self.assertFalse(self.locked())
 
-    def test_done_for_a_token_never_seen_without_a_lock_is_as_before(self):
+    def footprint(self):
+        """everything a --done may write: releases rows, the changelog, the Map snapshot (bytes, or None)."""
+        def read(path):
+            try:
+                with open(path, "rb") as f:
+                    return f.read()
+            except FileNotFoundError:
+                return None
+        rows = self.releases() if os.path.exists(os.path.join(self.home, "lodestar.db")) else []
+        return (rows, read(os.path.join(self.home, "changelog", "shop.md")), read(os.path.join(self.home, "map", "shop.json")))
+
+    def needs_you(self):
+        return [(x["app"], x["journey"]) for x in json.loads(self.cli("needs-you", "--json").stdout)["items"]]
+
+    def test_done_without_a_lock_and_an_unseen_token_is_refused(self):
+        self.configure(verify="touch verified", rollback="touch rolledback")
+        before, card = self.footprint(), self.needs_you()
+        for token in ("abc123", "0", "zz-not-hex"):
+            r = self.done(token)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)     # one line
+            self.assertIn("no release in progress for shop", r.stderr)
+            self.assertIn("Nothing was run or recorded", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertEqual(r.stdout, "")                                        # no snapshot line either
+        self.assertEqual(self.footprint(), before)                                # no row, no changelog line, no snapshot
+        self.assertEqual(before, ([], None, None))
+        self.assertFalse(os.path.exists(self.path("verified")))                   # verify never started
+        self.assertFalse(os.path.exists(self.path("rolledback")))
+        self.assertFalse(self.locked())
+        self.assertEqual(self.needs_you(), card)
+
+    def test_done_without_a_lock_after_a_release_is_refused_and_changes_nothing(self):
+        self.configure(verify="echo ran >> verified")
+        token, _ = self.go()
+        self.assertEqual(self.done(token).returncode, 0)
+        before = self.footprint()
+        self.assertEqual([v for v, _ in before[0]], ["published"])
+        r = self.done(token[::-1] + "f")                                          # a typo of the token just used
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no release in progress for shop", r.stderr)
+        self.assertEqual(self.footprint(), before)                                # byte-identical
+        with open(self.path("verified")) as f:
+            self.assertEqual(f.read().split(), ["ran"])                           # verify ran once, for the real --done
+
+    def test_done_with_another_apps_token_and_no_lock_is_refused(self):
+        os.makedirs(os.path.join(self.apps, "cafe"))
+        with open(os.path.join(self.apps, "cafe", "app.json"), "w") as f:
+            json.dump({"name": "Cafe", "source": self.src, "adapter": None, "release": {"critical": ["j.checkout"]}}, f)
+        with open(os.path.join(self.apps, "cafe", "registry.json"), "w") as f:
+            json.dump(dict(REG, app="cafe"), f)
         self.configure(verify="touch verified")
-        r = self.done("abc123")
+        r = self.cli("release", "cafe", "--who", "ci", "--note", "n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.releases(), [("published", {"token": "abc123"})])
-        self.assertFalse(os.path.exists(self.path("verified")))               # nothing is run
+        token = r.stdout.strip().splitlines()[-1].split()[1]
+        cafe_lock = os.path.join(self.home, "locks", "cafe.lock")
+        with open(cafe_lock) as f:
+            held = f.read()
+        before = self.footprint()
+        r = self.done(token)                                                      # cafe's GO token, used on shop
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no release in progress for shop", r.stderr)
+        self.assertEqual(self.footprint(), before)
+        self.assertFalse(os.path.exists(self.path("verified")))
+        with open(cafe_lock) as f:
+            self.assertEqual(f.read(), held)                                      # cafe's lane is untouched
+        r = self.cli("release", "cafe", "--who", "ci", "--done", token, "--version", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)                    # and still finishes normally
+
+    def test_done_or_abort_without_a_token_is_a_usage_error(self):
+        self.configure(verify="touch verified", rollback="touch rolledback")
+        for held in (False, True):
+            if held:
+                token, _ = self.go()
+                with open(os.path.join(self.home, "locks", "shop.lock")) as f:
+                    lock = f.read()
+            before = self.footprint()
+            for args, flag in ((["--done"], "--done"), (["--done", "--version", "1"], "--done"), (["--done", ""], "--done"),
+                               (["--abort"], "--abort"), (["--abort", "--note", "x"], "--abort"), (["--abort", ""], "--abort")):
+                r = self.cli("release", "shop", "--who", "ci", *args)
+                self.assertEqual(r.returncode, 1, (args, r.stdout + r.stderr))
+                self.assertEqual(r.stderr.strip(), "release: %s needs a token (nothing was published)" % flag)
+                self.assertEqual(r.stdout, "")
+                self.assertEqual(self.footprint(), before)
+                self.assertEqual(self.locked(), held)
+                if held:
+                    with open(os.path.join(self.home, "locks", "shop.lock")) as f:
+                        self.assertEqual(f.read(), lock)                          # a held GO lock is kept as it was
+            self.assertFalse(os.path.exists(self.path("verified")))
+            self.assertFalse(os.path.exists(self.path("rolledback")))
+        self.assertEqual(self.done(token).returncode, 0)                          # the real token still finishes
+
+    def test_gate_release_rejects_a_token_that_is_not_a_non_empty_string(self):
+        self.configure(verify="touch verified")
+        for kw in ("done", "abort"):
+            for bad in ("True", "''", "1"):
+                r = self.py("from lodestar import gate\ngate.release('shop', 'ci', '', %s=%s)" % (kw, bad))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("release: --%s needs a token (nothing was published)" % kw, r.stderr)
+        self.assertEqual(self.footprint(), ([], None, None))
+        self.assertFalse(self.locked())
+        self.assertFalse(os.path.exists(self.path("verified")))
 
     def test_done_needs_the_app_to_load(self):
         self.configure(verify="touch verified")

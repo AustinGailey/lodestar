@@ -16,7 +16,7 @@ repo is public, and a company's documents hold private names.
 - **One interface, Notion first.** `DocsSource` (`listDocs`, `getDoc`) returns tool-neutral
   documents. Notion is the first source: one token type and one base URL, and the API returns a
   page as markdown, so no format converter is needed. Confluence is a second implementation
-  (OPP-0076).
+  (OPP-0076, [decision 0030](0030-confluence-docs-source.md)).
 - **Read-only is enforced, not promised.** The Notion source can send three requests (method,
   fixed origin, path pattern; POST only for search). Anything else throws before a request is
   sent. Redirects are refused, so the token never leaves the origin. No SDK dependency: plain

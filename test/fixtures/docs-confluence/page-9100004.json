@@ -1,0 +1,31 @@
+{
+  "id": "9100004",
+  "status": "current",
+  "title": "In a folder ZEBRA-MARKER-7731",
+  "spaceId": "7731001",
+  "parentId": "9100099",
+  "parentType": "folder",
+  "position": 0,
+  "authorId": "invented-author",
+  "ownerId": "invented-author",
+  "createdAt": "2025-01-01T00:00:00.000Z",
+  "version": {
+    "createdAt": "2026-11-04T10:00:00.000Z",
+    "message": "",
+    "number": 5,
+    "minorEdit": false,
+    "authorId": "invented-author"
+  },
+  "body": {
+    "storage": {
+      "representation": "storage",
+      "value": "<p>Under a folder ZEBRA-MARKER-7731.</p>"
+    }
+  },
+  "_links": {
+    "webui": "/spaces/ZEBRAMARKER7731/pages/9100004/ZEBRA-MARKER-7731",
+    "editui": "/pages/resumedraft.action?draftId=9100004",
+    "tinyui": "/x/AbCd",
+    "base": "https://zebra-marker-7731.atlassian.net/wiki"
+  }
+}

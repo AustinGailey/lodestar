@@ -5,9 +5,9 @@ import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { git } from '../git.ts';
 import { fetchBus, type BusView } from '../bus/bus.ts';
-import { humansOf, type Agent, type AgentRecord } from '../bus/agents.ts';
-import { unreadableClaims, type Claim } from '../bus/claims.ts';
-import { parseMessage, type Message } from '../bus/messages.ts';
+import { humansOf, listAgents, type Agent } from '../bus/agents.ts';
+import { listClaims, unreadableClaims } from '../bus/claims.ts';
+import { listMessages } from '../bus/messages.ts';
 import { listEvents } from '../bus/events.ts';
 import { listIncidents } from '../bus/incidents.ts';
 import { listSpend, type SpendRecord } from '../bus/spend.ts';
@@ -39,36 +39,14 @@ export function githubSlug(repo: string): string | null {
 }
 
 /**
- * Read every file under `dir`, keeping the records `ok` accepts. A file that doesn't parse or has
- * the wrong shape is skipped with a warning: one hand-edited bus file must not blind the Observatory.
+ * Read a bus directory with its list function (the one shape check per record kind, in
+ * src/bus/malformed.ts). A file that doesn't parse or has the wrong shape is skipped with a
+ * warning: one hand-edited bus file must not blind the Observatory.
  */
-function tolerant<T>(view: BusView, dir: string, parse: (path: string, text: string) => T, ok: (x: T) => boolean, warnings: string[], badPaths?: string[]): T[] {
-  const out: T[] = [];
-  let bad = 0;
-  for (const path of view.list(dir)) {
-    try {
-      const x = parse(path, view.read(path) ?? '');
-      if (x && ok(x)) out.push(x);
-      else {
-        bad++;
-        badPaths?.push(path);
-      }
-    } catch {
-      bad++;
-      badPaths?.push(path);
-    }
-  }
-  if (bad) warnings.push(`${bad} malformed record(s) under ${dir}/ skipped`);
+function tolerant<T>(dir: string, list: (skipped: Skipped[]) => T[], warnings: string[], skipped: Skipped[] = []): T[] {
+  const out = list(skipped);
+  if (skipped.length) warnings.push(`${skipped.length} malformed record(s) under ${dir}/ skipped`);
   return out;
-}
-
-const json = <T>(_: string, text: string) => JSON.parse(text) as T;
-const str = (x: unknown) => typeof x === 'string';
-
-function safeMessages(view: BusView, warnings: string[]): Message[] {
-  return tolerant(view, 'messages', parseMessage, (m) => str(m.from) && str(m.at) && str(m.body) && str(m.kind) && Array.isArray(m.to) && m.to.every(str), warnings).sort(
-    (a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id),
-  );
 }
 
 /** Head commit of every refs/pull/N/head on the remote, in one call. */
@@ -250,7 +228,7 @@ export async function readLive(repo: string, me: Agent | null, { reliability = t
     }
   }
   const now = Date.now();
-  const badClaims: string[] = [];
+  const badClaims: Skipped[] = [];
   const done = new Set(opportunities.filter((o) => o.status === 'done' || o.status === 'rejected').map((o) => o.id));
   return {
     mode: 'live',
@@ -261,10 +239,10 @@ export async function readLive(repo: string, me: Agent | null, { reliability = t
     now,
     me,
     opportunities,
-    agents: view ? tolerant(view, 'agents', json<AgentRecord>, (a) => str(a.id) && str(a.role) && str(a.lastSeenAt), warnings) : [],
-    claims: view ? tolerant(view, 'claims', json<Claim>, (c) => str(c.opp) && str(c.agent) && str(c.heartbeatAt) && str(c.claimedAt), warnings, badClaims) : [],
-    unreadableClaims: unreadableClaims(badClaims.map((path) => ({ path, why: '' }))),
-    messages: view ? safeMessages(view, warnings) : [],
+    agents: view ? tolerant('agents', (skipped) => listAgents(view, skipped), warnings) : [],
+    claims: view ? tolerant('claims', (skipped) => listClaims(view, skipped), warnings, badClaims) : [],
+    unreadableClaims: unreadableClaims(badClaims),
+    messages: view ? tolerant('messages', (skipped) => listMessages(view, skipped), warnings) : [],
     events: view ? listEvents(view) : [],
     incidents: view ? listIncidents(view) : [],
     spend: view ? spendRecords(view, warnings) : [],

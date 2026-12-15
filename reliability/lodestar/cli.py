@@ -189,6 +189,10 @@ def main(a=None):
             if k in rest and text(k) is None:
                 print("release: %s needs a value (nothing was published)" % k, file=sys.stderr)
                 return 1
+        for k in ("--done", "--abort"):   # a finish needs the GO token: no value (or an empty one) is a mistake (0041)
+            if k in rest and not text(k):
+                print("release: %s needs a token (nothing was published)" % k, file=sys.stderr)
+                return 1
         try:
             attempts, wait = int(text("--verify-attempts") or 1), float(text("--verify-wait") or 10)
         except ValueError:

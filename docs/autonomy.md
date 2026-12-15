@@ -100,8 +100,8 @@ npx lodestar autonomy set full --check merge=hold,publish=hold --hold-hours merg
 `set` records an override on the bus (`autonomy/` records). The newest one written by a human
 identity wins over the file until the next one. Records from any other identity are ignored.
 
-The same can be done in the dashboard: the [Course panel](course-panel.md) sets the level, the
-per-check modes and the hold windows, and writes the same records.
+The same can be done in the [Observatory](observatory.md): the [Course panel](course-panel.md)
+sets the level, the per-check modes and the hold windows, and writes the same records.
 
 ## The heading
 
@@ -146,7 +146,7 @@ from and when it was set, what shipped in the period on and off it, and what it 
 the function `lodestar next` uses). `--json` carries the same under `course`. With no heading it is
 one line saying so and how to set one.
 
-The [Course panel](course-panel.md) in the dashboard edits the heading too, with a live preview of
+The [Course panel](course-panel.md) in the Observatory edits the heading too, with a live preview of
 what agents would pick next.
 
 ## Spend and the weekly cap

@@ -20,7 +20,7 @@ import { oneLine } from '../matrix/pi.ts';
 import { adapterFor, type PublishConfig } from './config.ts';
 import type { PostingAdapter } from '../channels/types.ts';
 import { dryRunAdapter, isUncertain, loadAdapter, SAFE_ID, UNCERTAIN_PREFIX } from './adapters.ts';
-import { duePosts, legalCleared, lockNote, scheduleProblem, sendVerdict, stuckPosts } from './rules.ts';
+import { duePosts, heldNote, legalCleared, lockNote, lockView, scheduleProblem, sendVerdict, stuckPosts } from './rules.ts';
 
 export type RunOutcome = 'published' | 'dry-run' | 'blocked' | 'failed';
 
@@ -31,7 +31,16 @@ export interface RunResult {
   adapter?: string;
   url?: string;
   detail?: string;
+  /**
+   * Set on a blocked post that a human must settle: a send lock older than the fresh window (or
+   * unreadable), or a send hold. Never on a fresh lock. `posts run` exits 3 on it; decided by this
+   * field, never by the words in `detail`.
+   */
+  held?: true;
 }
+
+/** Is this lock one a human settles (old or unreadable), as opposed to a run at work? */
+const heldLock = (post: { sending?: unknown }, now: number) => lockView(post, now)?.fresh === false;
 
 export interface RunOptions {
   config: PublishConfig;
@@ -50,7 +59,6 @@ const sentMarker = (repo: string, id: string) => join(repo, '.lodestar', 'sent',
 /** A local note that a send may have gone out: the post is not sent again from here until a human settles it. */
 const heldMarker = (repo: string, id: string) => join(repo, '.lodestar', 'held', `${id}.json`);
 
-const heldDetail = (id: string, since: string) => `held: an earlier send may have gone out (${since}). Check the channel, then record it with ${publishedCommand(id)}, or reject it and queue it again`;
 
 export async function runDue(repo: string, agent: Agent, opts: RunOptions): Promise<RunResult[]> {
   const now = opts.now ?? Date.now();
@@ -92,7 +100,7 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
           // A dry run writes nothing to the bus, but it says what a real run would: a taken post is blocked.
           const taken = lockNote(post, now);
           if (taken) {
-            out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: taken });
+            out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: taken, ...(heldLock(post, now) ? { held: true as const } : {}) });
             continue;
           }
           await adapter.publish(post, { env, repo });
@@ -108,7 +116,7 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
       // hold is on the bus record and in a local marker, in case the bus could not be reached then.
       const heldAt = listed.sendHeld ? String(listed.sendHeld.at ?? 'time not recorded') : (existsSync(heldMarker(repo, listed.id)) ? 'recorded on this machine only' : undefined);
       if (heldAt) {
-        out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: heldDetail(listed.id, heldAt) });
+        out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: heldNote(listed.id, heldAt), held: true });
         continue;
       }
     } catch (e) {
@@ -133,7 +141,7 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
     } catch (e) {
       // No take, no send: whatever went wrong, the adapter is not called.
       if (e instanceof SendLocked) {
-        out.push({ ...base, outcome: 'blocked', adapter: via, detail: lockNote(e.existing, now) ?? 'another run took it' });
+        out.push({ ...base, outcome: 'blocked', adapter: via, detail: lockNote(e.existing, now) ?? 'another run took it', ...(heldLock(e.existing, now) ? { held: true as const } : {}) });
       } else if (e instanceof BusConflict) {
         out.push({ ...base, outcome: 'blocked', adapter: via, detail: e.message });
       } else {
@@ -244,4 +252,23 @@ export function describeResult(r: RunResult): string {
     case 'failed':
       return `failed    ${id} to ${channel}${via}: ${detail}`;
   }
+}
+
+/** Where the docs say how a human settles a held post. */
+export const HELD_DOCS = 'docs/publishing.md#the-send-lock';
+
+/**
+ * The exit code of `posts run`: 1 when anything failed, 3 when nothing failed but at least one
+ * post is held and needs a human (`held`), 0 otherwise. A fresh lock and every other blocked post
+ * keep 0. Exit 3 sends nothing and frees nothing: it only makes a held post visible to a scheduler.
+ */
+export function runExitCode(results: RunResult[]): 0 | 1 | 3 {
+  if (results.some((r) => r.outcome === 'failed')) return 1;
+  return results.some((r) => r.held) ? 3 : 0;
+}
+
+/** The summary line under the results when posts are held, or undefined when none is. */
+export function heldSummary(results: RunResult[]): string | undefined {
+  const n = results.filter((r) => r.held).length;
+  return n ? `${n} post(s) held: a human settles each (${HELD_DOCS})` : undefined;
 }

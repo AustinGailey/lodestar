@@ -385,15 +385,16 @@ test('score: the holder of a claim the list skipped is still seen as holding the
   writeFileSync(join(a!, 'matrix', 'opportunities', 'OPP-0001.yaml'), OPP_YAML.replace('status: selected', 'status: candidate'));
   writeFileSync(join(a!, 'proposal.yaml'), '{}');
   const score = () => run(a!, AS_ALICE, 'score', 'OPP-0001', '--from', 'proposal.yaml');
-  // alice holds it, in a record without heartbeatAt.
+  // alice holds it, in a record without heartbeatAt: the claim read by path has the list's shape
+  // check (OPP-0088), so it refuses naming the file rather than trusting the damaged record's holder.
   plant(a!, { 'claims/OPP-0001.json': JSON.stringify({ opp: 'OPP-0001', agent: 'builder-a', branch: 'b', claimedAt: '2026-01-01T00:00:00Z' }) });
   let r = score();
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /you hold the claim on OPP-0001/);
+  assert.match(r.stderr, /malformed bus record claims\/OPP-0001\.json: "heartbeatAt" is missing.*Nobody can tell whether you hold OPP-0001/);
   plant(a!, { 'claims/OPP-0001.json': '{ "opp": "OPP-0001", "agent": "builder-a"' });
   r = score();
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /the claim on OPP-0001 is unreadable/);
+  assert.match(r.stderr, /malformed bus record claims\/OPP-0001\.json: .*Nobody can tell whether you hold OPP-0001/);
 });
 
 test('branches prune deletes nothing while a claim is unreadable; inbox --mark-read does not move past a skipped message', () => {
