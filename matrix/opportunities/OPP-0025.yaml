@@ -11,7 +11,14 @@ source:
   - review:bootstrap-7b764ba
 depends_on: []
 agent_mode: autonomous
-acceptance: []
+acceptance:
+  - listClaims, listAgents, listMessages and listReviews skip a file that does
+    not parse or has the wrong shape instead of throwing
+  - every CLI command that skipped a record names it on stderr
+  - "`lodestar validate --bus` fails and lists every malformed record"
+  - an unreadable review verdict that could be on the current head never lets
+    the gate report success
+  - tests break one file per record kind
 scores:
   value: 5
   time_criticality: 3
