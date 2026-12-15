@@ -10,8 +10,9 @@ summary: "Nine open items scored before the rationale rule (OPP-0008) lacked a
   OPP-0020 and OPP-0019 now have all five reasons and are off the list (the
   human approved OPP-0020's time_criticality of 3 and kept OPP-0019's scores
   on 2026-12-15). Only OPP-0016 remains; its holder is building it, and it
-  leaves the list when its own done PR lands. Then the list file is deleted
-  and this item is done."
+  leaves the list when its own done PR lands. Then the list file and the
+  code that reads it (rationale.ts, load.ts, cli.ts, their tests and the
+  note in matrix/README.md) are deleted, and this item is done."
 source:
   - OPP-0008
 depends_on:

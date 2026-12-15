@@ -23,12 +23,11 @@ acceptance:
   - inventories a sandbox account read-only
   - maps resources to Terraform state where present
 rationale:
-  time_criticality: "Nothing can start this milestone: the human's 2026-10-03
-    decision puts all infrastructure work behind a robust project plan, and
-    the chain OPP-0029, OPP-0030, OPP-0019 is still unbuilt, the first two
-    unscored; the Existing Systems report waits on it, so 3 and not 2. The
-    human approved 3 (down from 5, set before that decision) in the project
-    chat on 2026-12-15. Confidence medium. Evidence:
+  time_criticality: "Work on it cannot start this milestone: the human's
+    2026-10-03 decision puts all infrastructure work behind a robust project
+    plan, and the chain OPP-0029, OPP-0030, OPP-0019 is still unbuilt, the
+    first two unscored; the Existing Systems report waits on it, so 3 and not
+    2. The human approved 3 in the project chat on 2026-12-15. Confidence medium. Evidence:
     docs/decisions/0004-vcs-connector-oracle-and-infrastructure.md, OPP-0029,
     OPP-0030, OPP-0019, OPP-0022."
   value: "The second Discovery feed after version control and the one that
