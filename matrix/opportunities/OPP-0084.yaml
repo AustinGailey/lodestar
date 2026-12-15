@@ -62,4 +62,5 @@ rationale:
 actuals:
   effort: 3
   completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/30
   notes: "Fitting loop holds an item whose blockers are all local scored or selected items and places it right after the last one is taken (cascade), with `after`; checkPis checks `after` order; pi select refuses to keep a dependent while leaving out its blocker unless the blocker is done or selected by now. Decision 0029, one-line pointer in 0022. A golden file rendered by main's code holds that a proposal with no chain keeps its bytes. Plan approved with six conditions; all met in the PR."
