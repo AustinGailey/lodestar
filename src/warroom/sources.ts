@@ -18,6 +18,7 @@ import { loadSignalsConfig, NO_SIGNALS } from '../signals/config.ts';
 import { assessSignals, listSignals } from '../signals/signals.ts';
 import { loadMatrix } from '../matrix/load.ts';
 import { listReviews, readRequest } from '../review/review.ts';
+import type { Skipped } from '../bus/malformed.ts';
 import { openPulls } from '../review/github.ts';
 import { loadPortfolio, loadProjectConfig } from './project.ts';
 import type { AppStatus, PrState, WarInput } from './types.ts';
@@ -98,10 +99,15 @@ async function readPrs(repo: string, view: BusView, doneOpps: Set<string>, warni
   const out: PrState[] = [];
   for (const pr of numbers.sort((a, b) => a - b)) {
     try {
-      const request = readRequest(view, pr);
-      if (!request) continue;
+      const bad: Skipped[] = [];
+      const request = readRequest(view, pr, bad);
+      if (!request) {
+        if (bad.length) warnings.push(`review records for PR #${pr} are malformed; skipped`);
+        continue;
+      }
       if (open ? !open.has(pr) : request.opp && doneOpps.has(request.opp)) continue;
-      const reviews = listReviews(view, pr).filter((r) => r && str(r.sha) && str(r.reviewer) && str(r.verdict) && str(r.at));
+      const reviews = listReviews(view, pr, bad);
+      if (bad.length) warnings.push(`review records for PR #${pr} are malformed; skipped`);
       out.push({ request, reviews, head: heads.get(pr) ?? null });
     } catch {
       warnings.push(`review records for PR #${pr} are malformed; skipped`);

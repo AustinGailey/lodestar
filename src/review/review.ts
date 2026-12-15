@@ -9,6 +9,7 @@ import { BusConflict, transact, type BusView } from '../bus/bus.ts';
 import { identityOf, type Agent } from '../bus/agents.ts';
 import { post } from '../bus/messages.ts';
 import { claimPath, type Claim } from '../bus/claims.ts';
+import { missingString, parseJson, readRecords, type Skipped } from '../bus/malformed.ts';
 
 export const VERDICTS = ['approve', 'request-changes', 'comment'] as const;
 export type Verdict = (typeof VERDICTS)[number];
@@ -48,16 +49,58 @@ export function prHead(repo: string, pr: number): string {
   return sha;
 }
 
-export function readRequest(view: BusView, pr: number): ReviewRequest | null {
-  return view.readJson<ReviewRequest>(requestPath(pr));
+/** The PR's review request; a malformed one is skipped and reported, and reads as no request. */
+export function readRequest(view: BusView, pr: number, skipped?: Skipped[]): ReviewRequest | null {
+  return readRecords<ReviewRequest>(view, [requestPath(pr)], parseJson, (r) => missingString(r, ['author', 'branch', 'at']), skipped)[0] ?? null;
 }
 
-export function listReviews(view: BusView, pr: number): Review[] {
-  return view
-    .list(dir(pr))
-    .filter((p) => !p.endsWith('/request.json'))
-    .map((p) => view.readJson<Review>(p)!)
-    .sort((a, b) => a.at.localeCompare(b.at));
+/** Every readable verdict on the PR, oldest first; a malformed file is skipped and reported. */
+export function listReviews(view: BusView, pr: number, skipped?: Skipped[]): Review[] {
+  return readRecords<Review>(
+    view,
+    view.list(dir(pr)).filter((p) => !p.endsWith('/request.json')),
+    parseJson,
+    (r) => missingString(r, ['sha', 'reviewer', 'at']) ?? (VERDICTS.includes(r.verdict) ? null : '"verdict" is not a known verdict'),
+    skipped,
+  ).sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/**
+ * Could the skipped review file at `path` be a verdict on `sha`? Review files are named
+ * `<stamp>-<agent>-<first 12 of the sha>.json`, so one that names another commit cannot; a name
+ * that does not follow the pattern is treated as if it could.
+ */
+function mayJudge(path: string, sha: string): boolean {
+  const named = /-([0-9a-f]{12})\.json$/.exec(path)?.[1];
+  return named === undefined || sha.startsWith(named);
+}
+
+export interface PrGate {
+  request: ReviewRequest | null;
+  reviews: Review[];
+  gate: Gate;
+  /** Review records of this PR that could not be read. */
+  skipped: Skipped[];
+}
+
+/**
+ * The gate for one PR at `sha`, read from the bus. Malformed records elsewhere on the bus no longer
+ * stop it, but an unreadable verdict on this very head might be a `request-changes`, so it never
+ * lets the gate say success: the gate stays pending until that file is repaired or removed, or a
+ * new push makes it outdated.
+ */
+export function gateOf(view: BusView, pr: number, sha: string): PrGate {
+  const skipped: Skipped[] = [];
+  const request = readRequest(view, pr, skipped);
+  const reviews = listReviews(view, pr, skipped);
+  let gate = evaluate(request, reviews, sha, authorsOf(view, request));
+  const unread = skipped.filter((s) => !s.path.endsWith('/request.json') && mayJudge(s.path, sha));
+  if (gate.state === 'success' && unread.length) {
+    gate = { state: 'pending', description: `${unread.length} unreadable review record(s) on ${sha.slice(0, 7)}: ${unread.map((s) => s.path).join(', ')}` };
+  } else if (!request && skipped.some((s) => s.path.endsWith('/request.json'))) {
+    gate = { state: 'pending', description: `The review request is unreadable (${requestPath(pr)}); re-run lodestar review request` };
+  }
+  return { request, reviews, gate, skipped };
 }
 
 /**

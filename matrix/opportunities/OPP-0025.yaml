@@ -2,7 +2,7 @@ id: OPP-0025
 title: Bus tolerates malformed records
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: One malformed JSON or message file on the bus currently throws in
   listClaims, listMessages and listReviews for every agent. Skip and report bad
   records instead of failing, and have validate-style tooling flag them. Found
@@ -38,3 +38,8 @@ rationale:
     with a broken file per kind; more than the 2 of a single-module fix.
     Confidence medium. Evidence: src/bus/claims.ts, src/bus/agents.ts,
     src/bus/messages.ts, src/review/review.ts, OPP-0006."
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: PENDING
+  notes: "listClaims, listAgents, listMessages, listReviews and readRequest skip a file that does not parse or has the wrong shape (src/bus/malformed.ts) and take an optional collector. The CLI names each skipped record once on stderr when it exits; `lodestar validate --bus` reads the whole bus and fails with the list, plain validate stays offline. The gate goes through gateOf: an unreadable verdict that could be on the current head keeps it PENDING, since it might be a request-changes. Single-record reads by path still throw (OPP-0088). No decision record: the behaviour is written up in docs/collaboration.md. Effort as scored."

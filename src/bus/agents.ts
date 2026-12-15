@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { transact, type BusView, type Identity } from './bus.ts';
+import { missingString, parseJson, readRecords, type Skipped } from './malformed.ts';
 
 export const ROLES = ['buddy', 'builder', 'reviewer', 'human'] as const;
 export type Role = (typeof ROLES)[number];
@@ -105,9 +106,13 @@ export function ensureRegistered(repo: string, view: BusView | null): { agent: A
   return { agent: existing, registered: true };
 }
 
-export function listAgents(view: BusView): AgentRecord[] {
-  return view
-    .list('agents')
-    .map((p) => view.readJson<AgentRecord>(p))
-    .filter((a): a is AgentRecord => a !== null);
+/** Every readable presence record; a malformed file is skipped and reported (src/bus/malformed.ts). */
+export function listAgents(view: BusView, skipped?: Skipped[]): AgentRecord[] {
+  return readRecords<AgentRecord>(
+    view,
+    view.list('agents'),
+    parseJson,
+    (a) => missingString(a, ['id', 'startedAt', 'lastSeenAt']) ?? (ROLES.includes(a.role) ? null : '"role" is not a known role'),
+    skipped,
+  );
 }

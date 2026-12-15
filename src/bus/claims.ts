@@ -1,5 +1,6 @@
 import { transact, BusConflict, type BusView } from './bus.ts';
 import { identityOf, type Agent } from './agents.ts';
+import { missingString, parseJson, readRecords, type Skipped } from './malformed.ts';
 
 export const CLAIM_TTL_HOURS = Number(process.env.LODESTAR_CLAIM_TTL_HOURS ?? 24);
 
@@ -25,11 +26,14 @@ export function isStale(claim: Claim, now = Date.now()): boolean {
   return now - Date.parse(claim.heartbeatAt) > CLAIM_TTL_HOURS * 3600_000;
 }
 
-export function listClaims(view: BusView): Claim[] {
-  return view
-    .list('claims')
-    .map((p) => view.readJson<Claim>(p))
-    .filter((c): c is Claim => c !== null);
+const CLAIM_FIELDS = ['opp', 'agent', 'branch', 'claimedAt', 'heartbeatAt'] as const;
+
+/**
+ * Every readable claim. A malformed file is skipped and reported (src/bus/malformed.ts), never
+ * thrown: the item then shows as unclaimed here, while `claim` on it still fails on the bad file.
+ */
+export function listClaims(view: BusView, skipped?: Skipped[]): Claim[] {
+  return readRecords<Claim>(view, view.list('claims'), parseJson, (c) => missingString(c, CLAIM_FIELDS), skipped);
 }
 
 export function branchFor(opp: string, title: string): string {

@@ -33,7 +33,9 @@ import { HistoryError, SPRINT_DIR, SPRINT_ID, buildBurndown, checkSprints, loadS
 import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, statusOnMain } from './matrix/durable.ts';
-import { authorsOf, evaluate, listReviews, prHead, readRequest, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
+import { gateOf, prHead, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
+import { skippedRecords } from './bus/malformed.ts';
+import { checkBus } from './bus/check.ts';
 import { openPulls, setStatus } from './review/github.ts';
 import { githubIssues } from './sync/github-issues.ts';
 import { applySync, duplicates, planSync } from './sync/tracker.ts';
@@ -66,7 +68,9 @@ import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeV
 const HELP = `lodestar — Opportunity Matrix + agent coordination
 
 Matrix (reads matrix/opportunities on your current checkout)
-  validate                         Schema + dependency checks (CI runs this)
+  validate [--bus]                 Schema + dependency checks (CI runs this). --bus: also fail on malformed
+                                   claims, presence, messages and review records on the bus. Other commands
+                                   skip such a record and name it in a warning on stderr
   rank [--all]                     Open opportunities by WSJF, with readiness and claims
                                    A dependency on another project's item (\`project/OPP-0001\`, docs/portfolio.md) is
                                    looked up through the portfolio index: --index FILE, else ${INDEX_ENV}, else
@@ -305,9 +309,7 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const sha = prHead(repo, pr);
       if (flags.sha && flags.sha !== sha) fail(`PR #${pr} head is ${sha.slice(0, 7)}, not ${String(flags.sha).slice(0, 7)}: the gate only judges the current head`);
       const view = fetchBus(repo);
-      const reviews = listReviews(view, pr);
-      const request = readRequest(view, pr);
-      const gate = evaluate(request, reviews, sha, authorsOf(view, request));
+      const { reviews, gate } = gateOf(view, pr, sha);
       for (const r of reviews) {
         console.log(`  ${r.at}  ${r.reviewer.padEnd(16)} ${r.verdict.padEnd(16)} @ ${r.sha.slice(0, 7)}${r.sha === sha ? '' : ' (outdated)'}`);
       }
@@ -320,8 +322,7 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const slug = process.env.GITHUB_REPOSITORY ?? fail('GITHUB_REPOSITORY is required');
       const view = fetchBus(repo);
       for (const p of await openPulls(token, slug)) {
-        const request = readRequest(view, p.number);
-        const gate = evaluate(request, listReviews(view, p.number), p.sha, authorsOf(view, request));
+        const { gate } = gateOf(view, p.number, p.sha);
         await setStatus(token, slug, p.sha, gate, `https://github.com/${slug}/tree/${BUS_BRANCH}/reviews/pr-${p.number}`);
         console.log(`#${p.number} @ ${p.sha.slice(0, 7)}: ${gate.state} (${gate.description})`);
       }
@@ -426,9 +427,9 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
           const pr = Number(flags.pr);
           if (!Number.isInteger(pr)) fail('autonomy check merge needs --pr');
           const sha = prHead(repo, pr);
-          const request = readRequest(view, pr);
-          const reviews = listReviews(view, pr).filter((r) => r.sha === sha && r.verdict !== 'comment');
-          const gate = evaluate(request, listReviews(view, pr), sha, authorsOf(view, request));
+          const judged = gateOf(view, pr, sha);
+          const { request, gate } = judged;
+          const reviews = judged.reviews.filter((r) => r.sha === sha && r.verdict !== 'comment');
           // Each human's newest verdict on this head counts; a later approval lifts their own objection.
           const humanLatest = new Map(reviews.filter((r) => humans.has(r.reviewer)).map((r) => [r.reviewer, r.verdict]));
           v = mergeVerdict(policy, {
@@ -753,8 +754,15 @@ async function main(argv: string[]) {
           errors.push((e as Error).message);
         }
       }
+      // --bus: also read the coordination branch (needs the remote, so CI's plain `validate` stays offline).
+      let busLine = '';
+      if (flags.bus) {
+        const bad = checkBus(fetchBus(repo));
+        for (const s of bad) errors.push(`bus: ${s.path} is malformed (${s.why})`);
+        if (!bad.length) busLine = '; no malformed bus records';
+      }
       if (errors.length) fail(`${errors.length} problem(s):\n  ${errors.join('\n  ')}`);
-      return console.log(`ok: ${opportunities.length} opportunities valid`);
+      return console.log(`ok: ${opportunities.length} opportunities valid${busLine}`);
     }
 
     case 'due': {
@@ -1773,6 +1781,15 @@ async function main(argv: string[]) {
       fail(`unknown command "${command}"\n\n${HELP}`);
   }
 }
+
+// Bus records the list functions skipped (src/bus/malformed.ts). On exit, so that it is said however
+// the command ends; `validate --bus` reports them as its own errors.
+process.on('exit', () => {
+  const skipped = skippedRecords();
+  if (!skipped.length || (process.argv[2] === 'validate' && process.argv.includes('--bus'))) return;
+  for (const s of skipped) process.stderr.write(`warning: skipped malformed bus record ${s.path} (${s.why})\n`);
+  process.stderr.write('  repair or remove it on the bus; `lodestar validate --bus` lists every one\n');
+});
 
 try {
   await main(process.argv.slice(2));

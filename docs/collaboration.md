@@ -110,3 +110,23 @@ human identity holds are left alone. Messages older
 than `--archive-days` (default 30) move to `archive/messages/` when their whole conversation is
 about items closed on `main`, or no item, and no ask to a human is still open. `--dry-run`
 prints what it would do and changes nothing.
+
+### Malformed records
+
+Only the CLI writes to the bus, but a hand edit or a bad merge can leave a file that does not parse
+or has the wrong shape. The list functions for claims, presence, messages and review records
+(`src/bus/malformed.ts`) skip such a file instead of throwing, so one bad record no longer stops
+`status`, `next`, `inbox` or the review gate for everyone. Every command that skipped one says so on
+stderr (`warning: skipped malformed bus record <path> (<why>)`), and `lodestar validate --bus` reads
+the whole bus and fails with the list. Plain `validate` stays offline.
+
+Skipping is not always harmless, so two cases stay closed:
+
+- A review record that cannot be read might be a `request-changes`. If it could be a verdict on the
+  PR's current head (its file name carries that commit, or no commit at all), the gate stays
+  `PENDING` and names the file until it is repaired or removed, or a new push makes it outdated. An
+  unreadable `request.json` reads as "no review requested".
+- A skipped claim shows its item as unclaimed in lists, but `claim` on that item still fails on the
+  bad file rather than taking it over.
+
+Repair is by a human or an agent the human asks: fix or delete the named file on `lodestar-bus`.
