@@ -3,7 +3,7 @@ title: Agent runtime harness (Claude Agent SDK + MCP)
 type: build
 pillar: agility-accessibility
 milestone: P0
-status: scored
+status: done
 summary: "Shared runtime for the Buddies: skills are MCP tools plus a manifest, so the Skill Catalog
   is real and portable."
 source:
@@ -20,3 +20,12 @@ agent_mode: agent+review
 acceptance:
   - one Buddy runs end-to-end against a stub MCP tool
   - tool calls go through the governance layer hooks
+actuals:
+  effort: 5
+  completed_at: 2026-12-15
+  pr: https://github.com/AustinGailey/lodestar/pull/4
+  notes: "Runtime in src/runtime: manifests, a deny-by-default governance dispatcher shared by a scripted
+    driver and a Claude Agent SDK driver, skills as MCP tools over an in-memory pair, the echo Buddy.
+    The SDK is an optional peer (exact pin, dynamic import), so the SDK path is covered offline by a
+    stand-in module and has not been run against a real model: the smoke run in docs/runtime.md is manual
+    (decision 0016). Follow-up: OPP-0068."

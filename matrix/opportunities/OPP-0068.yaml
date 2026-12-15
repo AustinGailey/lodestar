@@ -1,0 +1,17 @@
+id: OPP-0068
+title: Contract check for the Agent SDK driver against the pinned SDK typings
+type: build
+pillar: agility-accessibility
+status: candidate
+summary: "The Agent SDK driver (OPP-0017) describes the SDK surface it uses with local types, and CI
+  never installs the SDK, so a renamed option in a new SDK release shows up only in a manual smoke run.
+  A job that installs the pinned SDK without its platform binary and typechecks the local types
+  against the published typings would catch drift before a version bump merges."
+source:
+  - OPP-0017
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - a check fails when the driver's local SDK types no longer match the typings of the pinned version
+  - the check needs no API key and does not download the platform binary
+  - "`npm ci && npm run check` still pass with the SDK absent"
