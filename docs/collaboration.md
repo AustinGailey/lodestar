@@ -20,6 +20,7 @@ agents/<agent-id>.json     presence: role, lastSeenAt, readCursor (bus commit la
 claims/<OPP-id>.json       who holds it, branch, claimedAt, heartbeatAt, note
 messages/<ts>-<agent>-<rand>.md   one file per message, YAML front matter + body
 archive/messages/...       messages `lodestar reap` moved out: old conversations about closed items
+archive/signals/<name>/... signal records `lodestar reap` moved out: old ones outside each name's latest 12 periods
 ids/<OPP-id>               id reservations, so `lodestar new` never collides
 reviews/pr-<n>/request.json        who authored the PR (the gate excludes them)
 reviews/pr-<n>/<ts>-<agent>-<sha>.json   one append-only record per review verdict
@@ -108,5 +109,7 @@ default 24), the next run releases the claim and logs a `warning` event naming t
 Claims that carry a human's decision (`claim --for-human`) are only ever warned, and claims a
 human identity holds are left alone. Messages older
 than `--archive-days` (default 30) move to `archive/messages/` when their whole conversation is
-about items closed on `main`, or no item, and no ask to a human is still open. `--dry-run`
+about items closed on `main`, or no item, and no ask to a human is still open. Signal records
+older than `--signal-days` (default 180, at least 30) move to `archive/signals/` unless their
+period is among their name's latest 12 (`docs/signals.md`). `--dry-run`
 prints what it would do and changes nothing.
