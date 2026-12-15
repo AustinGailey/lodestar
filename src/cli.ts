@@ -12,6 +12,7 @@ import { inbox, markRead, post, thread, KINDS, type Kind, type Message } from '.
 import { reserveId } from './bus/ids.ts';
 import { loadMatrix, MATRIX_DIR } from './matrix/load.ts';
 import { quickItem } from './matrix/quick.ts';
+import { DEFAULT_SIMILAR_LIMIT, DEFAULT_SIMILAR_THRESHOLD, findSimilar, renderSimilar } from './matrix/similar.ts';
 import { githubBranches, prune } from './branches/prune.ts';
 import { rank } from './matrix/score.ts';
 import { renderGraph } from './matrix/graph.ts';
@@ -59,6 +60,10 @@ Matrix (reads matrix/opportunities on your current checkout)
                                    and pillar. --estimate corrects a raw effort guess by that history: scoring reads it
   new --title T --type T --pillar P [--summary S] [--source S] [--mode M]
                                    Reserve an id on the bus and write a candidate file
+  similar --title T [--summary S] [--threshold N] [--limit N] [--json]
+                                   Is this idea already in the matrix? Compares its words with every item, finished
+                                   and rejected ones too, and lists the nearest. Offline: no model, no network.
+                                   Exit 0: nothing at or over the threshold (0 to 1, default ${DEFAULT_SIMILAR_THRESHOLD}); 1: a match; 2: usage error
   quick WHAT... [--type T] [--pillar P]   A one-off ask in one step: register this session if needed, reserve
                                    an id, write a minimal valid item and claim it. Finish it like any other item
                                    Passes the same work check as claim: refused where a human assigns work
@@ -398,6 +403,15 @@ async function heading(repo: string, sub: string | undefined, flags: Record<stri
   }
 }
 
+/**
+ * `similar` answers with its exit code (0 none, 1 match), so nothing else may end it with 1: a
+ * mistyped flag there is a usage error, exit 2, and never reads as "a match".
+ */
+function usage(message: string): never {
+  console.error(`error: ${message}`);
+  process.exit(2);
+}
+
 async function main(argv: string[]) {
   const [command, ...rest] = argv;
   if (!command || command === 'help' || command === '--help') return console.log(HELP);
@@ -486,6 +500,7 @@ async function main(argv: string[]) {
       'count-only': { type: 'boolean' },
       weeks: { type: 'string' },
       estimate: { type: 'string' },
+      threshold: { type: 'string' },
     },
   });
 
@@ -604,6 +619,23 @@ async function main(argv: string[]) {
       const file = join(repo, MATRIX_DIR, `${id}.yaml`);
       writeFileSync(file, YAML.stringify(opp));
       return console.log(`reserved ${id}; wrote ${join(MATRIX_DIR, `${id}.yaml`)} (commit it in your PR)`);
+    }
+
+    case 'similar': {
+      const title = flags.title?.trim();
+      if (!title) usage('similar requires --title "<the idea in one line>"');
+      if (positionals.length) usage(`similar takes --title and --summary, not bare words: ${positionals.join(' ')}`);
+      const threshold = flags.threshold === undefined ? DEFAULT_SIMILAR_THRESHOLD : flags.threshold.trim() === '' ? NaN : Number(flags.threshold);
+      if (!(threshold > 0 && threshold <= 1)) usage('--threshold takes a number above 0 and up to 1');
+      const limit = flags.limit === undefined ? DEFAULT_SIMILAR_LIMIT : flags.limit.trim() === '' ? NaN : Number(flags.limit);
+      if (!(Number.isInteger(limit) && limit >= 1 && limit <= 50)) usage('--limit takes a whole number between 1 and 50');
+      const { opportunities, errors } = loadMatrix(repo);
+      // An unreadable item cannot be compared, and "no match" from a partial matrix would be a false all-clear.
+      if (errors.length) usage(`matrix is invalid (run \`lodestar validate\`):\n  ${errors.join('\n  ')}`);
+      const result = findSimilar({ title, summary: flags.summary }, opportunities, { threshold, limit });
+      process.stdout.write(flags.json ? JSON.stringify(result, null, 2) + '\n' : renderSimilar(result));
+      if (result.matches.length) process.exitCode = 1;
+      return;
     }
 
     case 'quick': {
@@ -1021,6 +1053,8 @@ try {
   await main(process.argv.slice(2));
 } catch (e) {
   if (e instanceof BusConflict) fail(e.message);
+  // A mistyped flag would otherwise end `similar` with 1, which is its answer for "a match".
+  if (process.argv[2] === 'similar' && String((e as { code?: unknown }).code).startsWith('ERR_PARSE_ARGS')) usage((e as Error).message);
   throw e;
 }
 

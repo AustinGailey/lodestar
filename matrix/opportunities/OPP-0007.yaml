@@ -3,7 +3,7 @@ title: "Opportunity Buddy skill: intake"
 type: skill
 pillar: risks-opportunities
 milestone: M2
-status: scored
+status: done
 summary: A Claude Code skill that reads new sources (vision notes, issues, merged PRs, bus messages,
   run results) and drafts candidate opportunities via `lodestar new`, citing evidence in `source`.
 source:
@@ -21,3 +21,13 @@ agent_mode: agent+review
 acceptance:
   - .claude/skills/opportunity-buddy/ exists with an intake procedure
   - running intake on docs/vision.md proposes no duplicates of existing items
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/PRNUM
+  notes: "The skill (.claude/skills/opportunity-buddy/SKILL.md) is a procedure plus one deterministic command,
+    `lodestar similar` (src/matrix/similar.ts): words only, offline, exit 0 none, 1 match, 2 usage error. A test
+    runs ideas restated from every section of docs/vision.md against this matrix and names the item each one
+    duplicates. Intake drafts stay `candidate` with a calibrated guess in `rationale.effort` and no `scores`
+    block; scoring is OPP-0008. Faster than the 5 estimated: one pure module, one command, one skill file. The
+    slow part was tuning the word weights on the real matrix so reworded duplicates match and new ideas do not."

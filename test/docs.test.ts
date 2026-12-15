@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { LEVELS, MODES } from '../src/autonomy/policy.ts';
+import { DEFAULT_SIMILAR_THRESHOLD } from '../src/matrix/similar.ts';
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../${rel}`, import.meta.url)), 'utf8');
 /** Prose only: fenced blocks, inline code and link targets hold command and file names, which stay. */
@@ -32,4 +33,51 @@ test('docs: the Observatory guide says who may approve a post at every publish m
   for (const fn of ['decideTransition', 'publishVerdict']) assert.ok(section.includes(`\`${fn}\``), `the section names ${fn}`);
   assert.doesNotMatch(guide, /only a human identity\s+can approve/i, 'the old human-only rule is gone');
   assert.doesNotMatch(guide, /only after a human approved/i, 'the old human-only comment is gone');
+});
+
+const SKILL = '.claude/skills/opportunity-buddy/SKILL.md';
+
+test('skills: the Opportunity Buddy skill exists with front matter and an intake procedure of real commands', () => {
+  const skill = read(SKILL);
+  const front = /^---\n([\s\S]*?)\n---\n/.exec(skill)?.[1] ?? '';
+  assert.match(front, /^name: opportunity-buddy$/m);
+  assert.match(front, /^description: .{40,}$/m);
+  assert.match(skill, /^# Opportunity Buddy: intake$/m);
+
+  const cli = read('src/cli.ts');
+  const used = new Set([...skill.matchAll(/\blodestar ([a-z]+)\b/g)].map((m) => m[1]!));
+  // `signal` is named as a command that does not exist yet (the signals feed adds it).
+  used.delete('signal');
+  for (const cmd of used) assert.ok(cli.includes(`case '${cmd}':`), `the skill names \`lodestar ${cmd}\`, which the CLI does not have`);
+  for (const cmd of ['hello', 'autonomy', 'quick', 'similar', 'new', 'velocity', 'privacy', 'post', 'inbox', 'thread', 'report']) assert.ok(used.has(cmd), `the intake procedure uses \`lodestar ${cmd}\``);
+  assert.match(skill, /signal` exists/, 'signals are a source only once the command exists');
+});
+
+test('skills: intake says outright what it never does, and reads the one threshold constant', () => {
+  const skill = read(SKILL).replace(/\s+/g, ' ');
+  for (const rule of [
+    /never sets `status: scored` or `status: selected`/,
+    /never writes or edits a `scores` block/,
+    /never changes the heading .* or the automation level/,
+    /never claims the items it drafts/,
+    /stops when `npx lodestar autonomy check work` says WAIT/,
+    /Do \*\*not\*\* add a `scores` block/,
+    /`rationale`, and nowhere else/,
+  ]) assert.match(skill, rule);
+  // Privacy: generic run titles, ids not quotes, and all three checks before pushing.
+  assert.match(skill, /never a name or a phrase taken from inside the source/);
+  assert.match(skill, /Cite issue and bus text \*\*by id\*\*/);
+  for (const check of ['privacy check', 'privacy check --commits origin/main..HEAD', 'privacy check --stdin']) assert.ok(skill.includes(`npx lodestar ${check}`), check);
+  // The threshold: the skill points at the constant and never overrides it on the command line.
+  assert.ok(skill.includes('`DEFAULT_SIMILAR_THRESHOLD` in `src/matrix/similar.ts`'));
+  assert.doesNotMatch(skill, /similar[^\n|]*--threshold \d/);
+  assert.ok(read('src/cli.ts').includes('default ${DEFAULT_SIMILAR_THRESHOLD}'), 'the help text prints the same constant');
+  assert.ok(DEFAULT_SIMILAR_THRESHOLD > 0 && DEFAULT_SIMILAR_THRESHOLD < 1);
+});
+
+test('docs: the manual points the buddy role at the intake skill, and the matrix guide describes intake', () => {
+  assert.ok(read('CLAUDE.md').includes('`opportunity-buddy` skill'), 'CLAUDE.md names the skill');
+  const guide = read('matrix/README.md');
+  assert.match(guide, /^## Intake$/m);
+  assert.ok(guide.includes('lodestar similar'));
 });

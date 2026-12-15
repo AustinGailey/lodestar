@@ -14,6 +14,7 @@ npx lodestar reap                     # warn stale claims, release them after 24
 npx lodestar inbox --mark-read        # answer anything addressed to you first
 npx lodestar autonomy                 # this repo's automation level: who passes each check
 ```
+Registered as `buddy`? Intake follows the `opportunity-buddy` skill (`.claude/skills/opportunity-buddy/SKILL.md`).
 
 ## Picking up work
 1. `npx lodestar next`: ready, unclaimed, agent-workable items. A human's `selected` items come
