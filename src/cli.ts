@@ -13,6 +13,7 @@ import { reserveId } from './bus/ids.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
 import { loadMatrix, MATRIX_DIR } from './matrix/load.ts';
 import { quickItem } from './matrix/quick.ts';
+import { DEFAULT_SIMILAR_LIMIT, DEFAULT_SIMILAR_THRESHOLD, findSimilar, renderSimilar, tokens } from './matrix/similar.ts';
 import { githubBranches, prune } from './branches/prune.ts';
 import { rank } from './matrix/score.ts';
 import { renderGraph } from './matrix/graph.ts';
@@ -46,6 +47,9 @@ import { loadSignalsConfig } from './signals/config.ts';
 import { SignalRefused } from './signals/signals.ts';
 import { DB_HELP, dbCommand } from './db/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS } from './bus/reaper.ts';
+import { effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
+import { dispatchPass, resetSlot } from './dispatch/dispatch.ts';
+import { DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher } from './dispatch/launcher.ts';
 import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, planVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
 
 const HELP = `lodestar — Opportunity Matrix + agent coordination
@@ -65,6 +69,10 @@ Matrix (reads matrix/opportunities on your current checkout)
                                    and pillar. --estimate corrects a raw effort guess by that history: scoring reads it
   new --title T --type T --pillar P [--summary S] [--source S] [--mode M]
                                    Reserve an id on the bus and write a candidate file
+  similar --title T [--summary S] [--threshold N] [--limit N] [--json]
+                                   Is this idea already in the matrix? Compares its words with every item, finished
+                                   and rejected ones too, and lists the nearest. Offline: no model, no network.
+                                   Exit 0: nothing at or over the threshold (0 to 1, default ${DEFAULT_SIMILAR_THRESHOLD}); 1: a match; 2: usage error
   quick WHAT... [--type T] [--pillar P]   A one-off ask in one step: register this session if needed, reserve
                                    an id, write a minimal valid item and claim it. Finish it like any other item
                                    Passes the same work check as claim: refused where a human assigns work
@@ -81,6 +89,12 @@ Coordination (reads/writes the ${'`lodestar-bus`'} branch)
                                    Kinds: ${KINDS.join(', ')}
   inbox [--all] [--mark-read]      Messages for you, your role, "all", or opps you hold
   thread OPP                       Full conversation about an opportunity
+
+Dispatch (docs/dispatch.md): start a builder session per ready item, up to dispatch.max_agents in lodestar.yaml
+  dispatch [--limit N] [--dry-run] [--json]   One pass: launch sessions for what \`next\` offers while there is room.
+                                   Off until max_agents is above 0, and a dry run until ${'`LODESTAR_DISPATCH_CMD`'} names
+                                   a launch command. --limit lowers the limit for this pass, never raises it
+  dispatch reset OPP               Human only. Let dispatch try an item again after its sessions failed to claim it
 
 Observatory (the live 3D star chart of agents, gates and comms; \`warroom\` is an alias)
   observatory [--port N] [--demo] [--as ID] [--no-reliability] [--2d] [--portfolio FILE]
@@ -433,6 +447,15 @@ async function heading(repo: string, sub: string | undefined, flags: Record<stri
   }
 }
 
+/**
+ * `similar` answers with its exit code (0 none, 1 match), so nothing else may end it with 1: a
+ * mistyped flag or a matrix that cannot be read is exit 2 with one line, and never reads as "a match".
+ */
+function usage(message: string): never {
+  console.error(`error: ${message}`);
+  process.exit(2);
+}
+
 function spendLines(s: SpendStatus): string[] {
   const cap = s.cap
     ? `${describeCap(s.cap)} (${s.capSource === 'bus' ? `set by ${s.capSetBy} at ${s.capSetAt}` : `from ${CONFIG_FILE}`})`
@@ -595,6 +618,7 @@ async function main(argv: string[]) {
       estimate: { type: 'string' },
       period: { type: 'string' },
       value: { type: 'string' },
+      threshold: { type: 'string' },
       resolution: { type: 'string' },
       due: { type: 'string' },
       unit: { type: 'string' },
@@ -631,10 +655,12 @@ async function main(argv: string[]) {
         errors.push((e as Error).message);
       }
       errors.push(...loadChannels(repo).errors);
-      try {
-        loadSignalsConfig(repo);
-      } catch (e) {
-        errors.push((e as Error).message);
+      for (const load of [loadSignalsConfig, loadDispatchConfig]) {
+        try {
+          load(repo);
+        } catch (e) {
+          errors.push((e as Error).message);
+        }
       }
       if (errors.length) fail(`${errors.length} problem(s):\n  ${errors.join('\n  ')}`);
       return console.log(`ok: ${opportunities.length} opportunities valid`);
@@ -748,6 +774,25 @@ async function main(argv: string[]) {
       return console.log(`reserved ${id}; wrote ${join(MATRIX_DIR, `${id}.yaml`)} (commit it in your PR)`);
     }
 
+    case 'similar': {
+      const title = flags.title?.trim();
+      if (!title) usage('similar requires --title "<the idea in one line>"');
+      if (positionals.length) usage(`similar takes --title and --summary, not bare words: ${positionals.join(' ')}`);
+      const threshold = flags.threshold === undefined ? DEFAULT_SIMILAR_THRESHOLD : flags.threshold.trim() === '' ? NaN : Number(flags.threshold);
+      if (!(threshold > 0 && threshold <= 1)) usage('--threshold takes a number above 0 and up to 1');
+      const limit = flags.limit === undefined ? DEFAULT_SIMILAR_LIMIT : flags.limit.trim() === '' ? NaN : Number(flags.limit);
+      if (!(Number.isInteger(limit) && limit >= 1 && limit <= 50)) usage('--limit takes a whole number between 1 and 50');
+      // An idea of stop words and single letters has nothing to compare: "no match" would be an all-clear for an idea nobody checked.
+      if (!tokens(`${title} ${flags.summary ?? ''}`).length) usage('the title has no words to compare (only common words or single letters): say the idea in a few plain words');
+      const { opportunities, errors } = loadMatrix(repo);
+      // An unreadable item cannot be compared, and "no match" from a partial matrix would be a false all-clear.
+      if (errors.length) usage(`matrix is invalid (run \`lodestar validate\`):\n  ${errors.join('\n  ')}`);
+      const result = findSimilar({ title, summary: flags.summary }, opportunities, { threshold, limit });
+      process.stdout.write(flags.json ? JSON.stringify(result, null, 2) + '\n' : renderSimilar(result));
+      if (result.matches.length) process.exitCode = 1;
+      return;
+    }
+
     case 'quick': {
       const what = positionals.join(' ').trim();
       if (what.length < 3) fail('quick requires what you are doing: lodestar quick "<what>"');
@@ -855,6 +900,42 @@ async function main(argv: string[]) {
             : `This item is agent+review and the plan check is ${planMode}: post a plan (\`--kind decision-request --to reviewer,human\`), then go ahead once \`lodestar autonomy check plan --opp ${oppId}\` says GO.`,
         );
       }
+      return;
+    }
+
+    case 'dispatch': {
+      const agent = requireAgent(repo);
+      if (positionals[0] === 'reset') {
+        const oppId = positionals[1] ?? fail('dispatch reset requires an opportunity id');
+        return console.log(resetSlot(repo, agent, oppId) ? `${oppId}: dispatch may launch for it again` : `${oppId}: nothing to reset`);
+      }
+      if (positionals.length) fail(`unknown dispatch subcommand "${positionals[0]}" (dispatch takes no arguments, or \`reset OPP\`)`);
+      let config;
+      const lower = flags.limit === undefined ? undefined : Number(flags.limit);
+      try {
+        config = loadDispatchConfig(repo);
+        effectiveLimit(config, lower);
+      } catch (e) {
+        fail((e as Error).message);
+      }
+      const launcher = flags['dry-run'] ? new DryRunLauncher() : configuredLauncher(repo);
+      const r = await dispatchPass(repo, agent, launcher, { config, opps: matrixOrDie(repo), closed: closedOnMain(repo), limit: lower });
+      const { plan } = r;
+      if (flags.json) {
+        return console.log(JSON.stringify({ ...r, plan: { ...plan, launches: plan.launches.map((l) => ({ opp: l.opp.id, via: l.via })) } }, null, 2));
+      }
+      if (plan.blocked) return console.log(`${plan.blocked}. Nothing launched.`);
+      console.log(
+        `dispatch: limit ${plan.limit}, ${plan.live.claims + plan.live.starting} live (${plan.live.claims} claimed, ${plan.live.starting} starting), ` +
+          `${plan.launchedToday} of ${plan.maxPerDay} launches in the last 24h, room for ${plan.room}`,
+      );
+      if (r.dryRun) console.log(`dry run${flags['dry-run'] ? '' : ` (no launch command: ${DISPATCH_CMD_ENV} is not set)`}: nothing is started and nothing is recorded`);
+      for (const f of r.freed) console.log(`freed ${f.opp}: ${f.agent} did not claim it in time (failed start ${f.failures})`);
+      for (const l of r.launched) console.log(`${r.dryRun ? 'would launch' : 'launched'} ${l.agentId} for ${l.opp} (${l.via})${r.dryRun ? '' : ` ${l.sessionRef}`}`);
+      for (const f of r.failed) console.error(`failed to start a session for ${f.opp}: ${f.error}`);
+      const tried = new Set([...r.launched, ...r.failed].map((x) => x.opp));
+      for (const w of plan.waiting) if (!tried.has(w.opp)) console.log(`WAIT ${w.opp}: ${w.reason}`);
+      if (!r.launched.length && !r.failed.length && !plan.waiting.length) console.log('Nothing ready and unclaimed to launch for.');
       return;
     }
 
@@ -1261,6 +1342,12 @@ try {
   await main(process.argv.slice(2));
 } catch (e) {
   if (e instanceof BusConflict) fail(e.message);
+  // Anything thrown would otherwise end `similar` with 1, which is its answer for "a match": a
+  // mistyped flag, no git repository, no matrix folder. All of them are exit 2, on one line.
+  if (process.argv[2] === 'similar') {
+    const message = (e instanceof Error ? e.message : String(e)).trim().split('\n')[0]!;
+    usage(String((e as { code?: unknown }).code).startsWith('ERR_PARSE_ARGS') ? message : `similar could not read the matrix, so the idea was not checked: ${message}`);
+  }
   throw e;
 }
 
