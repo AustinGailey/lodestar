@@ -169,6 +169,48 @@ quotes the human's decision and where it was made, `by` is that human, and the d
 that and no more. That is the only way an agent carries a selection; an agent never runs
 `pi select` under a human identity.
 
+## Sprints and burndown
+A sprint file, `matrix/sprints/SPRINT-NN.yaml`, is a plan: a `start` day, an `end` day (both UTC,
+both included, at most 92 days), an optional one-line `goal` and the `items` in scope. It holds no
+points and no record of what is finished. A sprint is `draft` or `accepted`.
+
+- `npx lodestar sprint draft --start 2027-03-01 --end 2027-03-12 --items OPP-0101,OPP-0102 [--goal TEXT]`
+  writes one new file (the next free number) and nothing else, never over an existing file.
+  `--dry-run` prints it. It refuses an item that is not in the matrix, has no estimate, or is
+  already `done` or `rejected`. A draft decides nothing and changes no item.
+- `npx lodestar sprint accept SPRINT-01 [--note TEXT] [--date YYYY-MM-DD]` records a human's
+  acceptance in the file (`decision: { by, on, note }`). It touches no item: a sprint does not
+  select work (that is a PI's job, see "PI proposals"). It is refused unless the caller is a human
+  registered on the bus, and refused when the bus cannot be read. The goal and the note are stored
+  as one line.
+- `npx lodestar sprint burndown [SPRINT-01] [--date YYYY-MM-DD] [--ref REF] [--json]` renders the
+  points remaining at the end of each day of the sprint (default: the highest-numbered sprint),
+  next to the straight "ideal" line. Days after `--date` (default: today, UTC) show `-`.
+
+**The burndown is read from git history, never tallied by hand.** Everything comes from one commit,
+`--ref` (a branch, a tag or a commit id; default `HEAD`), and the sprint file:
+- An item's **points** are its `scores.effort` in the item file at that commit. The scope is their sum.
+- An item's **finish day** is the UTC day (committer date) of the commit that set its file to
+  `status: done`, looking only at that commit's first-parent history. On `main` that is the merge
+  of the PR that finished it, not the day the work was committed on a branch. An item reopened and
+  finished again counts from the later day. `actuals.completed_at` is not read.
+- The working tree's item files are not read, only the sprint file. An item that is not a valid
+  item file at the commit is an error, not a guess.
+
+It is read-only and offline (no bus, no network, no model), so the same sprint file, commit and
+`--date` give the same output. Use `--ref origin/main` for what has merged; on a work branch
+`HEAD` also counts that branch's own commits. In a shallow clone the older commits are missing, so
+a finish day can be later than the real one: the output says so, and `git fetch --unshallow` fixes it.
+Notes under the table also name items with no estimate (counted as 0), items finished before the
+sprint started or after it ended, and a sprint that is still a draft.
+
+`lodestar validate` checks structure only: the file is named after its id, no id is used twice,
+dates make a sprint, status and decision block agree, and every item exists in the matrix. It
+works with no `matrix/sprints/` directory. It cannot prove who accepted: a decision block is text
+in a file. Authority is checked in review. An agent's PR that adds or changes a sprint decision
+block or sets a sprint to `accepted` is blocking unless the PR body quotes the human's decision and where it was made
+and `by` is that human. An agent never runs `sprint accept` under a human identity.
+
 ## GitHub Issues mirror
 `.github/workflows/issues-sync.yml` runs `lodestar issues sync` whenever the matrix changes on
 `main`. Every `scored`/`selected` item gets an issue labelled `lodestar`, `pillar:*` and `mode:*`;

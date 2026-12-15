@@ -3,7 +3,7 @@ title: Sprint files and burndown from git history
 type: build
 pillar: risks-opportunities
 milestone: M3
-status: scored
+status: done
 summary: "Scrum-style sprints (page 39): sprint scope files plus a burndown computed from merge
   history of done items."
 source:
@@ -20,3 +20,12 @@ agent_mode: autonomous
 acceptance:
   - "`lodestar sprint burndown` renders points remaining per day"
   - computed purely from git history, no manual tallies
+actuals:
+  effort: 5
+  completed_at: 2026-12-15T05:45:00Z
+  notes: "Sprint files (`matrix/sprints/SPRINT-NN.yaml`: start, end, goal, items; `draft` or
+    `accepted`) and `lodestar sprint draft|accept|burndown`. The burndown reads each item's
+    estimate and finish day from git at one commit (the first-parent commit that set the file to
+    done, committer date in UTC), so nothing is tallied by hand; it is read-only, offline and
+    deterministic. Only a registered human accepts a sprint, fail closed; accepting touches no
+    item. `validate` checks structure only. Decision 0023."
