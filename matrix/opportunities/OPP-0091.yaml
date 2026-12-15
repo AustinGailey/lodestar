@@ -54,5 +54,5 @@ rationale:
 actuals:
   effort: 3
   completed_at: '2026-12-15'
-  pr: PRURL
+  pr: https://github.com/AustinGailey/lodestar/pull/38
   notes: "heldPosts() in src/publish/rules.ts lists approved posts with a non-fresh send lock (old, unreadable or future time) or a send hold, using the existing lockNote words. RunResult gains `held: true`, set at the three held sites in runDue (old lock from SendLocked, the dry-run lock note, sendHeld or the local held marker), never on a fresh lock; `posts run` prints a summary line and exits 3 via runExitCode (failed wins with 1). reap computes the list from the same view as the claims step and prints one oneLine-cleaned line per held post; it writes nothing about posts (tests check bytes and the bus commit). Decision 0045. Follow-up filed: OPP-0108 (a dry run reports a send-held post as a dry run, not held). No reap bus message to a human, per the plan review."
