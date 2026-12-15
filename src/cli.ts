@@ -39,6 +39,7 @@ import { init, pinWarning } from './init/init.ts';
 import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
 import { loadChannels } from './channels/registry.ts';
 import { PRIVACY_HELP, privacyCommand } from './privacy/cli.ts';
+import { DB_HELP, dbCommand } from './db/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS } from './bus/reaper.ts';
 import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, planVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
 
@@ -117,6 +118,8 @@ Heading (docs/autonomy.md): the direction a human sets; where select is auto, ag
   heading clear                    Human only. Back to lodestar.yaml's heading (or none)
 
 ${PRIVACY_HELP}
+
+${DB_HELP}
 
 Issues sync (one-way: the matrix is canonical; needs GITHUB_TOKEN, GITHUB_REPOSITORY)
   issues sync [--dry-run]          Mirror scored/selected items to GitHub Issues; close done/rejected ones
@@ -484,6 +487,8 @@ async function main(argv: string[]) {
       require: { type: 'boolean' },
       repo: { type: 'string' },
       'count-only': { type: 'boolean' },
+      embedded: { type: 'boolean' },
+      'data-dir': { type: 'string' },
       weeks: { type: 'string' },
       estimate: { type: 'string' },
     },
@@ -995,6 +1000,10 @@ async function main(argv: string[]) {
 
     case 'privacy':
       process.exitCode = privacyCommand(repo, positionals[0], flags);
+      return;
+
+    case 'db':
+      process.exitCode = await dbCommand(repo, positionals[0], flags);
       return;
 
     case 'issues': {

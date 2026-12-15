@@ -1,0 +1,17 @@
+id: OPP-0069
+title: Real-server Postgres driver and CI job for the database tests
+type: build
+pillar: existing-systems
+status: candidate
+summary: OPP-0015 runs its migrations and tests only on the embedded engine
+  (PGlite, which reports PostgreSQL 19). Add a second implementation of the Db
+  interface for a real Postgres server and one CI job that runs the same db
+  tests against a pgvector service container of a matching major version, so the
+  migrations are proven on the real engine before anything is hosted. No hosted
+  or production database is part of this item.
+source:
+  - OPP-0015
+depends_on:
+  - OPP-0015
+agent_mode: agent+review
+acceptance: []

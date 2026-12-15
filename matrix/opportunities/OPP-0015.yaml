@@ -3,7 +3,7 @@ title: Source of Truth data model (Postgres)
 type: build
 pillar: existing-systems
 milestone: P0
-status: scored
+status: done
 summary: Systems/Resources → Connections → SoT Docs → Skills → Opportunities → Automations → Runs.
   The opportunity schema here is the first slice.
 source:
@@ -21,3 +21,7 @@ agent_mode: agent+review
 acceptance:
   - migration-managed schema with pgvector for doc search
   - opportunity files import losslessly
+actuals:
+  effort: 5
+  completed_at: '2026-12-15'
+  notes: Two SQL migrations and a small in-repo runner; opportunities import and export byte for byte (all matrix files plus synthetic edge cases); sot_docs has a vector(1536) column with an HNSW index, exercised by a nearest-neighbour test. Runs only on embedded Postgres (PGlite 0.6.3 with pgvector, exact pins), loaded by dynamic import; there is no network driver and no hosted database. Stub tables for the rest of the chain. Decision 0014. A real-server driver and CI job are OPP-0069.

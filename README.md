@@ -43,6 +43,10 @@ name of a private product or client in one sentence. `npx lodestar privacy check
 from your own list (kept outside the repo) appears in a file, a commit message or a pull request,
 and CI runs it on every PR. Guide: [docs/privacy.md](docs/privacy.md).
 
+**A Postgres copy of the matrix.** The files stay the source of truth. `npx lodestar db check --embedded` builds a
+Postgres copy inside the CLI process (no server, no network), with pgvector for document search later, and proves that
+every opportunity file comes back byte for byte. Guide: [docs/database.md](docs/database.md).
+
 ### The Observatory
 
 `npx lodestar observatory` opens a live 3D sky of the whole operation, built on three.js. You are
