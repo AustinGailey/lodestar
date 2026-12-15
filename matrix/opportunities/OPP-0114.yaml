@@ -1,0 +1,18 @@
+id: OPP-0114
+title: "Publishing: a send lock's holder is printed without backticks"
+type: build
+pillar: security-stability
+status: candidate
+summary: A send lock's by field is agent-written text with control characters
+  stripped, but backticks stay, and it is printed inside the instruction
+  sentence of a held post's line (src/publish/rules.ts lockView/lockNote, shown
+  by posts list and posts due). A hand-written lock record can make that line
+  show a fake command (review of PR 27). Drop backticks from by, or quote it
+  apart from the instruction, and test it.
+source:
+  - pr:#27
+rationale:
+  effort: "Provisional 1 (raw guess 1; `lodestar velocity` x1.01 for build items). One view function and a test."
+depends_on: []
+agent_mode: agent+review
+acceptance: []

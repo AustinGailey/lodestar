@@ -1,0 +1,19 @@
+id: OPP-0116
+title: "RoleSet: no way around unknown roles, guarded by a lint check"
+type: build
+pillar: security-stability
+status: candidate
+summary: "The review of PR 44 reproduced ways to read a RoleSet that skip its
+  unknown-role refusal: Set.prototype.has.call, structuredClone, the
+  Set.prototype size getter through getOwnPropertyDescriptor, and
+  Object.keys/Object.assign (which give empty results). None is used in src
+  today. Also RoleSet.unknown returns the internal Map, typed ReadonlyMap but
+  mutable at runtime. Add a grep or lint guard in npm run check that fails when
+  src uses these on role sets, and return a copy (or frozen view) from unknown."
+source:
+  - pr:#44
+rationale:
+  effort: "Provisional 2 (raw guess 2; `lodestar velocity` x1.01 for build items). A grep guard in the check script and a copy from one getter, with tests."
+depends_on: []
+agent_mode: agent+review
+acceptance: []
