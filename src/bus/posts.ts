@@ -225,6 +225,20 @@ export function publishTransition(post: QueuedPost, url: string | undefined, at:
   return { ...rest, state: 'published', publishedAt: at, ...(url ? { url } : {}) };
 }
 
+/** A post id that is safe to use as a file name. Ids come from bus records, which agents write. */
+export const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** The longest id put into a command a human may paste. */
+const COMMAND_ID_MAX = 100;
+
+/**
+ * The `lodestar posts published` command for a post, for a human to paste. The id comes from a
+ * record agents write, so it goes into the command only when it is a plain post id; any other id
+ * is left out and the text says to add it, so no record can put a ready-to-paste command on screen.
+ */
+export function publishedCommand(id: unknown): string {
+  return typeof id === 'string' && id.length <= COMMAND_ID_MAX && SAFE_ID.test(id) ? `\`lodestar posts published ${id}\`` : "`lodestar posts published` and this post's id";
+}
+
 /**
  * Take the send lock for `run`. `allow` is required: it is the whole send gate (`sendVerdict` in
  * src/publish/rules.ts: approval, approver, legal, schedule), asked about the record as it is in
@@ -238,7 +252,7 @@ export function lockTransition(post: QueuedPost, run: string, by: string, at: st
   if (!v.ok) throw new BusConflict(v.reason);
   if (post.sendHeld !== undefined) {
     const since = typeof post.sendHeld?.at === 'string' ? post.sendHeld.at : 'time not recorded';
-    throw new BusConflict(`held: an earlier send may have gone out (${since}). Check the channel, then record it with \`lodestar posts published ${post.id}\`, or reject it and queue it again`);
+    throw new BusConflict(`held: an earlier send may have gone out (${since}). Check the channel, then record it with ${publishedCommand(post.id)}, or reject it and queue it again`);
   }
   if (isSendLocked(post)) throw new SendLocked(post);
   return { ...post, sending: { run, by, at } };

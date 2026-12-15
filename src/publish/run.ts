@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BusConflict, fetchBus } from '../bus/bus.ts';
 import type { Agent } from '../bus/agents.ts';
-import { listPosts, markPublished, newSendRun, recordAttempt, SendLocked, takeSendLock, type QueuedPost } from '../bus/posts.ts';
+import { listPosts, markPublished, newSendRun, publishedCommand, recordAttempt, SendLocked, takeSendLock, type QueuedPost } from '../bus/posts.ts';
 import { oneLine } from '../matrix/pi.ts';
 import { adapterFor, type PublishConfig } from './config.ts';
 import type { PostingAdapter } from '../channels/types.ts';
@@ -50,7 +50,7 @@ const sentMarker = (repo: string, id: string) => join(repo, '.lodestar', 'sent',
 /** A local note that a send may have gone out: the post is not sent again from here until a human settles it. */
 const heldMarker = (repo: string, id: string) => join(repo, '.lodestar', 'held', `${id}.json`);
 
-const heldDetail = (id: string, since: string) => `held: an earlier send may have gone out (${since}). Check the channel, then record it with \`lodestar posts published ${id}\`, or reject it and queue it again`;
+const heldDetail = (id: string, since: string) => `held: an earlier send may have gone out (${since}). Check the channel, then record it with ${publishedCommand(id)}, or reject it and queue it again`;
 
 export async function runDue(repo: string, agent: Agent, opts: RunOptions): Promise<RunResult[]> {
   const now = opts.now ?? Date.now();
@@ -208,7 +208,7 @@ function recordSent(repo: string, agent: Agent, opts: RunOptions, base: { id: st
     // The same legal check once more, inside the bus transaction, on the record as it is then.
     markPublished(repo, agent, id, url, (p) => legalCleared(opts.config, p, opts.humans));
   } catch (e) {
-    return { ...base, outcome: 'failed', adapter, url, detail: `sent, but not recorded (${firstLine(e)}); run \`lodestar posts published ${id}\`` };
+    return { ...base, outcome: 'failed', adapter, url, detail: `sent, but not recorded (${firstLine(e)}); run ${publishedCommand(id)}` };
   }
   return { ...base, outcome: 'published', adapter, url };
 }
@@ -231,7 +231,8 @@ export function describeResult(r: RunResult): string {
   const adapter = r.adapter ? oneLine(r.adapter, PART_MAX) : '';
   const via = adapter ? ` via ${adapter}` : '';
   const detail = oneLine(r.detail ?? '', DETAIL_MAX);
-  const url = r.url ? oneLine(r.url, LINK_MAX) : '';
+  // A link is printed whole or not at all: a cut or cleaned link could look valid and point elsewhere.
+  const url = !r.url ? '' : oneLine(r.url, LINK_MAX) === r.url ? r.url : `(link not shown: longer than ${LINK_MAX} characters or not printable as is)`;
   switch (r.outcome) {
     case 'published':
       return `published ${id} to ${channel}${via}${url ? `: ${url}` : ''}`;

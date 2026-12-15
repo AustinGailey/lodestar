@@ -4,7 +4,7 @@
  * approved it. A human can stand in for either of the last two.
  */
 import type { Agent } from '../bus/agents.ts';
-import { isSendLocked, kindOf, type QueuedPost } from '../bus/posts.ts';
+import { isSendLocked, kindOf, publishedCommand, type QueuedPost } from '../bus/posts.ts';
 import { oneLine } from '../matrix/pi.ts';
 import { holdVerdict, publishVerdict, type Policy, type Verdict } from '../autonomy/policy.ts';
 import { holdHoursFor, needsHumanLegal, type LegalGate, type PublishConfig } from './config.ts';
@@ -178,7 +178,7 @@ export function lockNote(post: { id: string; sending?: unknown }, now = Date.now
   const lock = lockView(post, now);
   if (!lock) return undefined;
   if (lock.fresh) return `another run is sending it (by ${lock.by}, since ${lock.at})`;
-  return `held: a run by ${lock.by} took this post at ${lock.at} and recorded no result. Check the channel, then record it with \`lodestar posts published ${oneLine(post.id, LOCK_PART_MAX)}\`, or reject it and queue it again`;
+  return `held: a run by ${lock.by} took this post at ${lock.at} and recorded no result. Check the channel, then record it with ${publishedCommand(post.id)}, or reject it and queue it again`;
 }
 
 /** The one line a human sees after rejecting a post a run had taken: undefined when no run had. */
