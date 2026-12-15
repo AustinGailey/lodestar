@@ -68,6 +68,16 @@ const isNameStart = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
 const isNameChar = (c: number) => isNameStart(c) || (c >= 48 && c <= 57) || c === 45 || c === 46 || c === 58;
 const isSpace = (c: number) => c === 32 || c === 9 || c === 10 || c === 13;
 
+/**
+ * Every line break as `\n`. CommonMark ends a line at CR, LF or CRLF, but this converter splits and
+ * prefixes lines (lists, quotes, panels, one-line headings and cells) on `\n` only, so a CR left in
+ * text, code above all, would end a container early and let the rest render as HTML. U+2028 and
+ * U+2029 are line terminators to JavaScript's regular expressions, which some renderers use, so
+ * they become `\n` too. Applied to every piece of text after its entities are decoded (`&#13;` is a CR).
+ */
+const NEWLINES = /\r\n?|[\u2028\u2029]/g;
+const normalizeNewlines = (text: string) => text.replace(NEWLINES, '\n');
+
 /** Decodes entities in one run of text. Bad entity syntax is malformed; a well-formed but unknown name is kept as written and marks the page partial. */
 function decode(raw: string, state: { partial: boolean }): string {
   let out = '';
@@ -104,7 +114,7 @@ function decode(raw: string, state: { partial: boolean }): string {
     }
     i = semi + 1;
   }
-  return out;
+  return normalizeNewlines(out);
 }
 
 /** One forward scan into a tree. Anything that is not well-formed XML of the expected kind throws. */
@@ -131,7 +141,7 @@ function parse(xml: string, state: { partial: boolean }): El {
     if (xml.startsWith('<![CDATA[', i)) {
       const end = xml.indexOf(']]>', i + 9);
       if (end < 0) malformed();
-      top().children.push(xml.slice(i + 9, end));
+      top().children.push(normalizeNewlines(xml.slice(i + 9, end)));
       i = end + 3;
       continue;
     }
@@ -261,7 +271,9 @@ export function escapeText(text: string): string {
 export function escapeLineStart(line: string): string {
   const c = line[0];
   if (c === undefined) return line;
-  if (c === '#' || c === '=' || c === '+' || c === '-' || c === '|' || c === ':') return `\\${line}`;
+  if (c === '#' || c === '=' || c === '+' || c === '-' || c === ':') return `\\${line}`;
+  // A reference, not `\|`: a table cell escapes every `|` again, and `\\|` would end the cell.
+  if (c === '|') return `&#124;${line.slice(1)}`;
   // Page text writes every tilde as a reference, so a run of three can only come from marks; escape it anyway.
   // A leading run of backticks is a code span this converter wrote (page backticks are references): its
   // closing run follows on the same line, so it cannot open a fence, and escaping it would break it.

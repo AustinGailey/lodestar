@@ -66,4 +66,9 @@ actuals:
     ://), so it cannot open a fence, a reference definition or an autolink, and
     line-start markers are escaped; code spans stay closed beside each other and
     links; safeHref encodes backslashes. Checked with marked, markdown-it and
-    commonmark.js on the review's inputs and about 50k generated pages."
+    commonmark.js on the review's inputs and about 50k generated pages. Round 3:
+    every line break (CR, CRLF, U+2028, U+2029, raw or as a reference) becomes
+    LF once entities are decoded, so code nested in a container keeps its
+    prefix; a line-start pipe is a reference so a table cell stays one cell.
+    About 52k generated pages with every break kind in every container: 0
+    failures in all three renderers."

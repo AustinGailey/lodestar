@@ -492,6 +492,8 @@ test('storage: links are kept only for http, https and mailto; any other href ke
 /** Markdown with its fenced blocks and code spans taken out, and its character references and backslash escapes turned into a placeholder. */
 const activeMarkdown = (md: string) =>
   md
+    // CommonMark ends a line at CR and CRLF as well as LF.
+    .replace(/\r\n?/g, '\n')
     .replace(/^(`{3,})[^\n]*\n[\s\S]*?\n\1$/gm, '')
     .replace(/&(?:#[0-9]+|[a-z]+);/g, '·')
     .replace(/\\[\\`*_{}[\]()#+\-.!<>&|~:=]/g, '·')
@@ -588,6 +590,48 @@ test('storage: page text cannot open a fence, so a code block cannot be turned i
   for (const x of [`<p>~~~</p>${code}`, `<p>a<br/>~~~</p>${code}`, `<p><s><s>~</s></s></p>${code}`, '<p>```</p><p>&lt;script&gt;</p>', '<p>~~~~~~~~~~</p><pre>~~~~~~~~~~~~\n&lt;script&gt;</pre>']) {
     assert.deepEqual(liveMarkup(storageToMarkdown(x).markdown), [], x);
   }
+});
+
+test('storage: a carriage return in code is a line break like any other, so nested code keeps its prefix (third review)', () => {
+  const S = '&lt;script&gt;alert(1)&lt;/script&gt;';
+  const cdata = (macro: string, text: string) =>
+    `<ac:structured-macro ac:name="${macro}"><ac:plain-text-body><![CDATA[${text}]]></ac:plain-text-body></ac:structured-macro>`;
+  const cases: [string, string][] = [
+    [`<ul><li><pre>a&#13;${S}</pre></li></ul>`, '- ```\n  a\n  <script>alert(1)</script>\n  ```'],
+    [`<blockquote><pre>a&#13;${S}</pre></blockquote>`, '> ```\n> a\n> <script>alert(1)</script>\n> ```'],
+    [
+      `<ac:structured-macro ac:name="info"><ac:rich-text-body>${cdata('code', 'a\r<script>alert(1)</script>')}</ac:rich-text-body></ac:structured-macro>`,
+      '> **Info**\n>\n> ```\n> a\n> <script>alert(1)</script>\n> ```',
+    ],
+    [
+      `<ol><li><ul><li>${cdata('noformat', 'a\r```` <img src=x onerror=alert(1)> ````')}</li></ul></li></ol>`,
+      '1. - `````\n     a\n     ```` <img src=x onerror=alert(1)> ````\n     `````',
+    ],
+    // Flattened to one line: the CR goes with the other line breaks.
+    [`<h1><pre>a&#13;${S}</pre></h1>`, '# ``` a <script>alert(1)</script> ```'],
+    [`<table><tbody><tr><td><pre>a&#13;${S}</pre></td></tr></tbody></table>`, '| ``` a <script>alert(1)</script> ``` |\n| --- |'],
+    [
+      `<ac:task-list><ac:task><ac:task-status>incomplete</ac:task-status><ac:task-body><pre>a&#13;${S}</pre></ac:task-body></ac:task></ac:task-list>`,
+      '- [ ] ``` a <script>alert(1)</script> ```',
+    ],
+    // Every spelling of a line break, raw or as a reference: CRLF, CR, U+2028, U+2029.
+    ['<ul><li><pre>a&#13;&#10;b\r\nc\rd&#x2028;e&#x2029;f\u2028g</pre></li></ul>', '- ```\n  a\n  b\n  c\n  d\n  e\n  f\n  g\n  ```'],
+    // In text a line break is a space, whichever spelling it has.
+    ['<blockquote><p>a&#13;# b\rc&#x2028;d</p></blockquote>', '> a # b c d'],
+  ];
+  for (const [x, want] of cases) {
+    const r = storageToMarkdown(x);
+    assert.equal(r.markdown, want, x);
+    assert.equal(r.partial, false, x);
+    assert.doesNotMatch(r.markdown, /[\r\u2028\u2029]/, x);
+  }
+});
+
+test('storage: a table cell that starts with a pipe stays one cell (third review)', () => {
+  const r = storageToMarkdown('<table><tbody><tr><td>|x</td><td>a|b</td></tr></tbody></table>');
+  assert.equal(r.markdown, '| &#124;x | a\\|b |\n| --- | --- |');
+  assert.equal(storageToMarkdown('<p>|x</p>').markdown, '&#124;x');
+  assert.deepEqual(liveMarkup(storageToMarkdown('<p>|x</p>').markdown), []);
 });
 
 test('storage: an image placeholder cannot become a link reference definition (second review)', () => {

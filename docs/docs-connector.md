@@ -229,7 +229,12 @@ converted by `src/docs/confluence-storage.ts`, written here with no dependency:
 | `ac:link` to a page | Its link text, or the page's title |
 | `ac:image` | `&#91;image&#93;`, which reads as [image] (attachments are not imported) |
 | `toc`, `anchor`, `children`, `pagetree` macros | Dropped: they hold no text of their own. This list is closed. One that does hold text (a body other than its parameters) marks the page partial |
-| Text outside code (from entities and CDATA too) | Literal. Characters that could start markup (`\`, `<`, `>`, `[`, `]`, backticks, `~`, `@`, `&` before a letter or `#`, the `:` of `://` and the `.` of `www.`) are written as character references, so page text never becomes a link, an autolink, a fence or HTML. At the start of a line, a heading, setext, list, quote, table or thematic-break marker is backslash-escaped. Code is kept verbatim; code inside link text is kept as plain text |
+| Text outside code (from entities and CDATA too) | Literal. Characters that could start markup (`\`, `<`, `>`, `[`, `]`, backticks, `~`, `@`, `&` before a letter or `#`, the `:` of `://` and the `.` of `www.`) are written as character references, so page text never becomes a link, an autolink, a fence or HTML. At the start of a line, a heading, setext, list, quote or thematic-break marker is backslash-escaped, and a table pipe is written `&#124;`. Code is kept verbatim; code inside link text is kept as plain text |
+| Line breaks in text and code (CR, CRLF, LF, U+2028, U+2029, raw or as `&#13;` and the like) | All become `\n` once entities are decoded, so code nested in a list, quote, panel, heading, cell or task keeps its prefix on every line |
+
+The stored body is markdown and reads as plain text once rendered. Anything that reads the raw stored
+text without rendering it (search, embeddings) sees the character references themselves, such as
+`https&#58;//`, `www&#46;`, `&#64;`, `&#126;` and `&#91;`; decode them first.
 
 **What the converter misses.** Every other element or macro (for example `jira`, `include`,
 `excerpt-include`, page layouts, emoticons, user mentions, dates, `sup`/`sub`, an unknown entity
