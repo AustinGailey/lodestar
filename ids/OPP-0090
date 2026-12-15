@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0090",
+  "agent": "builder-d072",
+  "title": "A human's claim is stale to next, claim --steal and the log's stale-claim warning, but never to the reaper",
+  "at": "2026-12-15T15:23:09.454Z"
+}
