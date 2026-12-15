@@ -5,12 +5,17 @@
  *
  * It fails closed. A call is denied, and the skill's handler is not invoked, when there is no
  * policy, the policy throws or answers anything but `{ allow: true }`, the tool is not in the
- * Buddy's manifest, or the input does not match the skill's schema. `before` and `after` each fire
- * exactly once per call, denied calls included, so an audit recorder sees every attempt.
+ * Buddy's manifest, or the input does not match the skill's schema (an unknown field included).
  *
- * A driver whose host turns a call down before any handler runs (the Agent SDK's PreToolUse hook)
- * reports that attempt with `refuse`: the same `before` and `after`, the same record, and no path to
- * a skill. So the audit trail of every driver is written here.
+ * Checking the input, asking the policy, running the skill and reporting the outcome happen here
+ * and nowhere else. A driver passes every attempt in once, with the input as the model sent it, and
+ * checks nothing itself. One attempt is one pass: `before` once, `after` once, whether the call
+ * ran, was denied, had bad input, named an unknown tool or threw. So an audit recorder sees every
+ * attempt, with the input as received.
+ *
+ * A driver whose host offers tools that are not skills (the Agent SDK: `Bash`, another server's
+ * tool) reports such an attempt with `refuse`: the same `before` and `after`, the same record, and
+ * no path to a skill. So the audit trail of every driver is written here.
  *
  * The MCP client lives in this module's closure and nowhere else.
  */
@@ -31,8 +36,8 @@ export interface Dispatcher {
   tools: readonly ToolDescriptor[];
   dispatch(call: ToolCall): Promise<ToolOutcome>;
   /**
-   * Records an attempt the driver's host has already turned down. The policy is asked and told as
-   * for any call, but its answer cannot let the call through: nothing runs, whatever the tool name.
+   * Records an attempt that cannot be a skill call. The policy is asked and told as for any call,
+   * but its answer cannot let the call through: nothing runs, whatever the tool name.
    */
   refuse(call: ToolCall, reason: string): Promise<ToolOutcome>;
   close(): Promise<void>;
@@ -122,7 +127,16 @@ export async function openDispatcher(opts: DispatcherOptions): Promise<Dispatche
 
   return {
     tools: exposed.map((s) => ({ name: s.manifest.name, description: s.manifest.description, input: s.input })),
-    dispatch: async (call) => report(call, await run(call)),
+    async dispatch(call) {
+      let outcome: ToolOutcome;
+      try {
+        outcome = await run(call);
+      } catch (err) {
+        // Nothing above should throw. If it does, the attempt is still reported.
+        outcome = { status: 'error', message: `the call could not be dispatched: ${message(err)}` };
+      }
+      return report(call, outcome);
+    },
     async refuse(call, reason) {
       await ask(governance, call); // asked once, like every call; the answer cannot allow this one
       return report(call, { status: 'denied', reason });

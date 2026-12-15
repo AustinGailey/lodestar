@@ -7,19 +7,28 @@
  * the SDK's surface this file uses, written out locally and checked against the published typings
  * of the pinned version (`AGENT_SDK_VERSION`).
  *
- * Two layers keep the model inside the Buddy's manifest:
- *  1. Every skill is exposed as an in-process MCP tool whose handler calls `session.dispatch`, the
- *     same dispatcher the scripted path uses. Governance is enforced there, in the handler.
- *  2. The session is locked down: no built-in tools, no settings from disk, no MCP server or
- *     plugin but ours, and a PreToolUse hook on every tool that denies any name outside the
- *     manifest. The hook never answers 'ask', and its 'allow' skips no check: layer 1 still runs.
+ * The PreToolUse hook is the one funnel. The host calls it for every tool the model reaches for,
+ * before the host or the SDK's MCP server looks at the input, so the whole dispatcher pass happens
+ * there, on the input exactly as the model sent it:
+ *  - a name that is one of the Buddy's skills on our own server: `session.dispatch`. The dispatcher
+ *    checks the input, asks the policy, runs the skill and writes the record. The hook answers
+ *    `allow` only when that pass ended `ok`; a denial or a failure is answered `deny`, with the
+ *    reason as the text the model reads.
+ *  - any other name (`Bash`, a bare skill name, another server's tool, an unreadable call):
+ *    `session.refuse`, which records the attempt and runs nothing.
+ * So one hook call is one dispatcher pass and one audit record, whatever the host does afterwards.
  *
- * Every attempt reaches the one dispatcher exactly once: a call the hook allows through its handler
- * (`session.dispatch`), a call the hook denies through `session.refuse`, which records it and runs
- * nothing. So governance and the audit record see what the model reached for, `Bash` included.
+ * The SDK tool handlers run no skill. A handler only hands the model the result its hook pass
+ * already produced. The SDK's MCP server checks the input against the skill's shape before it calls
+ * a handler, and drops unknown fields; neither matters here, because the dispatcher has already
+ * judged the raw input, and a handler is reached only for a call that passed. A handler reached
+ * with no result waiting (the hook did not run for it) records a refusal and runs nothing.
+ *
+ * The session is locked down as well: no built-in tools, no settings from disk, no MCP server or
+ * plugin but ours. The hook never answers 'ask'; if it fails, the host blocks the call.
  */
 import type { z } from 'zod';
-import type { ToolOutcome } from '../governance.ts';
+import { UNREADABLE_TOOL, type ToolOutcome } from '../governance.ts';
 import { TurnLimitError, type ModelDriver, type RunSession } from '../harness.ts';
 
 /** Must equal the version pinned in package.json `peerDependencies`. */
@@ -31,8 +40,7 @@ export const DEFAULT_MODEL = 'claude-opus-5-5';
 /** The key of our in-process MCP server. The model sees each skill as `mcp__lodestar__<skill>`. */
 export const SDK_SERVER_NAME = 'lodestar';
 
-/** The tool name recorded for a hook call whose input names no tool. */
-export const UNREADABLE_TOOL = '(unreadable tool call)';
+export { UNREADABLE_TOOL };
 
 export const qualifiedToolName = (skill: string) => `mcp__${SDK_SERVER_NAME}__${skill}`;
 
@@ -118,7 +126,24 @@ export function preToolUseDecision(input: unknown, allowed: ReadonlySet<string>)
   if (i.mcp_server !== undefined && (i.mcp_server?.source !== 'sdk' || i.mcp_server?.name !== SDK_SERVER_NAME)) {
     return answer('deny', `"${i.tool_name}" is not served by the runtime's own MCP server`);
   }
-  return answer('allow', 'a skill in the Buddy manifest; the governance dispatcher decides when it runs');
+  return answer('allow', 'a skill in the Buddy manifest; the governance dispatcher decides whether it runs');
+}
+
+/** JSON with object keys in order, so two inputs with the same content give the same text. */
+export function canonical(value: unknown): string {
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      return Object.fromEntries(Object.keys(o).sort().map((k) => [k, walk(o[k])]));
+    }
+    return v;
+  };
+  try {
+    return JSON.stringify(walk(value)) ?? 'undefined';
+  } catch {
+    return '(not JSON)';
+  }
 }
 
 /** A dispatcher outcome as the MCP tool result the model reads. */
@@ -128,25 +153,56 @@ export function toSdkToolResult(outcome: ToolOutcome): SdkToolResult {
   return { content: [{ type: 'text', text }], isError: true };
 }
 
-/** The locked-down session options for one run. Every skill handler goes through `session.dispatch`. */
+/** The text the model reads for an outcome. */
+const outcomeText = (outcome: ToolOutcome) => toSdkToolResult(outcome).content[0]!.text;
+
+/**
+ * The locked-down session options for one run. The PreToolUse hook makes the one dispatcher pass
+ * for every attempt; the tool handlers only deliver its result (see the file header).
+ */
 export function buildSdkOptions(sdk: AgentSdkModule, session: RunSession, model: string): SdkOptions {
   let calls = 0;
   const nextId = () => `sdk-call-${++calls}`;
+  /** Results of passes that ended `ok`, waiting for the handler of the same call to deliver them. */
+  const waiting: Array<{ tool: string; key: string; text: string }> = [];
+  const skillOf = new Map(session.tools.map((t) => [qualifiedToolName(t.name), t.name]));
+  const allowed = new Set(skillOf.keys());
+  const answer = (permissionDecision: 'allow' | 'deny', permissionDecisionReason: string): PreToolUseOutput => ({
+    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason },
+  });
+
   const tools = session.tools.map((t) =>
-    sdk.tool(t.name, t.description, t.input, async (args) =>
-      toSdkToolResult(await session.dispatch({ id: nextId(), tool: t.name, input: args })),
-    ),
+    sdk.tool(t.name, t.description, t.input, async (args) => {
+      // Never runs the skill. The same call's result if it is here, else the oldest one for this
+      // tool (the SDK may have filled in defaults, so the input can differ from what the hook saw).
+      const key = canonical(args);
+      let at = waiting.findIndex((w) => w.tool === t.name && w.key === key);
+      if (at < 0) at = waiting.findIndex((w) => w.tool === t.name);
+      if (at >= 0) return { content: [{ type: 'text', text: waiting.splice(at, 1)[0]!.text }] };
+      const reason = 'the call reached the tool handler without a result from the PreToolUse hook, so nothing ran';
+      return toSdkToolResult(await session.refuse({ id: nextId(), tool: t.name, input: args }, reason));
+    }),
   );
-  const allowed = new Set(session.tools.map((t) => qualifiedToolName(t.name)));
+
+  // If this throws, the host blocks the call (`onFailure: 'block'`).
   const preToolUse = async (input: unknown): Promise<PreToolUseOutput> => {
-    const answer = preToolUseDecision(input, allowed);
-    if (answer.hookSpecificOutput.permissionDecision === 'allow') return answer; // its handler dispatches it
-    // Denied here, so no handler will run: the dispatcher records the attempt. The call stays denied
-    // whatever happens there, and a failure to record blocks it too (`onFailure: 'block'`).
+    const gate = preToolUseDecision(input, allowed);
     const i = (input && typeof input === 'object' ? input : {}) as Partial<PreToolUseInput>;
-    const tool = typeof i.tool_name === 'string' && i.tool_name ? i.tool_name : UNREADABLE_TOOL;
-    await session.refuse({ id: nextId(), tool, input: i.tool_input }, answer.hookSpecificOutput.permissionDecisionReason);
-    return answer;
+    // The host's own id for the call, so a record can be matched to the SDK transcript.
+    const id = typeof i.tool_use_id === 'string' && i.tool_use_id ? i.tool_use_id : nextId();
+    const name = typeof i.tool_name === 'string' && i.tool_name ? i.tool_name : UNREADABLE_TOOL;
+    const skill = gate.hookSpecificOutput.permissionDecision === 'allow' ? skillOf.get(name) : undefined;
+    if (skill === undefined) {
+      // Not one of our skills: recorded under the name the model used, and nothing runs.
+      const reason = gate.hookSpecificOutput.permissionDecision === 'deny' ? gate.hookSpecificOutput.permissionDecisionReason : 'the tool name could not be read';
+      await session.refuse({ id, tool: name, input: i.tool_input }, reason);
+      return answer('deny', reason);
+    }
+    // The whole pass, on the input as the model sent it: schema, policy, the skill, the record.
+    const outcome = await session.dispatch({ id, tool: skill, input: i.tool_input });
+    if (outcome.status !== 'ok') return answer('deny', outcomeText(outcome));
+    waiting.push({ tool: skill, key: canonical(i.tool_input), text: outcome.text });
+    return answer('allow', 'governance allowed this call and recorded it; the tool hands back its result');
   };
   return {
     model,

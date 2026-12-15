@@ -15,6 +15,9 @@ export interface ToolCall {
   input: unknown;
 }
 
+/** The tool name recorded for an attempt that names no tool. */
+export const UNREADABLE_TOOL = '(unreadable tool call)';
+
 export type Decision = { allow: true } | { allow: false; reason: string };
 
 export type ToolOutcome =

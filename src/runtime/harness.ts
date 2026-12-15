@@ -3,15 +3,16 @@
  *
  * `runBuddy` opens the dispatcher for the Buddy's skills, hands a driver a session and closes up
  * afterwards. A driver is where the model is. It gets tool descriptions and a `dispatch` function
- * (and a `refuse` to report a call its host turned down) and nothing else, so it has no way to
- * reach a skill except through governance.
+ * (and a `refuse` to report a call that is not one of the Buddy's skills) and nothing else, so it
+ * has no way to reach a skill except through governance. A driver hands every attempt to one of the
+ * two, once, with the input as the model sent it, and checks nothing itself.
  *
  * `turnDriver` is the loop for a model that answers one turn at a time:
  *   model turn -> for each tool call: dispatch (before, MCP callTool, after) -> next turn
  * It stops with a `TurnLimitError` when the model has not finished within the turn cap.
  */
 import { openDispatcher, type ToolDescriptor } from './dispatcher.ts';
-import type { Governance, ToolCall, ToolOutcome } from './governance.ts';
+import { UNREADABLE_TOOL, type Governance, type ToolCall, type ToolOutcome } from './governance.ts';
 import type { BuddyManifest } from './manifest.ts';
 import type { Skill } from './skills.ts';
 
@@ -21,7 +22,7 @@ export interface RunSession {
   tools: readonly ToolDescriptor[];
   maxTurns: number;
   dispatch(call: ToolCall): Promise<ToolOutcome>;
-  /** Reports a call the driver's host turned down before any handler ran. Nothing runs. */
+  /** Records an attempt that cannot be a skill call (a host tool, an unreadable call). Nothing runs. */
   refuse(call: ToolCall, reason: string): Promise<ToolOutcome>;
 }
 
@@ -54,7 +55,12 @@ export function turnDriver(next: NextTurn): ModelDriver {
       for (let turn = 1; turn <= session.maxTurns; turn++) {
         const step = await next(transcript, session);
         if ('final' in step) return step.final;
-        const toolCalls = step.toolCalls.map((c) => ({ id: `call-${++calls}`, tool: c.tool, input: c.input }));
+        // Every entry is an attempt and goes to the dispatcher as given, also one that names no tool.
+        const toolCalls = step.toolCalls.map((c: { tool?: unknown; input?: unknown } | null | undefined) => ({
+          id: `call-${++calls}`,
+          tool: typeof c?.tool === 'string' && c.tool ? c.tool : UNREADABLE_TOOL,
+          input: c?.input,
+        }));
         transcript.push({ role: 'assistant', toolCalls });
         for (const call of toolCalls) transcript.push({ role: 'tool', call, outcome: await session.dispatch(call) });
       }

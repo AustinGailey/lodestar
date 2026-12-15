@@ -11,6 +11,7 @@ import {
   AgentSdkMissingError,
   AgentSdkRunError,
   UNREADABLE_TOOL,
+  canonical,
   createAgentSdkDriver,
   preToolUseDecision,
   qualifiedToolName,
@@ -364,16 +365,32 @@ test('agent-sdk driver: package.json pins the SDK as an optional peer, at the ve
   assert.doesNotMatch(source, /from\s+['"]@anthropic-ai\//, 'no static import of the SDK');
 });
 
-/** Stands in for the SDK: keeps what it was given, then plays a model that calls each scripted tool. */
-function fakeSdk(
-  script: Array<{ tool: string; args: Record<string, unknown>; raw?: unknown }>,
-  end: { subtype: string; is_error?: boolean; result?: string; errors?: string[] },
-) {
-  const handlers = new Map<string, (args: Record<string, unknown>) => Promise<SdkToolResult>>();
-  const seen: { options?: SdkOptions; prompt?: string; results: SdkToolResult[]; hookAnswers: string[] } = { results: [], hookAnswers: [] };
+interface FakeStep {
+  /** The skill name. The hook sees it qualified, as the SDK names an MCP tool. */
+  tool: string;
+  args: unknown;
+  /** The hook input as given: a tool name the SDK did not qualify, or no readable input at all. */
+  raw?: unknown;
+  /** Goes straight to the tool handler, as if the host had not run the hook. */
+  skipHook?: true;
+}
+
+/**
+ * Stands in for the SDK: keeps what it was given, then plays a model that makes each scripted call.
+ * Like the real one, it runs the PreToolUse hook on the raw input, and for a call the hook allows
+ * its MCP server checks the input against the tool's shape (dropping unknown fields) before the
+ * handler: input that fails never reaches the handler.
+ */
+function fakeSdk(script: FakeStep[], end: { subtype: string; is_error?: boolean; result?: string; errors?: string[] }) {
+  const registered = new Map<string, { shape: z.ZodRawShape; handler: (args: Record<string, unknown>) => Promise<SdkToolResult> }>();
+  const seen: { options?: SdkOptions; prompt?: string; results: SdkToolResult[]; hookAnswers: string[]; hookReasons: string[] } = {
+    results: [],
+    hookAnswers: [],
+    hookReasons: [],
+  };
   const sdk: AgentSdkModule = {
-    tool(name, _description, _shape, handler) {
-      handlers.set(name, handler);
+    tool(name, _description, shape, handler) {
+      registered.set(name, { shape, handler });
       return { name };
     },
     createSdkMcpServer: (options) => ({ type: 'sdk', ...options }),
@@ -381,12 +398,23 @@ function fakeSdk(
       seen.options = options;
       seen.prompt = prompt;
       const hook = options.hooks.PreToolUse[0]!.hooks[0]!;
+      let n = 0;
       for (const step of script) {
-        // `raw` is the hook input as given: a tool name the SDK did not qualify, or no readable input at all.
-        const answer = await hook('raw' in step ? step.raw : hookInput({ tool_name: qualifiedToolName(step.tool), tool_input: step.args }));
-        seen.hookAnswers.push(answer.hookSpecificOutput.permissionDecision);
-        const handler = handlers.get(step.tool);
-        if (answer.hookSpecificOutput.permissionDecision === 'allow' && handler) seen.results.push(await handler(step.args));
+        n++;
+        let allowed = step.skipHook === true;
+        if (!step.skipHook) {
+          const input = 'raw' in step ? step.raw : hookInput({ tool_name: qualifiedToolName(step.tool), tool_input: step.args, tool_use_id: `toolu_${n}` });
+          const answer = (await hook(input)).hookSpecificOutput;
+          seen.hookAnswers.push(answer.permissionDecision);
+          seen.hookReasons.push(answer.permissionDecisionReason);
+          allowed = answer.permissionDecision === 'allow';
+        }
+        const tool = registered.get(step.tool);
+        if (allowed && tool) {
+          const parsed = z.object(tool.shape).safeParse(step.args);
+          if (parsed.success) seen.results.push(await tool.handler(parsed.data as Record<string, unknown>));
+          else seen.results.push({ content: [{ type: 'text', text: 'MCP error -32602: Input validation error' }], isError: true });
+        }
         yield { type: 'assistant' };
       }
       yield { type: 'result', ...end };
@@ -395,7 +423,7 @@ function fakeSdk(
   return { sdk, seen };
 }
 
-test('agent-sdk driver: tool handlers go through the same dispatcher, and the session is locked down', async () => {
+test('agent-sdk driver: tool calls go through the same dispatcher, and the session is locked down', async () => {
   const { skill, runs } = counted();
   const other = counted('shout');
   const { governance, log } = spy(['echo']);
@@ -413,18 +441,18 @@ test('agent-sdk driver: tool handlers go through the same dispatcher, and the se
   assert.equal(result.final, 'all done');
   assert.equal(seen.prompt, 'say hello');
   assert.deepEqual(log, [
-    'before sdk-call-1 echo {"text":"hello"}',
-    'after sdk-call-1 echo ok',
-    'before sdk-call-2 echo {"text":5}',
-    'after sdk-call-2 echo denied',
-    'before sdk-call-3 mcp__lodestar__shout {"text":"x"}',
-    'after sdk-call-3 mcp__lodestar__shout denied',
+    'before toolu_1 echo {"text":"hello"}',
+    'after toolu_1 echo ok',
+    'before toolu_2 echo {"text":5}',
+    'after toolu_2 echo denied',
+    'before toolu_3 mcp__lodestar__shout {"text":"x"}',
+    'after toolu_3 mcp__lodestar__shout denied',
   ]);
-  assert.equal(runs(), 1, 'the handler ran once: the hook allowing a call skips no governance check');
-  assert.deepEqual(seen.hookAnswers, ['allow', 'allow', 'deny']);
+  assert.equal(runs(), 1, 'the skill ran once, in the dispatcher pass the hook made');
+  assert.deepEqual(seen.hookAnswers, ['allow', 'deny', 'deny'], 'the hook allows only a call the dispatcher let through');
   assert.equal(other.runs(), 0);
-  assert.deepEqual(seen.results[0], { content: [{ type: 'text', text: 'hello' }] });
-  assert.equal(seen.results[1]?.isError, true);
+  assert.deepEqual(seen.results, [{ content: [{ type: 'text', text: 'hello' }] }], 'the handler hands back the result of that pass');
+  assert.match(seen.hookReasons[1]!, /Denied by governance: the input does not match the schema of "echo"/);
 
   const o = seen.options!;
   assert.deepEqual(o.tools, [], 'built-in tools are off');
@@ -445,12 +473,13 @@ test('agent-sdk driver: tool handlers go through the same dispatcher, and the se
   assert.equal(o.hooks.PreToolUse[0]!.onFailure, 'block');
 });
 
-test('agent-sdk driver: with no policy the handler denies, and SDK error results become clear errors', async () => {
+test('agent-sdk driver: with no policy every call is denied, and SDK error results become clear errors', async () => {
   const { skill, runs } = counted();
   const denied = fakeSdk([{ tool: 'echo', args: { text: 'x' } }], { subtype: 'success', is_error: false, result: 'ok' });
   await runBuddy({ buddy: buddyWith(['echo']), skills: [skill], driver: await createAgentSdkDriver({ load: async () => denied.sdk }), prompt: 'go' });
   assert.equal(runs(), 0);
-  assert.match(denied.seen.results[0]!.content[0]!.text, /Denied by governance: no governance policy is configured/);
+  assert.deepEqual(denied.seen.results, [], 'no handler ran');
+  assert.match(denied.seen.hookReasons[0]!, /Denied by governance: no governance policy is configured/);
 
   const capped = fakeSdk([], { subtype: 'error_max_turns' });
   await assert.rejects(
@@ -470,9 +499,9 @@ test('agent-sdk driver: a call the hook denies is recorded by the dispatcher, on
   const audit = new AuditRecorder({ before: () => ({ allow: true }), after: () => {} });
   const { sdk, seen } = fakeSdk(
     [
-      { tool: 'Bash', args: {}, raw: hookInput({ tool_name: 'Bash', tool_input: { command: 'ls' } }) },
-      { tool: 'echo', args: {}, raw: hookInput({ tool_name: 'echo', tool_input: { text: 'bare name' } }) },
-      { tool: 'echo', args: {}, raw: hookInput({ tool_input: { text: 'x' }, mcp_server: { name: 'other', source: 'project' } }) },
+      { tool: 'Bash', args: {}, raw: hookInput({ tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 'toolu_a' }) },
+      { tool: 'echo', args: {}, raw: hookInput({ tool_name: 'echo', tool_input: { text: 'bare name' }, tool_use_id: 'toolu_b' }) },
+      { tool: 'echo', args: {}, raw: hookInput({ tool_input: { text: 'x' }, tool_use_id: 'toolu_c', mcp_server: { name: 'other', source: 'project' } }) },
       { tool: 'echo', args: {}, raw: null },
       { tool: 'echo', args: { text: 'hello' } },
     ],
@@ -486,13 +515,13 @@ test('agent-sdk driver: a call the hook denies is recorded by the dispatcher, on
   assert.deepEqual(
     audit.entries.map((e) => [e.call.id, e.call.tool, e.outcome.status]),
     [
-      ['sdk-call-1', 'Bash', 'denied'],
-      ['sdk-call-2', 'echo', 'denied'],
-      ['sdk-call-3', 'mcp__lodestar__echo', 'denied'],
-      ['sdk-call-4', UNREADABLE_TOOL, 'denied'],
-      ['sdk-call-5', 'echo', 'ok'],
+      ['toolu_a', 'Bash', 'denied'],
+      ['toolu_b', 'echo', 'denied'],
+      ['toolu_c', 'mcp__lodestar__echo', 'denied'],
+      ['sdk-call-1', UNREADABLE_TOOL, 'denied'],
+      ['toolu_5', 'echo', 'ok'],
     ],
-    'one record per attempt, allowed or denied',
+    'one record per attempt, allowed or denied, under the id the host gave the call',
   );
   assert.deepEqual(audit.entries[0]!.call.input, { command: 'ls' }, 'with the input the model sent');
   const first = audit.entries[0]!.outcome;
@@ -528,6 +557,222 @@ test('dispatcher: refuse asks and tells the policy once and never runs the skill
   } finally {
     await failing.close();
   }
+});
+
+// ---- One dispatcher pass and one audit record per attempt, on both drivers ----
+
+/** The echo skill, or one that always throws; either way it counts its runs. */
+function skillSet(failing = false) {
+  let runs = 0;
+  const echo = defineSkill({ name: 'echo', description: 'Returns the text it is given.' }, { text: z.string() }, ({ text }) => {
+    runs++;
+    if (failing) throw new Error('disk on fire');
+    return text;
+  });
+  const shout = defineSkill({ name: 'shout', description: 'Not in the manifest.' }, { text: z.string() }, ({ text }) => {
+    runs++;
+    return text.toUpperCase();
+  });
+  return { skills: [echo, shout], runs: () => runs };
+}
+
+const throwingPolicy: Governance = {
+  before: () => {
+    throw new Error('policy store unreachable');
+  },
+  after: () => {},
+};
+
+interface AttemptCase {
+  name: string;
+  tool: string;
+  input: unknown;
+  /** The policy inside the recorder. Default: allows "echo", "shout" and "made_up". `null`: none. */
+  policy?: Governance | null;
+  failing?: true;
+  status: ToolOutcome['status'];
+  /** How often a skill handler really ran. */
+  runs: 0 | 1;
+  /** The tool name on the SDK driver's record, when it is not the skill name. */
+  sdkTool?: string;
+}
+
+/** Every way one attempt can end. Each case runs on both drivers. */
+const ATTEMPTS: AttemptCase[] = [
+  { name: 'allowed, valid input', tool: 'echo', input: { text: 'hi' }, status: 'ok', runs: 1 },
+  { name: 'denied by the policy', tool: 'echo', input: { text: 'hi' }, policy: allowListPolicy([]), status: 'denied', runs: 0 },
+  { name: 'no policy', tool: 'echo', input: { text: 'hi' }, policy: null, status: 'denied', runs: 0 },
+  { name: 'the policy throws', tool: 'echo', input: { text: 'hi' }, policy: throwingPolicy, status: 'denied', runs: 0 },
+  { name: 'a field of the wrong type', tool: 'echo', input: { text: 123 }, status: 'denied', runs: 0 },
+  { name: 'a required field missing', tool: 'echo', input: {}, status: 'denied', runs: 0 },
+  { name: 'an unknown field', tool: 'echo', input: { text: 'hi', extra: 1 }, status: 'denied', runs: 0 },
+  { name: 'input that is not an object', tool: 'echo', input: 'hi', status: 'denied', runs: 0 },
+  { name: 'input that is a list', tool: 'echo', input: [1], status: 'denied', runs: 0 },
+  { name: 'no input', tool: 'echo', input: null, status: 'denied', runs: 0 },
+  { name: 'bad input and a policy that denies', tool: 'echo', input: { text: 1 }, policy: allowListPolicy([]), status: 'denied', runs: 0 },
+  { name: 'an unknown tool', tool: 'made_up', input: { text: 'hi' }, status: 'denied', runs: 0, sdkTool: 'mcp__lodestar__made_up' },
+  { name: 'a skill outside the manifest', tool: 'shout', input: { text: 'hi' }, status: 'denied', runs: 0, sdkTool: 'mcp__lodestar__shout' },
+  { name: 'the skill throws', tool: 'echo', input: { text: 'hi' }, failing: true, status: 'error', runs: 1 },
+];
+
+const recorderFor = (c: { policy?: Governance | null }) =>
+  new AuditRecorder(c.policy === null ? undefined : (c.policy ?? allowListPolicy(['echo', 'shout', 'made_up'])));
+
+test('scripted driver: every attempt, however it ends, is one dispatcher pass and one audit record', async () => {
+  for (const c of ATTEMPTS) {
+    const { skills, runs } = skillSet(c.failing);
+    const audit = recorderFor(c);
+    const result = await runBuddy({ buddy: buddyWith(['echo']), skills, governance: audit, driver: callThenReport(c.tool, c.input), prompt: 'go' });
+    assert.equal(audit.entries.length, 1, `${c.name}: one record`);
+    const entry = audit.entries[0]!;
+    assert.deepEqual(entry.call, { id: 'call-1', tool: c.tool, input: c.input }, `${c.name}: recorded as the model sent it`);
+    assert.equal(entry.outcome.status, c.status, `${c.name}: ${c.status}`);
+    assert.deepEqual(JSON.parse(result.final), entry.outcome, `${c.name}: the model gets the recorded outcome`);
+    assert.equal(runs(), c.runs, `${c.name}: skill runs`);
+  }
+
+  // Attempts only this driver can make: an entry that names no tool, and no entry at all.
+  for (const entry of [null, {}, { tool: 7, input: { text: 'x' } }, { tool: '', input: 1 }]) {
+    const { skills, runs } = skillSet();
+    const audit = recorderFor({});
+    const driver = scriptedDriver([{ toolCalls: [entry as unknown as { tool: string; input: unknown }] }, { final: 'done' }]);
+    await runBuddy({ buddy: buddyWith(['echo']), skills, governance: audit, driver, prompt: 'go' });
+    assert.deepEqual(
+      audit.entries.map((e) => [e.call.id, e.call.tool, e.outcome.status]),
+      [['call-1', UNREADABLE_TOOL, 'denied']],
+      `an entry with no tool name is one denied record: ${JSON.stringify(entry)}`,
+    );
+    assert.equal(runs(), 0);
+  }
+});
+
+test('agent-sdk driver: every attempt, however it ends, is one dispatcher pass and one audit record', async () => {
+  const done = { subtype: 'success', is_error: false, result: 'done' };
+  for (const c of ATTEMPTS) {
+    const { skills, runs } = skillSet(c.failing);
+    const audit = recorderFor(c);
+    const { sdk, seen } = fakeSdk([{ tool: c.tool, args: c.input }], done);
+    await runBuddy({ buddy: buddyWith(['echo']), skills, governance: audit, driver: await createAgentSdkDriver({ load: async () => sdk }), prompt: 'go' });
+    assert.equal(audit.entries.length, 1, `${c.name}: one record`);
+    const entry = audit.entries[0]!;
+    assert.deepEqual(entry.call, { id: 'toolu_1', tool: c.sdkTool ?? c.tool, input: c.input }, `${c.name}: recorded as the model sent it`);
+    assert.equal(entry.outcome.status, c.status, `${c.name}: ${c.status}`);
+    assert.equal(runs(), c.runs, `${c.name}: skill runs`);
+    // What the model reads is the recorded outcome: the result through the handler, anything else as the hook's reason.
+    if (entry.outcome.status === 'ok') {
+      assert.deepEqual(seen.hookAnswers, ['allow'], c.name);
+      assert.deepEqual(seen.results, [{ content: [{ type: 'text', text: entry.outcome.text }] }], c.name);
+    } else {
+      assert.deepEqual(seen.hookAnswers, ['deny'], c.name);
+      assert.deepEqual(seen.results, [], `${c.name}: no handler ran`);
+      const why = entry.outcome.status === 'denied' ? entry.outcome.reason : entry.outcome.message;
+      assert.ok(seen.hookReasons[0]!.includes(why), `${c.name}: the model reads the recorded reason`);
+    }
+  }
+
+  // Attempts only this driver's host can make. None of them can run a skill, whatever the policy says.
+  const hostOnly: Array<{ name: string; step: FakeStep; id: string; tool: string; input: unknown }> = [
+    { name: 'a built-in tool', step: { tool: 'Bash', args: {}, raw: hookInput({ tool_name: 'Bash', tool_input: { command: 'ls' } }) }, id: 'toolu_1', tool: 'Bash', input: { command: 'ls' } },
+    { name: 'a bare skill name', step: { tool: 'echo', args: {}, raw: hookInput({ tool_name: 'echo' }) }, id: 'toolu_1', tool: 'echo', input: { text: 'x' } },
+    {
+      name: "another server's tool",
+      step: { tool: 'echo', args: {}, raw: hookInput({ mcp_server: { name: 'other', source: 'project' } }) },
+      id: 'toolu_1',
+      tool: 'mcp__lodestar__echo',
+      input: { text: 'x' },
+    },
+    { name: 'an unreadable hook input', step: { tool: 'echo', args: {}, raw: null }, id: 'sdk-call-1', tool: UNREADABLE_TOOL, input: undefined },
+    { name: 'a hook input with no tool name', step: { tool: 'echo', args: {}, raw: { hook_event_name: 'PreToolUse', tool_input: { a: 1 } } }, id: 'sdk-call-1', tool: UNREADABLE_TOOL, input: { a: 1 } },
+    { name: 'a handler reached without the hook', step: { tool: 'echo', args: { text: 'x' }, skipHook: true }, id: 'sdk-call-1', tool: 'echo', input: { text: 'x' } },
+  ];
+  for (const h of hostOnly) {
+    const { skills, runs } = skillSet();
+    const audit = new AuditRecorder({ before: () => ({ allow: true }), after: () => {} });
+    const { sdk, seen } = fakeSdk([h.step], done);
+    await runBuddy({ buddy: buddyWith(['echo']), skills, governance: audit, driver: await createAgentSdkDriver({ load: async () => sdk }), prompt: 'go' });
+    assert.deepEqual(
+      audit.entries.map((e) => [e.call, e.outcome.status]),
+      [[{ id: h.id, tool: h.tool, input: h.input }, 'denied']],
+      `${h.name}: one denied record`,
+    );
+    assert.equal(runs(), 0, `${h.name}: nothing ran`);
+    for (const r of seen.results) assert.equal(r.isError, true, `${h.name}: no result reaches the model`);
+  }
+});
+
+test('agent-sdk driver: many attempts in one run give as many records, and each result goes to its own call', async () => {
+  const { skills, runs } = skillSet();
+  const audit = recorderFor({});
+  const steps: FakeStep[] = [
+    { tool: 'echo', args: { text: 123 } },
+    { tool: 'echo', args: {} },
+    { tool: 'echo', args: { text: 'hi', extra: 1 } },
+    { tool: 'echo', args: { text: 'hi' } },
+    { tool: 'echo', args: { text: 'again' } },
+    { tool: 'echo', args: { text: 'hi' } },
+  ];
+  const { sdk, seen } = fakeSdk(steps, { subtype: 'success', is_error: false, result: 'done' });
+  await runBuddy({ buddy: buddyWith(['echo']), skills, governance: audit, driver: await createAgentSdkDriver({ load: async () => sdk }), prompt: 'go', maxTurns: 10 });
+  assert.deepEqual(
+    audit.entries.map((e) => [e.call.id, e.call.input, e.outcome.status]),
+    [
+      ['toolu_1', { text: 123 }, 'denied'],
+      ['toolu_2', {}, 'denied'],
+      ['toolu_3', { text: 'hi', extra: 1 }, 'denied'],
+      ['toolu_4', { text: 'hi' }, 'ok'],
+      ['toolu_5', { text: 'again' }, 'ok'],
+      ['toolu_6', { text: 'hi' }, 'ok'],
+    ],
+    'six attempts, six records, each with the input as sent: the unknown field is refused, not dropped',
+  );
+  assert.equal(runs(), 3);
+  assert.deepEqual(seen.results.map((r) => r.content[0]!.text), ['hi', 'again', 'hi']);
+
+  // Handlers that answer in another order than their hooks ran still get their own result.
+  const kept = new Map<string, (args: Record<string, unknown>) => Promise<SdkToolResult>>();
+  const out: string[] = [];
+  const reordered: AgentSdkModule = {
+    tool(name, _d, _s, handler) {
+      kept.set(name, handler);
+      return { name };
+    },
+    createSdkMcpServer: (o) => ({ type: 'sdk', ...o }),
+    async *query({ options }) {
+      const hook = options.hooks.PreToolUse[0]!.hooks[0]!;
+      await hook(hookInput({ tool_input: { text: 'one' }, tool_use_id: 'toolu_p1' }));
+      await hook(hookInput({ tool_input: { text: 'two' }, tool_use_id: 'toolu_p2' }));
+      for (const text of ['two', 'one', 'three']) out.push((await kept.get('echo')!({ text })).content[0]!.text);
+      yield { type: 'result', subtype: 'success', is_error: false, result: 'done' };
+    },
+  };
+  const audit2 = recorderFor({});
+  const second = skillSet();
+  await runBuddy({ buddy: buddyWith(['echo']), skills: second.skills, governance: audit2, driver: await createAgentSdkDriver({ load: async () => reordered }), prompt: 'go' });
+  assert.deepEqual(out.slice(0, 2), ['two', 'one']);
+  assert.match(out[2]!, /Denied by governance: the call reached the tool handler without a result/);
+  assert.equal(second.runs(), 2, 'a handler call with nothing waiting runs nothing');
+  assert.deepEqual(audit2.entries.map((e) => [e.call.id, e.outcome.status]), [['toolu_p1', 'ok'], ['toolu_p2', 'ok'], ['sdk-call-1', 'denied']]);
+});
+
+test('agent-sdk driver: a result that could not be recorded is withheld, and the handlers never run a skill', async () => {
+  const { skills } = skillSet();
+  const deaf: Governance = {
+    before: () => ({ allow: true }),
+    after: () => {
+      throw new Error('audit store unreachable');
+    },
+  };
+  const { sdk, seen } = fakeSdk([{ tool: 'echo', args: { text: 'secret' } }], { subtype: 'success', is_error: false, result: 'done' });
+  await runBuddy({ buddy: buddyWith(['echo']), skills, governance: deaf, driver: await createAgentSdkDriver({ load: async () => sdk }), prompt: 'go' });
+  assert.deepEqual(seen.hookAnswers, ['deny']);
+  assert.match(seen.hookReasons[0]!, /withheld.*audit store unreachable/);
+  assert.deepEqual(seen.results, []);
+  assert.doesNotMatch(JSON.stringify(seen), /secret/);
+
+  const source = readFileSync(new URL('../src/runtime/drivers/agent-sdk.ts', import.meta.url), 'utf8');
+  assert.equal(source.match(/session\.dispatch\(/g)?.length, 1, 'one dispatch call site in the SDK driver: the hook');
+  assert.doesNotMatch(source, /safeParse|\.parse\(/, 'the SDK driver checks no input itself');
+  assert.equal(canonical({ b: 1, a: [{ d: 1, c: 2 }] }), canonical({ a: [{ c: 2, d: 1 }], b: 1 }));
 });
 
 test('agent-sdk driver: a success result that carries an API error is an error, never the answer', async () => {
