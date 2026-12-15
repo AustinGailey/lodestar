@@ -15,6 +15,7 @@ import type { Agent } from '../bus/agents.ts';
 import { assign, branchFor, claimPath, recall, type Claim } from '../bus/claims.ts';
 import { post, KINDS, type Kind } from '../bus/messages.ts';
 import { decidePost } from '../bus/posts.ts';
+import { CommandLauncher, DISPATCH_CMD_ENV } from '../dispatch/launcher.ts';
 import { api } from '../github.ts';
 import { loadMatrix } from '../matrix/load.ts';
 import { authorsOf, evaluate, listReviews, prHead, readRequest } from '../review/review.ts';
@@ -69,12 +70,6 @@ export function decisionBody(verdict: string, text: string | undefined): string 
 /** Body for a dispatch order. */
 export function orderBody(opp: string, to: string, note: string | undefined): string {
   return `Dispatch: take ${opp}${ROLE_TARGETS.has(to) ? ` (first free ${to})` : ''}.${note?.trim() ? `\n\n${note.trim()}` : ''}`;
-}
-
-function spawnDetached(command: string, args: string[], env: Record<string, string>, cwd: string) {
-  const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, detached: true, stdio: 'ignore' });
-  child.on('error', () => {});
-  child.unref();
 }
 
 function runToEnd(command: string, args: string[], cwd: string, timeoutMs: number): Promise<{ code: number; out: string }> {
@@ -169,10 +164,12 @@ export class LiveCommander implements Commander {
         }
         post(repo, me, { to: [to], kind: 'order', opp, body: orderBody(opp, to, note) });
         // Optional hook to actually start a session (e.g. a script that launches a cloud agent).
-        // Values go through the environment, never through a shell.
-        const hook = process.env.LODESTAR_DISPATCH_CMD;
+        // The same launcher `lodestar dispatch` uses: values go through the environment, never
+        // through a shell. This stays a human's order: no limit applies and no slot is reserved.
+        const hook = process.env[DISPATCH_CMD_ENV];
         if (hook) {
-          spawnDetached(hook, [], { LODESTAR_DISPATCH_OPP: opp, LODESTAR_DISPATCH_TO: to, LODESTAR_DISPATCH_NOTE: note ?? '', LODESTAR_DISPATCH_BY: me.id }, repo);
+          const env = { LODESTAR_DISPATCH_OPP: opp, LODESTAR_DISPATCH_TO: to, LODESTAR_DISPATCH_NOTE: note ?? '', LODESTAR_DISPATCH_BY: me.id };
+          void new CommandLauncher(hook, repo).launch({ opp, agentId: to, role: 'builder', prompt: orderBody(opp, to, note), env }).catch(() => {});
         }
         return { ok: true, message: `sent ${to} onto ${opp}${assigned}${hook ? '; dispatch hook started' : ''}` };
       }
