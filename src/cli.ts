@@ -44,7 +44,7 @@ import { logEvent, SEVERITIES, type Severity } from './bus/events.ts';
 import { Cap, UNITS, describeCap, describeTotals, fileCap, liftPause, pickupVerdict, recordSpend, setCap, spendStatus, type SpendStatus, type Unit } from './bus/spend.ts';
 import { decidePost, DuplicateRef, kindOf, listPosts, markPublished, queuePost, recordLegal, type QueuedPost } from './bus/posts.ts';
 import { adapterFor, loadPublishConfig } from './publish/config.ts';
-import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, legalRecordVerdict, legalState, scheduleProblem, stuckPosts } from './publish/rules.ts';
+import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, legalRecordVerdict, legalState, lockNote, rejectedLockNote, scheduleProblem, stuckPosts } from './publish/rules.ts';
 import { describeResult, runDue } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
 import { readLive } from './warroom/sources.ts';
@@ -1680,9 +1680,14 @@ async function main(argv: string[]) {
         const state = legalState(config, p);
         return state === 'off' ? '' : ` · legal: ${state}`;
       };
+      // A post a run took and recorded no result for: said in the post's first line, in `posts list` and `posts due`.
+      const lockShown = (p: QueuedPost) => {
+        const note = p.state === 'approved' ? lockNote(p) : undefined;
+        return note ? ` · ${note.startsWith('held: ') ? `HELD: ${note.slice('held: '.length)}` : `SENDING: ${note}`}` : '';
+      };
       const show = (p: QueuedPost) =>
         console.log(
-          `${p.id}  [${p.state}] ${kindOf(p)} → ${p.channel} (${p.theater}) by ${p.author}${p.opp ? ` · ${p.opp}` : ''}${p.ref ? ` · ref ${p.ref}` : ''}${legalOf(p)}${p.scheduledFor ? ` · at ${p.scheduledFor}` : ''}${p.sendHeld ? ' · HELD: a send may have gone out, check the channel' : ''}${p.attempts?.length ? ` · last send failed: ${p.attempts.at(-1)!.error}` : ''}\n   ${p.body.replace(/\n/g, '\n   ')}\n`,
+          `${p.id}  [${p.state}] ${kindOf(p)} → ${p.channel} (${p.theater}) by ${p.author}${p.opp ? ` · ${p.opp}` : ''}${p.ref ? ` · ref ${p.ref}` : ''}${legalOf(p)}${p.scheduledFor ? ` · at ${p.scheduledFor}` : ''}${p.sendHeld ? ' · HELD: a send may have gone out, check the channel' : ''}${lockShown(p)}${p.attempts?.length ? ` · last send failed: ${p.attempts.at(-1)!.error}` : ''}\n   ${p.body.replace(/\n/g, '\n   ')}\n`,
         );
       const withLegal = (p: QueuedPost) => ({ ...p, kind: kindOf(p), legalState: legalState(config, p) });
       switch (sub) {
@@ -1757,7 +1762,12 @@ async function main(argv: string[]) {
           // Identities are declared, not authenticated: the human role only counts for an identity registered as a human.
           const actor: Agent = isHumanActor(agent, humans) || agent.role !== 'human' ? agent : { ...agent, role: 'builder' };
           if (actor !== agent && sub === 'reject') fail(`${agent.id} declares the human role but is not registered as a human on the bus (\`lodestar hello --role human\`); only a human rejects a post`);
-          return show(decidePost(repo, actor, id, sub, flags.reason, (p) => approveVerdict(policy, config, agent, p, Date.now(), humans)));
+          const decided = decidePost(repo, actor, id, sub, flags.reason, (p) => approveVerdict(policy, config, agent, p, Date.now(), humans));
+          show(decided);
+          // A run had taken this post: rejecting it stops every later run, but that one send may be out.
+          const taken = decided.state === 'rejected' ? rejectedLockNote(decided) : undefined;
+          if (taken) console.log(taken);
+          return;
         }
         case 'due': {
           const all = listPosts(fetchBus(repo));

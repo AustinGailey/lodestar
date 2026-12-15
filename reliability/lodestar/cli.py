@@ -16,12 +16,18 @@
   report <app> [--md FILE]              the audit table (markdown)
   needs-you [--json]                    red critical/daily journeys as Needs-you items (decision cards)
   release <app> --who W --note N [--version V] [--verify "SHELL CMD"] [--rollback "SHELL CMD"]
-          [--verify-attempts N (1)] [--verify-wait SECONDS (10)] [-- publish cmd...] | --done TOKEN | --abort TOKEN | --status
+          [--verify-attempts N (1)] [--verify-wait SECONDS (10)] [--publish-timeout S (3600)] [--verify-timeout S (600)]
+          [--rollback-timeout S (900)] [-- publish cmd...] | --done TOKEN [same flags] | --abort TOKEN | --status
                                         gate, publish, then verify; a failed verify runs the rollback. Exit 0 PUBLISHED ·
-                                        2 REFUSED · 3 ROLLED BACK · 4 ROLLBACK FAILED (still live) · else the publish
-                                        127 the publish command could not start · else the publish command's own.
-                                        --verify/--rollback default to app.json release.verify/.rollback; a bad or
-                                        missing value for any of the four verify flags is a usage error (exit 1)
+                                        2 REFUSED · 3 ROLLED BACK · 4 ROLLBACK FAILED (still live) · 124 the publish
+                                        command timed out · 127 it could not start · 129/143 the gate was ended by
+                                        SIGHUP/SIGTERM · else the publish command's own.
+                                        Without a publish command it prints GO <token>; publish, then --done <token> runs
+                                        verify (and rollback) with the same exit codes, or --abort <token> gives up.
+                                        --verify/--rollback default to app.json release.verify/.rollback, the timeouts
+                                        (seconds; verify is per attempt) to release.timeouts.{publish,verify,rollback}.
+                                        A command over its limit is killed with its process group and counts as failed.
+                                        A bad or missing value for any of these flags is a usage error (exit 1)
   intake <file.json>                    file a report-broken payload by hand
   serve [--port 4677]                   dashboard + /intake endpoint
   sample <app> [--port P]               run a sample app in the foreground so you can click through it
@@ -55,12 +61,13 @@ def needs_you():
         s = gate.stuck(app)
         if s:   # a release that failed its verify and was not rolled back is still live: someone has to act
             v, rb, err = s["detail"].get("verify") or {}, s["detail"].get("rollback"), s["detail"].get("error")
+            one = gate.one_line   # version, error text and command output are someone else's text: one line, no control characters
             out.append({"id": "lodestar-%s-release" % app, "app": app, "journey": "release", "criticality": "critical",
-                        "title": "%s release %s failed its check after publishing and is still live" % (h["name"], s["version"] or "(no version)"),
-                        "why": ("the gate stopped before it had a result: %s" % " ".join(str(err).split())[:300]) if err else
-                               "verify exited %s after %s attempt(s); %s. %s" % (v.get("rc"), v.get("attempts"), "the rollback command exited %s" % rb.get("rc") if rb else "no rollback command is configured",
-                                                                               ((rb or {}).get("tail") or v.get("tail") or "").strip()[-160:]),
-                        "subject": s["version"], "since": s["at"], "count": 1, "route": None, "dashboard": "http://localhost:4677/#/map/%s" % app})
+                        "title": "%s release %s failed its check after publishing and is still live" % (one(h["name"], 80), one(s["version"], 80) or "(no version)"),
+                        "why": ("the gate stopped before it had a result: %s" % one(err, 300)) if err else
+                               "verify %s after %s attempt(s); %s. %s" % (gate.how(v, "exited"), v.get("attempts"), "the rollback command %s" % gate.how(rb, "exited") if rb else "no rollback command is configured",
+                                                                        one(((rb or {}).get("tail") or v.get("tail") or "")[-400:], 100000)[-160:]),
+                        "subject": one(s["version"], 120) if s["version"] is not None else None, "since": s["at"], "count": 1, "route": None, "dashboard": "http://localhost:4677/#/map/%s" % app})
         for j in h["journeys"]:
             if j["status"] == "red" and j["criticality"] in ("critical", "daily"):
                 f = j["failures"][0] if j["failures"] else {}
@@ -177,7 +184,8 @@ def main(a=None):
         cmd = rest[rest.index("--") + 1:] if "--" in rest else None
         rest = rest[:rest.index("--")] if "--" in rest else rest   # flags are read before `--`; the publish command is left alone
         text = lambda k: (lambda v: v if isinstance(v, str) else None)(opt(rest, k))
-        for k in ("--verify", "--rollback", "--verify-attempts", "--verify-wait"):   # these never mean "on": a missing value is a mistake
+        limits = ("--publish-timeout", "--verify-timeout", "--rollback-timeout")
+        for k in ("--verify", "--rollback", "--verify-attempts", "--verify-wait") + limits:   # these never mean "on": a missing value is a mistake
             if k in rest and text(k) is None:
                 print("release: %s needs a value (nothing was published)" % k, file=sys.stderr)
                 return 1
@@ -186,9 +194,15 @@ def main(a=None):
         except ValueError:
             print("release: --verify-attempts takes a whole number and --verify-wait takes seconds (nothing was published)", file=sys.stderr)
             return 1
+        try:
+            publish_t, verify_t, rollback_t = (float(text(k)) if text(k) is not None else None for k in limits)
+        except ValueError:
+            print("release: --publish-timeout, --verify-timeout and --rollback-timeout take seconds (nothing was published)", file=sys.stderr)
+            return 1
         return gate.release(app, opt(rest, "--who", os.environ.get("USER")), opt(rest, "--note", ""), opt(rest, "--version"), cmd,
                             done=opt(rest, "--done"), abort=opt(rest, "--abort"), force_reason=opt(rest, "--force"),
-                            verify=text("--verify"), rollback=text("--rollback"), verify_attempts=attempts, verify_wait=wait)
+                            verify=text("--verify"), rollback=text("--rollback"), verify_attempts=attempts, verify_wait=wait,
+                            publish_timeout=publish_t, verify_timeout=verify_t, rollback_timeout=rollback_t)
     elif c == "map":
         from . import map as mapmod
         served = mapmod.ensure_serve() if "--ensure-serve" in rest else None

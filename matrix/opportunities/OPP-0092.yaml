@@ -1,0 +1,20 @@
+id: OPP-0092
+title: "Publishing: a human-only way to send a held post again without queueing
+  it anew"
+type: build
+pillar: golden-path
+status: candidate
+summary: "Today a post whose send lock or hold nobody finished is settled by
+  recording it as published, or by a human rejecting it and queueing it again,
+  which sends it through the legal gate and approval a second time (decision
+  0025). If that proves too heavy for a post that clearly did not go out, a
+  human-only command with a recorded reason could clear the lock for one more
+  send. It needs its own plan: it is a new way past a safety stop, so who may
+  run it, how the identity is checked and what is recorded all have to be
+  decided by a human first. Raised at the plan check of OPP-0059 (question Q1);
+  not needed today."
+source:
+  - OPP-0059
+depends_on: []
+agent_mode: human-led
+acceptance: []

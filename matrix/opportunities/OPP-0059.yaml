@@ -2,7 +2,7 @@ id: OPP-0059
 title: "Publishing: a lock so two runners cannot send the same post at once"
 type: build
 pillar: golden-path
-status: scored
+status: done
 summary: "posts run has no lock: two runners started at the same moment can both
   send a due post before either records it (docs/publishing.md, Limits). Take a
   per-post or per-run lock on the bus before the adapter is called, so delivery
@@ -12,7 +12,21 @@ source:
   - OPP-0042
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "posts run calls a sending adapter for a post only after a compare-and-set
+    on the bus recorded this run as its sender, with approval, legal and hold
+    checked in that transaction."
+  - "Two runners racing on one due post produce one adapter call; the other
+    reports blocked and exits as for any blocked post."
+  - "The lock is removed in the same bus commit that records published, failed
+    or held; only a failure of the adapter call itself frees it for a retry, and
+    a failure after the adapter returned never frees the lock."
+  - "A lock with no result is never sent by any later run, whatever its age;
+    only posts published or a human reject settles it, and posts run, posts due
+    and posts list say so in one line."
+  - "Dry runs take no lock and send nothing."
+  - "docs/publishing.md and the decision record describe the above; npm run
+    check passes."
 scores:
   value: 4
   time_criticality: 3
@@ -39,3 +53,8 @@ rationale:
     the result, a rule for a stale lock, tests with two runners, and the Limits
     note in the guide. Confidence medium. Evidence: src/publish/run.ts,
     src/bus/posts.ts, test/publish.test.ts, OPP-0042."
+actuals:
+  effort: 5
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/27
+  notes: "The send lock is a `sending: {run, by, at}` field on the post's bus record, taken by compare-and-set (takeSendLock) behind the whole send gate just before the adapter is called. Only a non-uncertain throw from adapter.publish itself, recorded by the run that holds the lock, frees it; an uncertain one swaps it for the existing hold; anything after the adapter returned leaves it. It never expires: a human settles a lock nobody finished (posts published, or reject and queue again), and no unlock command was added. Any `sending` value locks, whatever its shape. Lock text in posts run, due, list and reject is one bounded line with control characters stripped. Decision record 0025. Runners on an older version ignore the lock (docs/publishing.md, Limits). Follow-ups filed: OPP-0091 (reap and exit code for a held post), OPP-0092 (human-only resend, human-led). Effort was above the estimate of 3: the plan review's 13 conditions roughly doubled the test surface (10 new tests)."

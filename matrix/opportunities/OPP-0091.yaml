@@ -1,0 +1,18 @@
+id: OPP-0091
+title: "Publishing: reap and posts run flag a send lock nobody finished"
+type: build
+pillar: golden-path
+status: candidate
+summary: "A send lock with no result never expires (decision 0025) and is
+  reported as blocked, which does not change the exit code of posts run, so a
+  scheduler does not flag it and a human sees it only in posts due or posts
+  list. Have lodestar reap warn about send locks older than the fresh window,
+  and consider a distinct exit code or a summary line from posts run when a post
+  is held, so that a held post reaches a human without anyone looking. Wording
+  and signals only: the lock still never expires and nothing clears it. Found
+  while building OPP-0059 (plan question Q4)."
+source:
+  - OPP-0059
+depends_on: []
+agent_mode: agent+review
+acceptance: []
