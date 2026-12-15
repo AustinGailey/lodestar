@@ -47,5 +47,5 @@ rationale:
 actuals:
   effort: 3
   completed_at: '2026-12-15'
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/33
   notes: "Publish gate on the Observatory: kind and legal chips (PENDING amber, PASS green, FAIL red, UNKNOWN when the publish settings can't be read) on each post's heading line, a line on what holds the post at the legal gate, and Approve kept on while legal fails, as in the CLI (the human's design choice on 2026-12-15). LiveCommander approve-post and reject-post now follow `posts approve|reject` case for case: a fresh bus read, `humansOf` as it is, `approveVerdict` as `allow` inside the transaction, refusal on unreadable presence records or (for approve) unreadable publish settings. The page shows disabled buttons with the reason as text. No change to src/publish, src/bus/posts.ts or src/cli.ts. Follow-up for the other page commands: OPP-0100. Sized as scored: model, page, commander and tests each changed."
