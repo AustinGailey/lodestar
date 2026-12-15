@@ -156,7 +156,9 @@ export function serverOptions(target: ServerTarget): Record<string, unknown> {
     port: [target.port],
     path: tcp ? false : `${target.socketDir}/.s.PGSQL.${target.port}`,
     user: target.user,
-    pass: target.password,
+    // A function, not a string: an empty string would make the client fall back to PGPASSWORD and
+    // then to the pgpass file, so a credential from the environment would be sent.
+    pass: () => target.password,
     database: target.database,
     max: 1,
     min: 0,

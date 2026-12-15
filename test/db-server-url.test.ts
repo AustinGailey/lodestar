@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import postgres from 'postgres';
 import { openServer, parseServerUrl, serverOptions } from '../src/db/engine.ts';
 
@@ -143,7 +146,8 @@ test('db server options: every connection setting is explicit, so PG* environmen
       assert.deepEqual(o.port, [5432]);
       assert.equal(o.path, path);
       assert.equal(o.user, 'postgres');
-      assert.equal(o.pass, 'throwaway');
+      assert.equal(typeof o.pass, 'function');
+      assert.equal((o.pass as () => string)(), 'throwaway');
       assert.equal(o.database, 'lodestar_test');
       assert.equal(o.ssl, false);
       assert.equal(o.max, 1, 'one connection');
@@ -160,5 +164,30 @@ test('db server options: every connection setting is explicit, so PG* environmen
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
+  }
+});
+
+test('db server options: a URL with no password sends an empty one, never PGPASSWORD or the pgpass file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lodestar-pgpass-'));
+  const passfile = join(dir, 'pgpass');
+  writeFileSync(passfile, '*:*:*:*:from-pgpass\n', { mode: 0o600 });
+  const keys = ['PGPASSWORD', 'PGPASSFILE'] as const;
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  process.env.PGPASSWORD = 'leaked';
+  process.env.PGPASSFILE = passfile;
+  try {
+    for (const url of ['postgres://postgres@127.0.0.1:5432/lodestar_test', 'postgres://postgres:@127.0.0.1:5432/lodestar_test']) {
+      const sql = postgres(serverOptions(parseServerUrl(url)) as never);
+      const o = sql.options as unknown as { pass: unknown };
+      assert.equal(typeof o.pass, 'function', 'a function stops the client falling back to PGPASSWORD and pgpass');
+      assert.equal(await (o.pass as () => string | Promise<string>)(), '');
+      await sql.end({ timeout: 0 });
+    }
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    rmSync(dir, { recursive: true, force: true });
   }
 });
