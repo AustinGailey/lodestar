@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0072",
+  "agent": "builder-e1f3",
+  "title": "Incident loose ends: the log calls a stale claim 'held', and a false alarm's thread never archives",
+  "at": "2026-12-15T02:42:40.680Z"
+}
