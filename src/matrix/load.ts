@@ -2,12 +2,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import YAML from 'yaml';
 import { Opportunity } from './schema.ts';
+import { checkRationale, loadLegacy } from './rationale.ts';
 
 export const MATRIX_DIR = join('matrix', 'opportunities');
 
 export interface LoadResult {
   opportunities: Opportunity[];
   errors: string[];
+  /** Ids exempt from the rationale rule (`matrix/rationale-legacy.yaml`); `validate` prints them. */
+  legacy: string[];
 }
 
 export function loadMatrix(repo: string): LoadResult {
@@ -33,7 +36,9 @@ export function loadMatrix(repo: string): LoadResult {
   }
 
   errors.push(...crossCheck(opportunities));
-  return { opportunities, errors };
+  const legacy = loadLegacy(repo);
+  errors.push(...legacy.errors, ...checkRationale(opportunities, legacy.ids));
+  return { opportunities, errors, legacy: legacy.ids };
 }
 
 /** Checks that span files: duplicate ids, unknown or unfinished dependencies, cycles. */

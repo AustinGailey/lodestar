@@ -29,7 +29,7 @@ carry a first, calibrated effort guess in `rationale.effort`, and no `scores` bl
 | `type` | `build`, `automation`, `skill`, `data-feed`, `access-request` |
 | `pillar` | `existing-systems`, `agility-accessibility`, `risks-opportunities`, `golden-path`, `security-stability`, `governance` |
 | `scores` | `value`, `time_criticality`, `risk_reduction`, `feasibility`: 1–10. `effort`: 1,2,3,5,8,13,20. `toil_hours_per_week`: optional |
-| `rationale` | one line per score explaining it (the Buddy fills this in) |
+| `rationale` | one line per score explaining it. Required for all five scores once an item is `scored` or `selected` (`lodestar score` writes them) |
 | `agent_mode` | `autonomous` (implement, then PR) · `agent+review` (post a plan, wait for a decision) · `human-led` |
 | `acceptance` | what "done" means; required once selected |
 | `milestone` | optional label grouping items (`launch`). Give it a date under `milestones:` in `lodestar.yaml` to get a countdown |
@@ -70,6 +70,34 @@ wsjf          = cost_of_delay / effort
 An item is **ready** when its status is `scored`/`selected`, every dependency is `done`, and
 `feasibility ≥ 5`. Below that floor, raise an `access-request` or `skill` opportunity instead.
 Agents judge the inputs; the CLI does the arithmetic.
+
+## Scoring a candidate, with a reason per score
+`npx lodestar score OPP-XXXX --from proposal.yaml` is how a candidate becomes `scored`. The
+proposal gives, for each of the five scores, the score, one line of `why`, a `confidence` (`high`,
+`medium`, `low`) and the `evidence` it rests on; `effort` also carries the `raw` guess. The scoring
+half of the Buddy skill (`.claude/skills/opportunity-buddy/SKILL.md`) says how to dig for it.
+
+The command does one of two things, never a mix. It writes all five scores, a `rationale` entry for
+each and `status: scored` to the item file (exit 0). Or, when any score is uncertain, it writes
+nothing and posts one `question` per uncertain score to whoever holds the item, else to the human
+(exit 3); a question still open is not posted again. A score is uncertain when its confidence is
+`low`, when it is `feasibility` or `effort` with no evidence, or when `effort` is not the point
+`lodestar velocity --estimate <raw>` suggests and the proposal has no `deviation_reason`. Evidence
+is a path in this repo that exists, an item id, `pr:#N`, `issue:#N` or `bus:<message id>`; anything
+else makes the proposal invalid (exit 1).
+
+It refuses (exit 1) an item that is not a `candidate`, your own draft, an item you hold a claim on,
+a `human-led` item unless you are a human, and any item while `lodestar autonomy check work` says
+WAIT. It only writes the item file: the score reaches `main` through a PR and the review gate like
+any change. It does not select or claim, and it leaves the heading, the automation level, the
+feasibility floor and the spend cap alone, so what agents may pick is decided as before.
+
+**The rule.** `lodestar validate` fails when a `scored` or `selected` item lacks a non-empty
+`rationale` entry for any of `value`, `time_criticality`, `risk_reduction`, `feasibility`, `effort`.
+`done`, `rejected` and `candidate` items are outside it: no reason is invented for history. Items
+scored before the rule are named in `matrix/rationale-legacy.yaml`, which `validate` prints on every
+run. That list only shrinks: an entry whose item is finished, rejected or has its rationale is an
+error until it is removed, and nothing may be added to it.
 
 ## Velocity and estimate calibration
 `npx lodestar velocity` reads every `done` item: actual points finished per week (the last 8
