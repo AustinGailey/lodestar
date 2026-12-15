@@ -48,7 +48,7 @@ rationale:
 actuals:
   effort: 3
   completed_at: 2026-12-15
-  pr: PENDING
+  pr: https://github.com/AustinGailey/lodestar/pull/24
   notes: "contract/agent-sdk is its own install root (the SDK and @anthropic-ai/sdk, exact, lockfile
     committed), installed with npm ci --omit=optional --ignore-scripts, so the typings arrive without
     the platform binary; the flag cannot be used at the repo root. contract.ts compares the driver's
