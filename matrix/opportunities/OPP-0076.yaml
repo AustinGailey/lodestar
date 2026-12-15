@@ -52,7 +52,7 @@ rationale:
 actuals:
   effort: 5
   completed_at: "2026-12-15"
-  pr: PENDING
+  pr: https://github.com/AustinGailey/lodestar/pull/31
   notes: "Confluence Cloud source (REST v2, three GET requests with exact query
     parameters, redirects refused, _links.next never followed as a URL) and a
     bounded storage-format converter written here, no new dependency. Built from
