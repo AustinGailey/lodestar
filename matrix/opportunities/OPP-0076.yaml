@@ -2,7 +2,7 @@ id: OPP-0076
 title: "Docs connector: Confluence as a second docs source"
 type: data-feed
 pillar: existing-systems
-status: scored
+status: done
 summary: "OPP-0021 built the docs connector with Notion as its first source,
   behind the DocsSource interface (src/docs/types.ts). Confluence is the other
   tool named in the original item. Add it as a second implementation of the same
@@ -49,3 +49,54 @@ rationale:
     first connector took 8 with the importer, flags and migration that this one
     reuses. Confidence medium. Evidence: src/docs/notion.ts, src/docs/import.ts,
     test/docs-connector.test.ts, OPP-0021."
+actuals:
+  effort: 5
+  completed_at: "2026-12-15"
+  pr: https://github.com/AustinGailey/lodestar/pull/31
+  notes: "Confluence Cloud source (REST v2, three GET requests with exact query
+    parameters, redirects refused, _links.next never followed as a URL) and a
+    bounded storage-format converter written here, no new dependency. Built from
+    the community package confluence.js 3.3.1 only, not verified live; synthetic
+    fixtures. Decision 0030. No change to the importer, flag rules, types,
+    notion source or schema. Follow-ups: OPP-0097 (verify live), OPP-0098 (Data
+    Center/Server), OPP-0099 (vault). As estimated: the converter and the query
+    allowlist were most of the work. Review round 1: page text outside code is
+    now escaped so it can never become a link or HTML. Round 2: page text is
+    written with character references (tilde, at sign, brackets, the colon of
+    ://), so it cannot open a fence, a reference definition or an autolink, and
+    line-start markers are escaped; code spans stay closed beside each other and
+    links; safeHref encodes backslashes. Checked with marked, markdown-it and
+    commonmark.js on the review's inputs and about 50k generated pages. Round 3:
+    every line break (CR, CRLF, U+2028, U+2029, raw or as a reference) becomes
+    LF once entities are decoded, so code nested in a container keeps its
+    prefix; a line-start pipe is a reference so a table cell stays one cell.
+    About 52k generated pages with every break kind in every container: 0
+    failures in all three renderers. Round 4: inside a table cell all code
+    (inline, pre, code and noformat macros) is escaped plain text, never a
+    code span or fence, and the cell's pipe is a reference, so a page
+    backslash cannot pair with it; C0 controls other than tab and LF are
+    dropped. 30k generated tables of two and three columns with every code
+    form, backslash runs and pipes: 0 failures (the previous head: about 1.2k
+    per 10k in marked). Round 5: `!` is a reference in page text, and the link
+    writer itself turns a trailing `!` or backslash before it into a reference,
+    so no link can become an image; a line-start `>`, a trailing `&` and a rule
+    under text in a list item stay literal. 60k generated pages with `!` and `&`
+    around every written construct: 0 with an img or script tag in all three
+    renderers (the previous head: about 3.1k per 30k). Round 6: blocks are
+    separated by a blank line in every container (only text before a nested
+    list stays tight), and a list item ending in a table is followed by one, so
+    no line after a table is ever read as a row; inline code is a code span only
+    when it holds none of | < > & or a line break, and escaped text otherwise.
+    About 135k generated pages, a table in 15 containers preceded and followed
+    by 56 constructs: 0 failures in all three renderers (the previous head:
+    about 3.3k with live markup in marked, 3k in markdown-it). Round 7: no
+    tight join is left (a nested list is a blank line below its item's text),
+    an empty list item or task is dropped rather than written as a bare marker,
+    and every page's markdown is checked against a fence invariant in code
+    (each fence opens after a blank line or first in its container, keeps its
+    prefix and closes; no empty item, unseparated list or lazy line): a page
+    that fails it is unreadable, never stored. About 1.68M generated pages,
+    every nesting of ul, ol, quote, panel and task to depth 4 with empty,
+    whitespace and dropped-macro items and code in every position: 0 failures
+    and 0 unreadable in all three renderers (the previous head: about 7.9k with
+    live script or img tags in each)."

@@ -1,0 +1,31 @@
+{
+  "id": "9100002",
+  "status": "current",
+  "title": "Deploy ZEBRA-MARKER-7731",
+  "spaceId": "7731001",
+  "parentId": "9100001",
+  "parentType": "page",
+  "position": 0,
+  "authorId": "invented-author",
+  "ownerId": "invented-author",
+  "createdAt": "2025-01-01T00:00:00.000Z",
+  "version": {
+    "createdAt": "2026-11-02T10:00:00.000Z",
+    "message": "",
+    "number": 3,
+    "minorEdit": false,
+    "authorId": "invented-author"
+  },
+  "body": {
+    "storage": {
+      "representation": "storage",
+      "value": "<p>Release day: Tuesday</p><ac:structured-macro ac:name=\"code\"><ac:parameter ac:name=\"language\">bash</ac:parameter><ac:plain-text-body><![CDATA[./deploy.sh --env prod # ZEBRA-MARKER-7731]]></ac:plain-text-body></ac:structured-macro><table><tbody><tr><th>Step</th><th>Who</th></tr><tr><td>Tag</td><td>Release lead</td></tr></tbody></table>"
+    }
+  },
+  "_links": {
+    "webui": "/spaces/ZEBRAMARKER7731/pages/9100002/ZEBRA-MARKER-7731",
+    "editui": "/pages/resumedraft.action?draftId=9100002",
+    "tinyui": "/x/AbCd",
+    "base": "https://zebra-marker-7731.atlassian.net/wiki"
+  }
+}
