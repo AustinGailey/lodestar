@@ -11,7 +11,11 @@ import { branchFor, claim, claimRefusal, heartbeat, isStale, listClaims, release
 import { inbox, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
-import { loadMatrix, MATRIX_DIR } from './matrix/load.ts';
+import { crossCheckExternal, loadMatrix, MATRIX_DIR } from './matrix/load.ts';
+import { resolveExternal } from './matrix/external.ts';
+import { blockLabel, isQualified, type ExternalDeps } from './matrix/ids.ts';
+import { INDEX_ENV, loadIndex } from './matrix/index.ts';
+import type { Opportunity } from './matrix/schema.ts';
 import { quickItem } from './matrix/quick.ts';
 import { legacyLine } from './matrix/rationale.ts';
 import { ScoreProposal, applyScores, decide, openQuestions, questionText, scoreRefusal } from './matrix/scoring.ts';
@@ -40,7 +44,7 @@ import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, leg
 import { describeResult, runDue } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
 import { readLive } from './warroom/sources.ts';
-import { buildReport, renderReport } from './report/report.ts';
+import { buildReport, indexSafeWarnings, renderReport } from './report/report.ts';
 import { init, pinWarning } from './init/init.ts';
 import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
 import { loadChannels } from './channels/registry.ts';
@@ -50,6 +54,7 @@ import { loadSignalsConfig } from './signals/config.ts';
 import { SignalRefused } from './signals/signals.ts';
 import { DB_HELP, dbCommand } from './db/cli.ts';
 import { DISCOVER_HELP, discoverCommand } from './discovery/cli.ts';
+import { DOCS_HELP, docsCommand } from './docs/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS } from './bus/reaper.ts';
 import { effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
 import { dispatchPass, resetSlot } from './dispatch/dispatch.ts';
@@ -61,6 +66,9 @@ const HELP = `lodestar — Opportunity Matrix + agent coordination
 Matrix (reads matrix/opportunities on your current checkout)
   validate                         Schema + dependency checks (CI runs this)
   rank [--all]                     Open opportunities by WSJF, with readiness and claims
+                                   A dependency on another project's item (\`project/OPP-0001\`, docs/portfolio.md) is
+                                   looked up through the portfolio index: --index FILE, else ${INDEX_ENV}, else
+                                   ~/.lodestar/index.yaml. validate, rank, next, dispatch and \`autonomy check select\` take --index
   graph [--all]                    The dependency map as a Mermaid flowchart: filled by pillar, bordered by status,
                                    claimed items and blocking edges marked (--all: finished items too)
   next [--any] [--limit N]         Ready, unclaimed, agent-workable items: selected ones, plus scored ones that fit
@@ -114,7 +122,9 @@ Observatory (the live 3D star chart of agents, gates and comms; \`warroom\` is a
                                    period (default 24h), archive old messages about finished items (default 30 days)
   init [--level LEVEL] [--dry-run]   Put this repo on Lodestar: backlog folder, lodestar.yaml, scripts/lodestar,
                                    review skill, a CLAUDE.md section. Writes only what is missing.
-  report [PATH...] [--days N] [--json] [--out FILE]   The log: what shipped, what needs a human, what's next
+  report [PATH...] [--days N] [--json] [--out FILE] [--index [FILE]]
+                                   The log: what shipped, what needs a human, what's next. --index: the projects
+                                   of the portfolio index that have a local \`path\`, when no PATH is given
                                    (--days 1 = morning log, 7 = weekly report; PATHs: several repos in one report)
 
 ${CHANNELS_HELP}
@@ -170,6 +180,8 @@ ${DB_HELP}
 
 ${DISCOVER_HELP}
 
+${DOCS_HELP}
+
 Issues sync (one-way: the matrix is canonical; needs GITHUB_TOKEN, GITHUB_REPOSITORY)
   issues sync [--dry-run]          Mirror scored/selected items to GitHub Issues; close done/rejected ones
 
@@ -204,6 +216,16 @@ function matrixOrDie(repo: string) {
   const { opportunities, errors } = loadMatrix(repo);
   if (errors.length) fail(`matrix is invalid (run \`lodestar validate\`):\n  ${errors.join('\n  ')}`);
   return opportunities;
+}
+
+/**
+ * What each cross-repo dependency resolves to, for the commands that decide readiness. Warnings go
+ * to stderr. A matrix with no such dependency costs nothing: no index lookup, no git command.
+ */
+function externalOf(repo: string, opps: Opportunity[], index: string | undefined): ExternalDeps {
+  const r = resolveExternal(opps, { flag: index, repo });
+  for (const w of r.warnings) console.error(`warning: ${w}`);
+  return r.statuses;
 }
 
 function publishConfigOrDie(repo: string) {
@@ -369,7 +391,7 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
             const incidents = openIncidents(listIncidents(view));
             // An open incident's fix item lives on the bus until its claimant's PR adds it to the matrix.
             const opp = opps.find((o) => o.id === id) ?? incidents.find((i) => i.item.id === id)?.item ?? fail(`${id} is not in the matrix on this checkout`);
-            v = pickVerdict(opp, opps, { selectAuto: v.ok, heading: currentHeading(repo, view, humans).heading, incidents });
+            v = pickVerdict(opp, opps, { selectAuto: v.ok, heading: currentHeading(repo, view, humans).heading, incidents, external: externalOf(repo, opps, flags.index as string | undefined) });
           }
           break;
         }
@@ -543,8 +565,11 @@ async function main(argv: string[]) {
   const repo = repoRoot();
   // `due --check` takes no value, but `--check` is `autonomy set`'s CHECK=MODE flag; lift it out first.
   const dueCheck = command === 'due' && rest.includes('--check');
+  // `report --index` may stand alone (the index is then found the usual way); elsewhere `--index` names the file.
+  const bareIndex = (a: string, i: number) => command === 'report' && a === '--index' && (i === rest.length - 1 || rest[i + 1]!.startsWith('-'));
+  const reportIndex = rest.some(bareIndex);
   const parse = () => parseArgs({
-    args: dueCheck ? rest.filter((a) => a !== '--check') : rest,
+    args: dueCheck ? rest.filter((a) => a !== '--check') : reportIndex ? rest.filter((a, i) => !bareIndex(a, i)) : rest,
     allowPositionals: true,
     options: {
       all: { type: 'boolean' },
@@ -628,6 +653,9 @@ async function main(argv: string[]) {
       org: { type: 'string' },
       'list-partial': { type: 'boolean' },
       tool: { type: 'string' },
+      root: { type: 'string' },
+      'stale-days': { type: 'string' },
+      overlap: { type: 'string' },
       weeks: { type: 'string' },
       estimate: { type: 'string' },
       period: { type: 'string' },
@@ -640,6 +668,7 @@ async function main(argv: string[]) {
       since: { type: 'string' },
       amount: { type: 'string' },
       clear: { type: 'boolean' },
+      index: { type: 'string' },
       from: { type: 'string' },
     },
   });
@@ -650,6 +679,8 @@ async function main(argv: string[]) {
     // The parser's own message quotes the argument it did not know. For a signal that argument may
     // be the very text that must stay out of a public job log, so it is not repeated.
     if (command === 'signal') fail('signal: an argument was not recognised. A signal has a name, a period, a value and an optional unit, and nothing else (docs/signals.md)');
+    // The same for docs: what was mistyped may be a token pasted in the wrong place.
+    if (command === 'docs') fail('docs: an argument was not recognised (docs/docs-connector.md). What was passed is not repeated here');
     throw e;
   }
   const { values: flags, positionals } = parsed;
@@ -660,6 +691,14 @@ async function main(argv: string[]) {
       // Printed on every run, failing or not, so the exemption cannot be forgotten.
       if (legacy.length) console.log(legacyLine(legacy));
       errors.push(...loadMilestones(repo).errors);
+      // Dependencies on another project's items, through the portfolio index. Nothing happens here when the matrix has none.
+      const external = resolveExternal(opportunities, { flag: flags.index, repo });
+      if (external.lookup?.kind === 'error') errors.push(external.lookup.message);
+      else {
+        const checked = crossCheckExternal(opportunities, external.statuses);
+        errors.push(...checked.errors);
+        for (const w of [...external.warnings, ...checked.warnings]) console.error(`warning: ${w}`);
+      }
       try {
         const h = fileHeading(repo);
         if (h) for (const id of unknownIds(h, opportunities.map((o) => o.id))) errors.push(`lodestar.yaml: heading names ${id}, which is not in the matrix`);
@@ -720,13 +759,15 @@ async function main(argv: string[]) {
     }
 
     case 'rank': {
-      const ranked = rank(matrixOrDie(repo), { includeClosed: flags.all });
+      const opps = matrixOrDie(repo);
+      const external = externalOf(repo, opps, flags.index);
+      const ranked = rank(opps, { includeClosed: flags.all, external });
       const view = tryBus(repo);
       const claims = new Map((view ? listClaims(view) : []).map((c) => [c.opp, c]));
       const rows = [['ID', 'WSJF', 'STATUS', 'READY', 'MODE', 'CLAIM', 'TITLE']];
       for (const r of ranked) {
         const c = claims.get(r.opp.id);
-        const ready = r.readiness.ready ? 'yes' : r.readiness.blockedBy.length ? `blocked:${r.readiness.blockedBy.join(',')}` : `no:${r.readiness.reason}`;
+        const ready = r.readiness.ready ? 'yes' : r.readiness.blockedBy.length ? `blocked:${r.readiness.blockedBy.map((d) => blockLabel(d, external)).join(',')}` : `no:${r.readiness.reason}`;
         rows.push([r.opp.id, r.wsjf?.toFixed(2) ?? '-', r.opp.status, ready, r.opp.agent_mode, c ? `${c.agent}${isStale(c) ? ' (stale)' : ''}` : '', r.opp.title]);
       }
       return console.log(table(rows));
@@ -749,7 +790,8 @@ async function main(argv: string[]) {
       const pickup = pickupVerdict(spend, me ?? { role: 'builder' });
       if (!pickup.ok) return console.log(`PAUSED: ${pickup.reason}`);
       if (spend.paused) console.log(`PAUSED for agents: ${spend.reason}`);
-      const ready = nextReady(matrixOrDie(repo), listClaims(view), { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)) });
+      const opps = matrixOrDie(repo);
+      const ready = nextReady(opps, listClaims(view), { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index) });
       if (selectAuto) console.log(describeHeading(current));
       if (!ready.length) {
         if (flags.any) return console.log('Nothing ready and unclaimed.');
@@ -1025,7 +1067,8 @@ async function main(argv: string[]) {
         fail((e as Error).message);
       }
       const launcher = flags['dry-run'] ? new DryRunLauncher() : configuredLauncher(repo);
-      const r = await dispatchPass(repo, agent, launcher, { config, opps: matrixOrDie(repo), closed: closedOnMain(repo), limit: lower });
+      const opps = matrixOrDie(repo);
+      const r = await dispatchPass(repo, agent, launcher, { config, opps, closed: closedOnMain(repo), limit: lower, external: externalOf(repo, opps, flags.index) });
       const { plan } = r;
       if (flags.json) {
         return console.log(JSON.stringify({ ...r, plan: { ...plan, launches: plan.launches.map((l) => ({ opp: l.opp.id, via: l.via })) } }, null, 2));
@@ -1052,6 +1095,8 @@ async function main(argv: string[]) {
 
     case 'release': {
       const oppId = positionals[0] ?? fail('release requires an opportunity id');
+      // A claim is on an item of this repo. Another project's item is claimed and released on that project's bus.
+      if (isQualified(oppId)) fail(`release takes an item of this repo (OPP-NNNN). ${oppId} is an item in another project: release it in that project's checkout`);
       release(repo, requireAgent(repo), oppId, { force: flags.force });
       return console.log(`released ${oppId}`);
     }
@@ -1140,13 +1185,40 @@ async function main(argv: string[]) {
     case 'report': {
       const days = flags.days === undefined ? 1 : Number(flags.days);
       if (!(Number.isInteger(days) && days >= 1 && days <= 90)) fail('--days takes a whole number of days between 1 and 90');
-      const paths = positionals.length ? positionals.map((p) => resolvePath(p)) : [repo];
-      const reports = [];
-      for (const path of paths) {
+      // A project taken from the index is headed by its index id, not by what its checkout or remote is called.
+      const names = new Map<string, string>();
+      let paths = positionals.length ? positionals.map((p) => resolvePath(p)) : [repo];
+      // `--index`: the project list comes from the portfolio index. Paths given on the command line still win.
+      if ((reportIndex || flags.index !== undefined) && !positionals.length) {
+        const lookup = loadIndex({ flag: flags.index });
+        if (lookup.kind === 'none') fail(`report --index: there is no portfolio index. Name one with --index FILE or ${INDEX_ENV}, or write ~/.lodestar/index.yaml (docs/portfolio.md)`);
+        if (lookup.kind === 'error') fail(`report --index: ${lookup.message}`);
+        const local = lookup.index.projects.filter((p) => p.path !== undefined);
+        // Only ids are named: where a project lives stays out of the output.
+        for (const p of lookup.index.projects) if (p.path === undefined) console.error(`skipped ${p.id}: its index entry has no local path`);
+        for (const p of local) if (!existsSync(join(p.path!, MATRIX_DIR))) fail(`report --index: the local path of project ${p.id} is not a Lodestar repo (no ${MATRIX_DIR})`);
+        if (!local.length) fail('report --index: no project in the index has a local path');
+        paths = local.map((p) => p.path!);
+        local.forEach((p) => names.set(p.path!, p.id));
+      }
+      const one = async (path: string, id: string | undefined) => {
         if (!existsSync(join(path, MATRIX_DIR))) fail(`${path} has no ${MATRIX_DIR}: is it a Lodestar repo?`);
-        const view = tryBus(path);
+        // For a project from the index a git error is never repeated: it quotes the remote's URL.
+        let view: BusView | null = null;
+        if (id === undefined) view = tryBus(path);
+        else {
+          try {
+            view = fetchBus(path);
+          } catch {
+            console.error(`warning: project ${id}: bus unreachable`);
+          }
+        }
         const humans = humansOf(view);
         const input = await readLive(path, null, { reliability: false });
+        if (id !== undefined) {
+          input.source = id;
+          input.warnings = indexSafeWarnings(input.warnings);
+        }
         const heading = currentHeading(path, view, humans);
         // A file heading carries no date of its own: the last commit to lodestar.yaml is the nearest thing.
         if (heading.source === 'file') {
@@ -1157,7 +1229,25 @@ async function main(argv: string[]) {
             // not a git checkout, or the file is not committed yet: the report says where, not when
           }
         }
-        reports.push(buildReport(input, currentPolicy(path, view, humans), humans, { days, heading, spend: spendStatus(path, view, humans, input.now) }));
+        return buildReport(input, currentPolicy(path, view, humans), humans, { days, heading, spend: spendStatus(path, view, humans, input.now) });
+      };
+      const reports = [];
+      for (const path of paths) {
+        const id = names.get(path);
+        if (id === undefined) {
+          reports.push(await one(path, undefined));
+          continue;
+        }
+        // Whatever goes wrong while reading a project from the index, the message is its id and nothing else:
+        // an error from git or the file system names the remote or the path.
+        let report;
+        try {
+          report = await one(path, id);
+        } catch {
+          report = null;
+        }
+        if (!report) fail(`report --index: project ${id} could not be read`);
+        reports.push(report);
       }
       const text = flags.json ? JSON.stringify(reports, null, 2) + '\n' : renderReport(reports, { days });
       if (flags.out) {
@@ -1426,6 +1516,8 @@ async function main(argv: string[]) {
 
     case 'discover':
       process.exitCode = await discoverCommand(positionals[0], flags);
+    case 'docs':
+      process.exitCode = await docsCommand(repo, positionals[0], flags);
       return;
 
     case 'issues': {

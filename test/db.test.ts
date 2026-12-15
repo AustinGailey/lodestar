@@ -379,3 +379,39 @@ test('db: the engine is loaded lazily, pinned exactly, and there is no network d
     assert.doesNotMatch(text, /DATABASE_URL|PGHOST|process\.env\.PG/, `${file} must not read a database address from the environment`);
   }
 });
+
+test('db: a dependency may name an item in another project; the foreign key is gone, the format CHECK and no-self stay (migration 0004)', async () => {
+  await fresh();
+  const { rows } = await db.query<{ conname: string; contype: string; def: string }>(
+    `SELECT conname, contype, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = 'opportunity_deps'::regclass`,
+  );
+  const names = rows.map((r) => r.conname).sort();
+  assert.ok(names.includes('opportunity_deps_depends_on_check'), 'the format CHECK exists');
+  assert.ok(names.includes('opportunity_deps_no_self'), 'no-self is kept');
+  assert.ok(!names.includes('opportunity_deps_depends_on_fkey'), 'the foreign key on depends_on is dropped');
+  assert.deepEqual(rows.filter((r) => r.contype === 'f').map((r) => r.conname), ['opportunity_deps_opp_id_fkey'], 'opp_id still points at a row');
+
+  // Round trip: both forms survive, in the order written.
+  const dir = edgeDir({
+    'OPP-9001.yaml': Buffer.from(base('OPP-9001')),
+    'OPP-9002.yaml': Buffer.from(base('OPP-9002', 'depends_on:\n  - beta/OPP-0003\n  - OPP-9001\n  - alpha/OPP-9002\n')),
+  });
+  await importMatrix(db, dir);
+  const stored = await readOpportunities(db);
+  assert.deepEqual(stored.find((r) => r.fromColumns.id === 'OPP-9002')!.fromColumns.depends_on, ['beta/OPP-0003', 'OPP-9001', 'alpha/OPP-9002']);
+  assert.deepEqual(await checkMatrix(db, dir), []);
+  const out = tmp('qualified-out');
+  await exportMatrix(db, out);
+  assert.deepEqual(readFileSync(join(out, 'OPP-9002.yaml')), readFileSync(join(dir, 'OPP-9002.yaml')));
+
+  // Import still refuses an unknown item of this repo, in code, before anything is written.
+  const before = await dump();
+  const bad = edgeDir({ 'OPP-9001.yaml': Buffer.from(base('OPP-9001')), 'OPP-9002.yaml': Buffer.from(base('OPP-9002', 'depends_on:\n  - beta/OPP-0003\n  - OPP-9998\n')) });
+  await assert.rejects(importMatrix(db, bad), (e) => e instanceof ImportRejected && /OPP-9002: depends_on unknown OPP-9998/.test(e.message));
+  assert.equal(await dump(), before);
+
+  // The CHECKs bite on a row written past the importer.
+  const insert = (dep: string) => db.query('INSERT INTO opportunity_deps (opp_id, depends_on, position) VALUES ($1, $2, 9)', ['OPP-9001', dep]);
+  for (const dep of ['Beta/OPP-0003', 'beta/OPP-3', 'a/b/OPP-0003', 'nonsense', 'beta/']) await assert.rejects(insert(dep), /opportunity_deps_depends_on_check/, dep);
+  await assert.rejects(insert('OPP-9001'), /opportunity_deps_no_self/);
+});

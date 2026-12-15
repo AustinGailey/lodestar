@@ -1,11 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { git } from '../src/git.ts';
 import type { Message } from '../src/bus/messages.ts';
 import type { QueuedPost } from '../src/bus/posts.ts';
 import type { Opportunity as Opp } from '../src/matrix/schema.ts';
 import { resolve } from '../src/autonomy/policy.ts';
 import { nextReady } from '../src/matrix/next.ts';
-import { buildReport, renderReport } from '../src/report/report.ts';
+import { buildReport, indexSafeWarnings, renderReport } from '../src/report/report.ts';
 import type { WarInput } from '../src/warroom/types.ts';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
@@ -250,4 +256,143 @@ test('report: signals get their own section with the latest value and the change
   // Flagged in an older report window too: the signal is listed while it is flagged, with or without its event.
   assert.equal(buildReport(input({ signals }), resolve({ level: 'guided' }, 'file'), HUMANS).trouble.length, 1);
   assert.doesNotMatch(renderReport([buildReport(input(), resolve({ level: 'guided' }, 'file'), HUMANS)]), /Signals/, 'no signals, no section');
+});
+
+test('report --index: the project list comes from the portfolio index; entries with no local path are named as skipped', () => {
+  const cli = fileURLToPath(new URL('../bin/lodestar.mjs', import.meta.url));
+  const tmp = (name: string) => mkdtempSync(join(tmpdir(), `lodestar-report-${name}-`));
+  const checkout = (name: string, id: string) => {
+    const dir = join(tmp(name), 'checkout-folder-name');
+    mkdirSync(join(dir, 'matrix', 'opportunities'), { recursive: true });
+    git(dir, ['init', '--quiet', '-b', 'main']);
+    writeFileSync(join(dir, 'matrix', 'opportunities', `${id}.yaml`), JSON.stringify(opp(id, { title: `Work in ${name}`, status: 'selected' })));
+    return dir;
+  };
+  const alpha = checkout('alpha', 'OPP-0001');
+  const beta = checkout('beta', 'OPP-0002');
+  const home = tmp('home');
+  const index = join(tmp('index'), 'index.yaml');
+  const projects = [
+    { id: 'alpha', repo: 'https://example.invalid/hidden/alpha.git', path: alpha },
+    { id: 'beta', repo: 'https://example.invalid/hidden/beta.git', path: beta },
+    { id: 'gamma', repo: 'https://example.invalid/hidden/gamma.git' },
+  ];
+  writeFileSync(index, JSON.stringify({ projects }));
+  const run = (cwd: string, args: string[], env: Record<string, string> = {}) => spawnSync(process.execPath, [cli, 'report', ...args], { cwd, encoding: 'utf8', env: { ...process.env, HOME: home, LODESTAR_INDEX: '', ...env } });
+
+  for (const r of [run(alpha, ['--index', index]), run(alpha, ['--index'], { LODESTAR_INDEX: index }), run(alpha, ['--index', '--days', '1'], { LODESTAR_INDEX: index })]) {
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /2 projects/);
+    assert.match(r.stdout, /^## alpha$/m, 'headed by the index id');
+    assert.match(r.stdout, /^## beta$/m);
+    assert.match(r.stdout, /Work in alpha/);
+    assert.match(r.stdout, /Work in beta/);
+    assert.match(r.stderr, /^skipped gamma: its index entry has no local path$/m);
+    for (const leak of ['example.invalid', 'hidden', 'checkout-folder-name', alpha, beta, index]) assert.ok(!r.stdout.includes(leak) && !r.stderr.includes(leak), leak);
+  }
+
+  // Paths on the command line still win, and without --index nothing reads the index.
+  const explicit = run(alpha, [beta, '--index', index]);
+  assert.match(explicit.stdout, /Work in beta/);
+  assert.doesNotMatch(explicit.stdout, /Work in alpha/);
+  const plain = run(alpha, [], { LODESTAR_INDEX: join(home, 'no-such-index.yaml') });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /Work in alpha/);
+  assert.doesNotMatch(plain.stdout, /Work in beta/);
+
+  // No index, a missing one, and one with no local path at all: an error that says so, and nothing else.
+  assert.match(run(alpha, ['--index']).stderr, /there is no portfolio index/);
+  const missing = run(alpha, ['--index', join(home, 'private-spot', 'index.yaml')]);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /named by --index does not exist/);
+  assert.ok(!missing.stderr.includes('private-spot'));
+  writeFileSync(index, JSON.stringify({ projects: [projects[2]] }));
+  assert.match(run(alpha, ['--index', index]).stderr, /no project in the index has a local path/);
+  writeFileSync(index, JSON.stringify({ projects: [{ ...projects[0], path: join(home, 'checkout-folder-name') }] }));
+  const notRepo = run(alpha, ['--index', index]);
+  assert.match(notRepo.stderr, /the local path of project alpha is not a Lodestar repo/);
+  assert.ok(!notRepo.stderr.includes('checkout-folder-name'));
+});
+
+test('index-sourced warnings: only fixed forms pass, everything else becomes a status with no detail', () => {
+  assert.deepEqual(
+    indexSafeWarnings([
+      "bus unreachable: git fetch origin lodestar-bus failed: fatal: 'https://example.invalid/hidden/alpha.git' does not appear to be a git repository",
+      'matrix has 2 invalid file(s); run `lodestar validate`',
+      '3 malformed record(s) under claims/ skipped',
+      'review records for PR #12 are malformed; skipped',
+      '1 spend record(s) on the bus cannot be read and are not counted',
+      'could not list open PRs: request to https://example.invalid/hidden/alpha failed',
+      "lodestar.yaml could not be read: EISDIR: illegal operation on a directory, open '/srv/hidden/alpha/lodestar.yaml'",
+      "spend records unreadable: git show failed: fatal: '/srv/hidden/alpha'",
+      // A fixed form with something after it does not pass as that form.
+      '3 malformed record(s) under claims/ skipped\nfatal: /srv/hidden/alpha',
+      'matrix has 2 invalid file(s); run `lodestar validate` in /srv/hidden/alpha',
+    ]),
+    [
+      'bus unreachable',
+      'matrix has 2 invalid file(s); run `lodestar validate`',
+      '3 malformed record(s) under claims/ skipped',
+      'review records for PR #12 are malformed; skipped',
+      '1 spend record(s) on the bus cannot be read and are not counted',
+      'open PRs could not be listed',
+      'a setting or record could not be read',
+    ],
+  );
+});
+
+test('report --index: a project whose bus or settings cannot be read is named by id and status; no URL and no path is printed', () => {
+  const cli = fileURLToPath(new URL('../bin/lodestar.mjs', import.meta.url));
+  const tmp = (name: string) => mkdtempSync(join(tmpdir(), `lodestar-report-${name}-`));
+  const secretRemote = join(tmp('remote'), 'secret-remote-name.git');
+  const checkout = (name: string, id: string) => {
+    const dir = join(tmp(name), 'checkout-folder-name');
+    mkdirSync(join(dir, 'matrix', 'opportunities'), { recursive: true });
+    git(dir, ['init', '--quiet', '-b', 'main']);
+    // An origin that cannot be read: git's error quotes it.
+    git(dir, ['remote', 'add', 'origin', secretRemote]);
+    writeFileSync(join(dir, 'matrix', 'opportunities', `${id}.yaml`), JSON.stringify(opp(id, { title: `Work in ${name}`, status: 'selected', rationale: { value: 'a reason', time_criticality: 'a reason', risk_reduction: 'a reason', feasibility: 'a reason', effort: 'a reason' } })));
+    return dir;
+  };
+  const alpha = checkout('alpha', 'OPP-0001');
+  const beta = checkout('beta', 'OPP-0002');
+  const home = tmp('home');
+  const index = join(tmp('index'), 'index.yaml');
+  writeFileSync(index, JSON.stringify({ projects: [
+    { id: 'alpha', repo: 'https://example.invalid/hidden/alpha.git', path: alpha },
+    { id: 'beta', repo: 'https://example.invalid/hidden/beta.git', path: beta },
+  ] }));
+  const run = (args: string[]) => spawnSync(process.execPath, [cli, 'report', ...args], { cwd: alpha, encoding: 'utf8', env: { ...process.env, HOME: home, LODESTAR_INDEX: '', GITHUB_REPOSITORY: '', GITHUB_TOKEN: '' } });
+  const leaks = ['secret-remote-name', 'example.invalid', 'hidden', 'checkout-folder-name', alpha, beta, secretRemote, index, 'fatal', 'git fetch'];
+  const clean = (r: { stdout: string; stderr: string }) => {
+    for (const leak of leaks) assert.ok(!r.stdout.includes(leak) && !r.stderr.includes(leak), `leaked ${leak}:\n${r.stdout}\n${r.stderr}`);
+  };
+
+  // The control: the same checkout reported by path does quote git, so the test above can fail.
+  const byPath = spawnSync(process.execPath, [cli, 'report'], { cwd: alpha, encoding: 'utf8', env: { ...process.env, HOME: home, LODESTAR_INDEX: '' } });
+  assert.match(byPath.stderr, /secret-remote-name/);
+
+  const text = run(['--index', index]);
+  assert.equal(text.status, 0, text.stderr);
+  assert.equal(text.stderr, 'warning: project alpha: bus unreachable\nwarning: project beta: bus unreachable\n');
+  assert.match(text.stdout, /^## alpha$/m);
+  assert.equal(text.stdout.match(/^_Warnings: bus unreachable_$/gm)?.length, 2);
+  clean(text);
+
+  const json = run(['--index', index, '--json']);
+  assert.equal(json.status, 0, json.stderr);
+  assert.deepEqual(JSON.parse(json.stdout).map((r: { source: string; warnings: string[] }) => [r.source, r.warnings]), [['alpha', ['bus unreachable']], ['beta', ['bus unreachable']]]);
+  clean(json);
+
+  // A setting that cannot be read: the file error names the path. Whether it ends as a warning or stops the report, only the id shows.
+  mkdirSync(join(beta, 'lodestar.yaml'));
+  const broken = run(['--index', index]);
+  clean(broken);
+  if (broken.status !== 0) assert.equal(broken.stderr, 'warning: project alpha: bus unreachable\nwarning: project beta: bus unreachable\nerror: report --index: project beta could not be read\n');
+  else assert.match(broken.stdout, /a setting or record could not be read/);
+  rmSync(join(beta, 'lodestar.yaml'), { recursive: true });
+
+  // The matrix dir goes away between the check and the read: still the id and nothing else.
+  rmSync(join(beta, '.git'), { recursive: true });
+  clean(run(['--index', index]));
 });

@@ -255,6 +255,9 @@ the four defaults are filled from each item's `theater` (`platform` is the **Pro
 Each repository's Observatory knows only its own project. To see all of them in one sky, give it a
 portfolio file: `--portfolio FILE`, or `LODESTAR_PORTFOLIO=FILE`.
 
+This is not the portfolio index that cross-repo dependencies use (`--index`, `LODESTAR_INDEX`,
+[docs/portfolio.md](portfolio.md)): that one says where each project's matrix lives, this one carries totals.
+
 ```json
 { "ventures": [
   { "id": "tidewater", "name": "Tidewater Studio", "projects": [

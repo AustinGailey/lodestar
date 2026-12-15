@@ -1,4 +1,4 @@
--- 0003: the first real shape for systems and connections (decision 0017), written by the Discovery
+-- 0006: the first real shape for systems and connections (decision 0017), written by the Discovery
 -- version-control feed. Both tables were stubs from 0002 (id, name, attrs, timestamps).
 --
 -- A system is something the company runs or relies on: an organisation on a version control tool, a
