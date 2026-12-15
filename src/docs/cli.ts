@@ -1,0 +1,158 @@
+import { spawnSync } from 'node:child_process';
+import { relative, resolve } from 'node:path';
+import { openEmbedded } from '../db/engine.ts';
+import { migrate } from '../db/migrate.ts';
+import { DEFAULT_OVERLAP, DEFAULT_STALE_DAYS, FLAG_KINDS, FLAG_WORDING, refreshFlags, type Flag } from './flags.ts';
+import { EXIT_PARTIAL, importDocs, isPartial } from './import.ts';
+import { NOTION_TOKEN_ENV, TOKEN_ENV_REFUSED, isEnvName, notionPageId, notionSource } from './notion.ts';
+import { DocsSourceError, type DocsSource } from './types.ts';
+
+export const DOCS_HELP = `Docs connector (docs/docs-connector.md): a company's documents, read-only, into the local database
+  docs import --embedded --data-dir DIR [--source notion] [--token-env NAME] [--root PAGE_ID]
+                                   Read the pages shared with the owner's integration (optionally only those under one
+                                   page) into sot_docs, each with where it came from. The token is read from the
+                                   environment variable NAME (default ${NOTION_TOKEN_ENV}); it is never stored or printed.
+                                   Exit ${EXIT_PARTIAL}: a partial run. Some documents could not be read whole; what was
+                                   stored for them is kept as it was, and the counts say how many
+  docs flags  --embedded --data-dir DIR [--stale-days N] [--overlap N] [--json]
+                                   Candidates for a human to look at: possibly stale, possible conflict, possible duplicate
+                                   Both print counts and local row ids only: no titles, text, links or source ids.
+                                   What was imported stays in DIR, which must be outside git or ignored by it`;
+
+export interface DocsFlags {
+  embedded?: boolean;
+  'data-dir'?: string;
+  source?: string;
+  'token-env'?: string;
+  root?: string;
+  'stale-days'?: string;
+  overlap?: string;
+  json?: boolean;
+}
+
+export interface DocsDeps {
+  fetch?: typeof fetch;
+  env?: Record<string, string | undefined>;
+  now?: () => Date;
+  out?: (line: string) => void;
+  err?: (line: string) => void;
+}
+
+/** True when `dir` is inside the repo's work tree and git would track files put there. */
+function trackedByGit(repo: string, dir: string): boolean {
+  const rel = relative(resolve(repo), dir);
+  if (rel.startsWith('..') || resolve(repo, rel) !== dir) return false;
+  if (rel === '') return true;
+  // Exit 0: ignored. Exit 1: not ignored. Anything else (not a git repo): nothing to leak into.
+  return spawnSync('git', ['-C', repo, 'check-ignore', '-q', '--', rel], { stdio: 'ignore' }).status === 1;
+}
+
+const ids = (list: number[]): string => (list.length ? `: ${list.join(', ')}` : '');
+const flagRef = (f: Flag): string => `${f.otherDocId === undefined ? f.docId : `${f.docId}~${f.otherDocId}`}${f.partial ? ' (partial)' : ''}`;
+
+/**
+ * Returns the exit code: 0 done, 1 failed with nothing written, `EXIT_PARTIAL` (3) for an import
+ * that wrote what it could read whole and kept the rest as stored. Everything it prints is counts,
+ * local row ids and fixed text: nothing the caller passed is repeated, since a pasted value may be
+ * a secret.
+ */
+export async function docsCommand(repo: string, sub: string | undefined, flags: DocsFlags, deps: DocsDeps = {}): Promise<number> {
+  const out = deps.out ?? ((line: string) => console.log(line));
+  const err = deps.err ?? ((line: string) => console.error(line));
+  const now = deps.now ?? (() => new Date());
+  if (sub !== 'import' && sub !== 'flags') {
+    err('usage: lodestar docs import|flags --embedded --data-dir DIR (docs/docs-connector.md)');
+    return 1;
+  }
+  if (!flags.embedded || !flags['data-dir']) {
+    err('error: pass --embedded --data-dir DIR. Imported documents are kept only in that local database folder.');
+    return 1;
+  }
+  if (trackedByGit(repo, resolve(flags['data-dir']))) {
+    err('error: --data-dir is inside this repo and not ignored by git. Imported documents may hold private text: use a folder outside the repo or an ignored one such as .lodestar/docs-db.');
+    return 1;
+  }
+
+  let source: DocsSource | undefined;
+  let root: string | undefined;
+  let staleDays = DEFAULT_STALE_DAYS;
+  let overlap = DEFAULT_OVERLAP;
+  if (sub === 'import') {
+    if ((flags.source ?? 'notion') !== 'notion') {
+      err('error: the only docs source so far is notion');
+      return 1;
+    }
+    if (flags.root !== undefined) {
+      root = notionPageId(flags.root) ?? undefined;
+      if (!root) {
+        err('error: --root takes a Notion page id');
+        return 1;
+      }
+    }
+    if (flags['token-env'] !== undefined && !isEnvName(flags['token-env'])) {
+      err(`error: ${TOKEN_ENV_REFUSED}`);
+      return 1;
+    }
+    source = notionSource({ fetch: deps.fetch, env: deps.env, tokenEnv: flags['token-env'] });
+  } else {
+    if (flags['stale-days'] !== undefined) {
+      staleDays = Number(flags['stale-days']);
+      if (!Number.isInteger(staleDays) || staleDays < 1 || staleDays > 36500) {
+        err('error: --stale-days takes a whole number of days, 1 or more');
+        return 1;
+      }
+    }
+    if (flags.overlap !== undefined) {
+      overlap = Number(flags.overlap);
+      if (!(overlap > 0 && overlap <= 1)) {
+        err('error: --overlap takes a number above 0 and at most 1');
+        return 1;
+      }
+    }
+  }
+
+  let db;
+  try {
+    db = await openEmbedded(flags['data-dir']);
+  } catch {
+    // The engine's own message may quote the folder path, which the caller typed.
+    err('error: the local database folder given with --data-dir could not be opened');
+    return 1;
+  }
+  try {
+    await migrate(db);
+    if (source) {
+      const s = await importDocs(db, source, { now: now(), root });
+      out(`docs import (${source.name}): ${s.listed} listed, ${s.added.length} added, ${s.changed.length} changed, ${s.unchanged.length} unchanged, ${s.skippedTrashed} in trash skipped${root ? `, ${s.outsideRoot} outside the root` : ''}`);
+      if (s.added.length) out(`  added (local ids)${ids(s.added)}`);
+      if (s.changed.length) out(`  changed (local ids)${ids(s.changed)}`);
+      if (!isPartial(s)) return 0;
+      out(`  PARTIAL RUN (exit ${EXIT_PARTIAL}): ${s.unreadable + s.keptPartial.length + s.truncated.length} document(s) could not be read whole. Nothing stored before was changed or removed for them`);
+      if (s.unreadable) out(`  could not be read, left as stored: ${s.unreadable} document(s)`);
+      if (s.keptPartial.length) out(`  kept as stored, the new read was partial (local ids)${ids(s.keptPartial)}`);
+      if (s.truncated.length) out(`  new, imported in part and marked truncated (local ids)${ids(s.truncated)}`);
+      return EXIT_PARTIAL;
+    }
+    const r = await refreshFlags(db, { now: now(), staleDays, overlap });
+    const of = (kind: (typeof FLAG_KINDS)[number]) => r.flags.filter((f) => f.kind === kind);
+    if (flags.json) {
+      out(JSON.stringify({ docs: r.docs, stale_days: staleDays, overlap, skipped_pairs: r.skippedPairs, flags: r.flags.map((f) => ({ kind: f.kind, doc: f.docId, ...(f.otherDocId === undefined ? {} : { other: f.otherDocId }), rule: f.rule, partial: f.partial })) }));
+      return 0;
+    }
+    out(`docs flags: ${r.docs} imported document(s) checked. These are candidates for a human to look at, not findings.`);
+    for (const kind of FLAG_KINDS) {
+      const list = of(kind);
+      const unit = kind === 'stale' ? `document(s), last edited more than ${staleDays} days ago` : 'pair(s)';
+      out(`  ${FLAG_WORDING[kind]}: ${list.length} ${unit}${list.length ? `: ${list.map(flagRef).join(', ')}` : ''}`);
+    }
+    if (r.skippedPairs) out(`  ${r.skippedPairs} pair(s) were not compared: only the first documents by local id are paired`);
+    return 0;
+  } catch (e) {
+    // A source error was worded by the source and holds nothing imported. Anything else (a database
+    // error could quote a row) is reduced to a fixed line.
+    err(`error: ${e instanceof DocsSourceError ? e.message : `docs ${sub} failed inside the local database; nothing imported is shown here`}`);
+    return 1;
+  } finally {
+    await db.close();
+  }
+}
