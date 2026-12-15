@@ -54,5 +54,5 @@ rationale:
 actuals:
   effort: 5
   completed_at: '2026-12-15'
-  pr: PRNUM
+  pr: https://github.com/AustinGailey/lodestar/pull/39
   notes: "readOne and MalformedRecord (src/bus/malformed.ts); readClaim/claimProblem and readAgent/agentProblem are the one shape check per kind, used by list reads, single reads and the Observatory (readLive now reads agents, claims and messages through listAgents, listClaims and listMessages). claim, heartbeat and release refuse on a malformed claim naming the file, --steal or not; release --force removes it and says so. A registered human (fresh humansOf in the same transaction) may assign over or recall a malformed claim; recall with an expected holder refuses; the Observatory release-claim says the claim was unreadable. gateOf is pending naming the file when the claim is malformed (review status, autonomy check merge, Observatory merge refuse); review request and submit refuse. inbox warns and shows every addressed message; mark-read refuses; hello replaces its own malformed record and says so. One existing test changed: score on a wrong-shape claim now refuses naming the file instead of reading its holder. Decision 0047."
