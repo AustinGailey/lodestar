@@ -49,13 +49,13 @@ import { applySync, duplicates, planSync } from './sync/tracker.ts';
 import { AGENT_MODES, PILLARS, THEATERS, TYPES, day, type Theater } from './matrix/schema.ts';
 import { logEvent, SEVERITIES, type Severity } from './bus/events.ts';
 import { Cap, UNITS, describeCap, describeTotals, fileCap, liftPause, pickupVerdict, recordSpend, setCap, spendStatus, type SpendStatus, type Unit } from './bus/spend.ts';
-import { decidePost, DuplicateRef, kindOf, listPosts, markPublished, queuePost, recordLegal, type QueuedPost } from './bus/posts.ts';
+import { decidePost, DuplicateRef, heldSince, kindOf, listPosts, recordText, markPublished, queuePost, recordLegal, type QueuedPost } from './bus/posts.ts';
 import { adapterFor, loadPublishConfig } from './publish/config.ts';
-import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, legalRecordVerdict, legalState, lockNote, rejectedLockNote, scheduleProblem, stuckPosts } from './publish/rules.ts';
-import { describeResult, heldSummary, runDue, runExitCode } from './publish/run.ts';
+import { approveVerdict, duePosts, heldNote, isHumanActor, legalCleared, legalGateFor, legalRecordVerdict, legalState, lockNote, rejectedLockNote, scheduleProblem, stuckPosts } from './publish/rules.ts';
+import { describeResult, heldSummary, runDue, runExitCode, shownChannel, shownId } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
 import { githubSlugSources, readLive } from './warroom/sources.ts';
-import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, oneLineText, openEvidence, publishInVerified, planEvidence, repositoryPinWarning, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
+import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, oneLineText, openEvidence, publishInVerified, planEvidence, planWaits, repositoryPinWarning, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
 import { buildReport, indexSafeWarnings, renderReport } from './report/report.ts';
 import { init, pinWarning } from './init/init.ts';
 import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
@@ -71,7 +71,7 @@ import { DOCS_HELP, docsCommand } from './docs/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS, DEFAULT_SIGNAL_DAYS, MIN_SIGNAL_DAYS, KEEP_PERIODS } from './bus/reaper.ts';
 import { dispatchState, effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
 import { dispatchPass, passLine, resetSlot } from './dispatch/dispatch.ts';
-import { headingUnknownLine, pickupPause, steerSetup, steeredHeading, steeredPublish, steeringFor, type Steering } from './autonomy/steer.ts';
+import { busPostIds, headingUnknownLine, pickupPause, steerSetup, steeredHeading, steeredPublish, steeringFor, type Steering } from './autonomy/steer.ts';
 import { describePull, plansWaiting, pullRefusal, steerPull } from './autonomy/steer-pull.ts';
 import { DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher } from './dispatch/launcher.ts';
 import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
@@ -615,8 +615,10 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
             const got = await planEvidence(await githubAccess(repo, verified), opp, n ? { issue: n } : {});
             // Only GitHub speaks for the human here; nothing on the bus may pose as it.
             const busOnly = thread(view, opp).filter((m) => !m.from.startsWith('github:'));
-            if (!got.decisions && mode !== 'auto') {
-              v = { ok: false, reason: `${got.reason}. ${VERIFIED_NOTE}; the plan check (${mode}) waits for it` };
+            // A failed read with a place to read could hide a "no": it waits even under auto (decision 0068).
+            const waits = planWaits(got, mode);
+            if (waits) {
+              v = { ok: false, reason: waits };
             } else {
               const decisions = got.decisions ?? [];
               const merged = [...busOnly, ...decisions].sort((a, b) => a.at.localeCompare(b.at));
@@ -680,7 +682,7 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
           const id = (flags.post as string) ?? fail('autonomy check publish needs --post ID');
           const p = listPosts(view).find((x) => x.id === id) ?? fail(`no post ${id}`);
           const config = publishConfigOrDie(repo);
-          v = steeredPublish(await steering(repo), { policy, config, agent, post: p, humans }, () => publishInVerified(repo, policy, config, p, approveVerdict(policy, config, agent, p, Date.now(), humans)));
+          v = steeredPublish(await steering(repo), { policy, config, agent, post: p, postIds: busPostIds(view), humans }, () => publishInVerified(repo, policy, config, p, approveVerdict(policy, config, agent, p, Date.now(), humans)));
           break;
         }
       }
@@ -1784,7 +1786,8 @@ async function main(argv: string[]) {
       for (const r of plan.release) console.log(`${verb}release ${r.claim.opp} from ${r.claim.agent} (warned ${ago(r.warnedAt)})`);
       for (const c of plan.keptForHuman) console.log(`kept ${c.opp} (${c.agent}): it carries a human decision`);
       // Listed, never acted on: reap writes nothing about a post (docs/publishing.md#the-send-lock).
-      for (const p of plan.heldPosts) console.log(`held post ${oneLine(p.id, 100)} to ${oneLine(p.channel, 100)}: ${oneLine(p.note, 700)}`);
+      // The id and channel are record-written and sit in front of an instruction: `recordText` (via shownId/shownChannel).
+      for (const p of plan.heldPosts) console.log(`held post ${shownId(p.id)} to ${shownChannel(p.channel)}: ${oneLine(p.note, 700)}`);
       if (plan.heldPostsNote) console.log(`note: ${oneLine(plan.heldPostsNote, 300)}`);
       if (plan.archiveHeldBy) console.log(`${verb}archive no message: unreadable message record(s) ${plan.archiveHeldBy.join(', ')} could belong to any conversation; a human repairs or removes them`);
       else console.log(`${verb}archive ${plan.archive.length} old message(s)`);
@@ -1887,6 +1890,7 @@ async function main(argv: string[]) {
           heading,
           spend: spendStatus(path, view, deciding, input.now),
           steering: steer,
+          ...(view ? { postIds: busPostIds(view) } : {}),
           ...(steered.unknown ? { headingUnknown: steered.unknown } : {}),
         });
       };
@@ -2028,15 +2032,27 @@ async function main(argv: string[]) {
         const state = legalState(config, p);
         return state === 'off' ? '' : ` · legal: ${state}`;
       };
-      // A post a run took and recorded no result for: said in the post's first line, in `posts list` and `posts due`.
-      const lockShown = (p: QueuedPost) => {
+      // A post a run took and recorded no result for, or one whose send may have gone out: said in
+      // `posts list` and `posts due` on a line of its own under the post's first line. That line
+      // holds only this code's words and `publishedCommand`, so nothing an agent wrote into the
+      // record (channel, ref, author, a send error, ...) sits on a line that gives a command.
+      const lockShown = (p: QueuedPost): string[] => {
+        const lines: string[] = [];
+        if (p.sendHeld) lines.push(`HELD: ${heldNote(p.id, heldSince(p.sendHeld)).slice('held: '.length)}`);
         const note = p.state === 'approved' ? lockNote(p) : undefined;
-        return note ? ` · ${note.startsWith('held: ') ? `HELD: ${note.slice('held: '.length)}` : `SENDING: ${note}`}` : '';
+        if (note) lines.push(note.startsWith('held: ') ? `HELD: ${note.slice('held: '.length)}` : `SENDING: ${note}`);
+        return lines;
       };
-      const show = (p: QueuedPost) =>
+      // The first line is record-written text: each part is one bounded line, so none can start a
+      // line of its own. Over a held note it is `recordText` as well, so it cannot fake the command
+      // the note gives just under it.
+      const show = (p: QueuedPost) => {
+        const notes = lockShown(p);
+        const field = (v: unknown) => (notes.length ? recordText(v, 200) || '-' : oneLine(String(v ?? ''), 200));
         console.log(
-          `${p.id}  [${p.state}] ${kindOf(p)} → ${p.channel} (${p.theater}) by ${p.author}${p.opp ? ` · ${p.opp}` : ''}${p.ref ? ` · ref ${p.ref}` : ''}${legalOf(p)}${p.scheduledFor ? ` · at ${p.scheduledFor}` : ''}${p.sendHeld ? ' · HELD: a send may have gone out, check the channel' : ''}${lockShown(p)}${p.attempts?.length ? ` · last send failed: ${p.attempts.at(-1)!.error}` : ''}\n   ${p.body.replace(/\n/g, '\n   ')}\n`,
+          `${field(p.id)}  [${field(p.state)}] ${field(kindOf(p))} → ${field(p.channel)} (${field(p.theater)}) by ${field(p.author)}${p.opp ? ` · ${field(p.opp)}` : ''}${p.ref ? ` · ref ${field(p.ref)}` : ''}${legalOf(p) && ` · legal: ${field(legalState(config, p))}`}${p.scheduledFor ? ` · at ${field(p.scheduledFor)}` : ''}${p.attempts?.length ? ` · last send failed: ${field(p.attempts.at(-1)!.error)}` : ''}\n${notes.map((l) => `   ${l}\n`).join('')}   ${p.body.replace(/\n/g, '\n   ')}\n`,
         );
+      };
       const withLegal = (p: QueuedPost) => ({ ...p, kind: kindOf(p), legalState: legalState(config, p) });
       switch (sub) {
         case 'queue': {
@@ -2116,7 +2132,7 @@ async function main(argv: string[]) {
           const steer = sub === 'approve' ? await steering(repo) : undefined;
           const decided = decidePost(repo, actor, id, sub, flags.reason, (p) => {
             const base = () => publishInVerified(repo, policy, config, p, approveVerdict(policy, config, deciderOf(repo, agent), p, Date.now(), humans));
-            return steer ? steeredPublish(steer, { policy, config, agent: deciderOf(repo, agent), post: p, humans }, base) : base();
+            return steer ? steeredPublish(steer, { policy, config, agent: deciderOf(repo, agent), post: p, postIds: busPostIds(view), humans }, base) : base();
           });
           show(decided);
           // A run had taken this post: rejecting it stops every later run, but that one send may be out.

@@ -13,7 +13,7 @@ import { fetchBus, transact } from '../bus/bus.ts';
 import { stampOf } from '../bus/events.ts';
 import { listMessages } from '../bus/messages.ts';
 import { listPosts } from '../bus/posts.ts';
-import { answeredIds, planPull, receiptPath, RECEIPT_DIR, type PullPlan, type Receipt, type Steering } from './steer.ts';
+import { answeredIds, busPostIds, planPull, receiptPath, RECEIPT_DIR, type PullPlan, type Receipt, type Steering } from './steer.ts';
 import { oneLineText } from './routes.ts';
 
 /** POST a JSON body to a REST path (relative to api.github.com). Throws on any failure. */
@@ -49,7 +49,7 @@ export async function steerPull(
   const at = new Date(opts.now ?? Date.now()).toISOString();
   const stamp = stampOf(at);
   const view = fetchBus(repo);
-  const live = { posts: listPosts(view), plans: opts.plans };
+  const live = { posts: listPosts(view), ids: busPostIds(view), plans: opts.plans };
   const plan = planPull(read, live, answeredIds(view.list(RECEIPT_DIR)), at);
   const result: PullResult = { ...plan, dryRun: !!opts.dryRun, issue: read.issue, state: read.state };
   if (opts.dryRun || !plan.receipts.length) return result;

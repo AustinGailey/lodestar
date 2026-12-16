@@ -63,6 +63,8 @@ function scene() {
   const { clones } = makeRemote(4);
   const [a, d, r, x] = clones as [string, string, string, string];
   claim(a, author, OPP, BRANCH);
+  // Only a registered human counts as one (decision 0061).
+  hello(d, 'human', human.id);
   setLevel(d, human, { level: 'autopilot' });
   return { a, d, r, x };
 }
@@ -206,6 +208,7 @@ test('validate and autonomy: an invalid key is an error, the mode is printed, an
   // The human exit, through the CLI: a human approves the head and the plan.
   const asHuman = (...args: string[]) => spawnSync(process.execPath, ['--import', tsx, cli, ...args], { cwd: a!, env: { ...env, LODESTAR_AGENT: 'human', LODESTAR_ROLE: 'human' }, encoding: 'utf8' });
   const head = git(a!, ['rev-parse', 'HEAD']);
+  hello(a!, 'human', 'human'); // registered: a bare `human` is no human (decision 0061)
   assert.equal(asHuman('review', 'submit', '--pr', '7', '--sha', head, '--verdict', 'approve', 'Read it myself.').status, 0);
   assert.equal(asHuman('post', '--to', author.id, '--kind', 'decision', '--opp', OPP, 'Approved.').status, 0);
   assert.match(run('review', 'status', '--pr', '7').stdout, /SUCCESS: Approved by human/);
@@ -886,6 +889,9 @@ test('verified × issued: `review status` and `autonomy check merge` agree; a bu
     '/user': { login: 'lodestar-bot' },
     '/repos/o/r/pulls/7/reviews': reviews,
     '/repos/o/r/issues/7/comments': [],
+    // No dismissed review and no deleted comment (decision 0049's veto reads, since OPP-0132).
+    '/repos/o/r/issues/7/events': [],
+    '/graphql': { data: { repository: { issueOrPullRequest: { timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } },
     [`/repos/o/r/compare/main...${head}`]: { merge_base_commit: { sha: 'base1' } },
     '/repos/o/r/contents/lodestar.yaml?ref=base1': b64,
     [`/repos/o/r/contents/lodestar.yaml?ref=${head}`]: b64,
@@ -894,8 +900,9 @@ test('verified × issued: `review status` and `autonomy check merge` agree; a bu
   const run = (stub: string, as: Record<string, string>, ...args: string[]) =>
     spawnSync(process.execPath, ['--import', tsx, '--import', stub, cli, ...args], { cwd: a, env: { ...env, ...as }, encoding: 'utf8' });
 
-  // A bus identity that calls itself human approves the head: in verified mode it is an agent, and not an issued one.
+  // A bus identity registered as human approves the head: in verified mode it is an agent, and not an issued one.
   const none = githubStub(routes([]));
+  hello(a, 'human', 'austin');
   assert.equal(run(none, { LODESTAR_AGENT: 'austin', LODESTAR_ROLE: 'human' }, 'review', 'submit', '--pr', '7', '--sha', head, '--verdict', 'approve', 'Looks fine.').status, 0);
   const status = run(none, {}, 'review', 'status', '--pr', '7');
   assert.equal(status.status, 1, status.stdout + status.stderr);
@@ -940,6 +947,7 @@ test('verified × issued: the human exits text names the GitHub route; a bus "hu
   assert.ok(!describeReviewers(verifiedSettings, 0).join('\n').includes(HUMAN_EXITS));
 
   const { a, d } = verifiedIssuedRepo();
+  hello(d, 'human', human.id);
   setLevel(d, human, { level: 'autopilot' });
   claim(a, author, OPP, BRANCH);
   askReview(a);

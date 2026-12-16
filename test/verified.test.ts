@@ -23,6 +23,7 @@ import {
   planDecisions,
   planEvidence,
   publishInVerified,
+  planWaits,
   effectiveVerified,
   evidenceRepo,
   isRepositorySlug,
@@ -35,7 +36,14 @@ import {
   type Access,
   type Comment,
   type Fetcher,
+  type Graphql,
   type VerifiedConfig,
+  deletedComments,
+  deletionDecisions,
+  dismissedReviews,
+  DELETED_COMMENTS_QUERY,
+  MAX_PAGES,
+  UNKNOWN_AUTHOR,
 } from '../src/autonomy/verified.ts';
 import { githubSlug, githubSlugSources } from '../src/warroom/sources.ts';
 import { makeRemote } from './helpers.ts';
@@ -64,6 +72,27 @@ function fixtures(routes: Record<string, unknown>, calls: string[] = []): Fetche
     return v;
   };
 }
+/** One page of GraphQL deletion events, in GitHub's shape. */
+const deletionPage = (nodes: unknown[], next: string | null = null) => ({
+  data: { repository: { issueOrPullRequest: { timelineItems: { pageInfo: { hasNextPage: next !== null, endCursor: next }, nodes } } } },
+});
+const deletedNode = (author: string | null, at: string, actor: string | null = 'mallory') => ({
+  __typename: 'CommentDeletedEvent',
+  createdAt: at,
+  actor: actor === null ? null : { login: actor },
+  deletedCommentAuthor: author === null ? null : { login: author },
+});
+/** A GraphQL client over fixed answers: issue or PR number to its pages (by cursor, null first), or an Error. */
+function gqlFixtures(answers: Record<number, unknown[] | Error> = {}, calls: { query: string; variables: Record<string, unknown> }[] = []): Graphql {
+  return async (query, variables) => {
+    calls.push({ query, variables });
+    const got = answers[variables.number as number] ?? [deletionPage([])];
+    if (got instanceof Error) throw got;
+    const index = variables.cursor === null ? 0 : Number(String(variables.cursor).replace('c', ''));
+    return got[index];
+  };
+}
+const noDeletions = gqlFixtures();
 const b64 = (s: string) => ({ encoding: 'base64', content: Buffer.from(s).toString('base64') });
 
 test('config: humans is strict, off by default, and verified with no login is invalid', () => {
@@ -284,12 +313,12 @@ test('plan evidence: missing or shared evidence is never a decision; no decision
   const missing: Access = { state: 'missing', reason: 'no GITHUB_TOKEN is set' };
   assert.deepEqual(await planEvidence(missing, 'OPP-0001', {}), { decisions: null, reason: 'no GITHUB_TOKEN is set' });
   const fetch = fixtures({ '/repos/o/r/issues/7/comments': [{ id: 1, user: { login: 'octocat' }, body: 'plan OPP-0001: Approved', created_at: hoursAgo(1), updated_at: hoursAgo(1) }] });
-  const shared: Access = { state: 'shared', fetch, slug: 'o/r', logins: CFG.logins, decisionsIssue: 7, reason: 'shared' };
+  const shared: Access = { state: 'shared', fetch, graphql: noDeletions, slug: 'o/r', logins: CFG.logins, decisionsIssue: 7, reason: 'shared' };
   assert.equal((await planEvidence(shared, 'OPP-0001', {})).decisions, null);
-  const ok: Access = { state: 'ok', fetch, slug: 'o/r', logins: CFG.logins };
+  const ok: Access = { state: 'ok', fetch, graphql: noDeletions, slug: 'o/r', logins: CFG.logins };
   assert.match((await planEvidence(ok, 'OPP-0001', {})).reason!, /set humans\.decisions_issue.*--issue N/);
   assert.equal((await planEvidence(ok, 'OPP-0001', { issue: 7 })).decisions!.length, 1);
-  const down: Access = { state: 'ok', fetch: fixtures({ '/repos/o/r/issues/7/comments': new Error('GitHub GET: 500') }), slug: 'o/r', logins: CFG.logins, decisionsIssue: 7 };
+  const down: Access = { state: 'ok', fetch: fixtures({ '/repos/o/r/issues/7/comments': new Error('GitHub GET: 500') }), graphql: noDeletions, slug: 'o/r', logins: CFG.logins, decisionsIssue: 7 };
   const r = await planEvidence(down, 'OPP-0001', {});
   assert.equal(r.decisions, null);
   assert.match(r.reason!, /counts as missing/);
@@ -297,7 +326,7 @@ test('plan evidence: missing or shared evidence is never a decision; no decision
 
 test('merge: a listed login\'s review or `merge #N <sha>: Approved` comment on the current head; newest per login; anything else is a veto', () => {
   const m = (reviews: Parameters<typeof mergeHumans>[0]['reviews'], comments: Comment[]) => mergeHumans({ pr: 12, head: HEAD, reviews, comments, logins: CFG.logins });
-  const review = (login: string, state: string, commitId = HEAD, at = hoursAgo(1)) => ({ login, state, commitId, submittedAt: at });
+  const review = (login: string, state: string, commitId = HEAD, at = hoursAgo(1)) => ({ id: 1, login, state, commitId, submittedAt: at });
   assert.deepEqual(m([review('octocat', 'APPROVED')], []), { approvedBy: 'octocat' });
   assert.deepEqual(m([review('octocat', 'APPROVED', 'f'.repeat(40))], []), {}, 'an older head');
   assert.deepEqual(m([review('mallory', 'APPROVED')], []), {}, 'not listed');
@@ -334,12 +363,13 @@ test('merge evidence from GitHub fixtures, and what the merge check does with it
   const routes = (headYaml: string, extra: Record<string, unknown> = {}) => ({
     '/repos/o/r/pulls/12/reviews': [],
     '/repos/o/r/issues/12/comments': [],
+    '/repos/o/r/issues/12/events': [],
     [`/repos/o/r/compare/main...${HEAD}`]: { merge_base_commit: { sha: 'base1' } },
     '/repos/o/r/contents/lodestar.yaml?ref=base1': b64(base),
     [`/repos/o/r/contents/lodestar.yaml?ref=${HEAD}`]: b64(headYaml),
     ...extra,
   });
-  const ok = (r: Record<string, unknown>): Access => ({ state: 'ok', fetch: fixtures(r), slug: 'o/r', logins: CFG.logins });
+  const ok = (r: Record<string, unknown>): Access => ({ state: 'ok', fetch: fixtures(r), graphql: noDeletions, slug: 'o/r', logins: CFG.logins });
   const plain = await mergeEvidence(ok(routes(base)) as Exclude<Access, { state: 'missing' }>, 12, HEAD);
   assert.deepEqual(plain, { humans: {}, changed: [] });
   const off = await mergeEvidence(ok(routes(base.replace('true', 'false'))) as Exclude<Access, { state: 'missing' }>, 12, HEAD);
@@ -502,6 +532,8 @@ test('merge check: a PR whose checkout sets verified: false is still judged in v
     '/user': { login: 'lodestar-bot' },
     '/repos/o/r/pulls/48/reviews': [],
     '/repos/o/r/issues/48/comments': [],
+    '/repos/o/r/issues/48/events': [],
+    '/graphql': deletionPage([]),
     [`/repos/o/r/compare/main...${sha}`]: { merge_base_commit: { sha: 'base1' } },
     '/repos/o/r/contents/lodestar.yaml?ref=base1': b64(base),
     [`/repos/o/r/contents/lodestar.yaml?ref=${sha}`]: b64(head),
@@ -661,4 +693,292 @@ test('repository pin: lodestar autonomy warns when verified mode is on without a
   commitMain('humans:\n  github: [octocat]\n  verified: true\n');
   writeFileSync(join(a!, 'lodestar.yaml'), 'humans:\n  github: [octocat]\n  verified: true\n  repository: acme/app\n');
   assert.match(show(), /WARNING: humans\.repository is not set/, 'main on without a pin: a checkout pin does not hide the warning');
+});
+
+// ---------------------------------------------------------------------------------------------
+// OPP-0132: a veto survives a deleted comment or a dismissed review
+
+test('deleted comments: one constant GraphQL query with values only in variables, every page read, authors lowercased', async () => {
+  const calls: { query: string; variables: Record<string, unknown> }[] = [];
+  const gql = gqlFixtures({ 12: [deletionPage([deletedNode('OctoCat', hoursAgo(3))], 'c1'), deletionPage([deletedNode(null, hoursAgo(2), null)])] }, calls);
+  const got = await deletedComments(gql, 'acme/app', 12);
+  assert.deepEqual(got, [
+    { login: 'octocat', at: hoursAgo(3), actor: 'mallory' },
+    { login: null, at: hoursAgo(2), actor: null },
+  ]);
+  assert.equal(calls.length, 2);
+  for (const c of calls) {
+    assert.equal(c.query, DELETED_COMMENTS_QUERY, 'the query is always the one constant');
+    assert.ok(!/acme|app\b|12/.test(c.query), 'nothing is interpolated into the query');
+  }
+  assert.deepEqual(calls[0]!.variables, { owner: 'acme', name: 'app', number: 12, cursor: null });
+  assert.deepEqual(calls[1]!.variables, { owner: 'acme', name: 'app', number: 12, cursor: 'c1' });
+  assert.match(DELETED_COMMENTS_QUERY, /issueOrPullRequest\(number: \$number\)[\s\S]*on Issue[\s\S]*on PullRequest/);
+  assert.deepEqual(await deletedComments(noDeletions, 'acme/app', 7), []);
+});
+
+test('deleted comments: anything but a clean answer is a failed read that names GraphQL and the fix, never "no deletions"', async () => {
+  const bad: [string, unknown][] = [
+    ['an errors array', { errors: [{ message: 'Resource not accessible by integration' }], data: null }],
+    ['errors next to data', { errors: [{ message: 'partial' }], data: deletionPage([]).data }],
+    ['no data', {}],
+    ['null data', { data: null }],
+    ['null repository', { data: { repository: null } }],
+    ['null issueOrPullRequest', { data: { repository: { issueOrPullRequest: null } } }],
+    ['no timeline', { data: { repository: { issueOrPullRequest: {} } } }],
+    ['no pageInfo', { data: { repository: { issueOrPullRequest: { timelineItems: { nodes: [] } } } } }],
+    ['another node type', deletionPage([{ __typename: 'IssueComment', createdAt: hoursAgo(1) }])],
+    ['an unparseable createdAt', deletionPage([deletedNode('octocat', 'yesterday')])],
+    ['a non-string createdAt', deletionPage([{ ...deletedNode('octocat', hoursAgo(1)), createdAt: 5 }])],
+    ['an author with no login', deletionPage([{ ...deletedNode('octocat', hoursAgo(1)), deletedCommentAuthor: {} }])],
+    ['a null node', deletionPage([null])],
+    ['a next page with no cursor', { data: { repository: { issueOrPullRequest: { timelineItems: { pageInfo: { hasNextPage: true, endCursor: null }, nodes: [] } } } } }],
+    ['no answer', null],
+  ];
+  for (const [what, answer] of bad) {
+    await assert.rejects(deletedComments(async () => answer, 'o/r', 7), (e: Error) => {
+      assert.match(e.message, /^GitHub GraphQL \(deleted comments on #7\): .*; the token needs read access to issues and pull requests$/, what);
+      return true;
+    }, what);
+  }
+  await assert.rejects(deletedComments(async () => { throw new Error(`GitHub POST /graphql: 401 ${'{"message":"Bad credentials"} '.repeat(40)}`); }, 'o/r', 7), (e: Error) => {
+    assert.match(e.message, /GraphQL.*401.*token needs read access/);
+    assert.ok(e.message.length < 300, 'the response body is bounded by oneLineText');
+    return true;
+  });
+  // More pages than every other list read follows: a failed read.
+  let n = 0;
+  const endless: Graphql = async () => deletionPage([deletedNode('octocat', hoursAgo(1))], `c${++n}`);
+  await assert.rejects(deletedComments(endless, 'o/r', 7), new RegExp(`more than ${MAX_PAGES} pages`));
+  assert.equal(n, MAX_PAGES);
+});
+
+test('dismissed reviews: the review_dismissed events give each dismissed review\'s original state', async () => {
+  const events = [
+    { event: 'labeled' },
+    { event: 'review_dismissed', dismissed_review: { review_id: 5, state: 'changes_requested', dismissal_message: 'x' } },
+    { event: 'review_dismissed', dismissed_review: { review_id: 6, state: 'APPROVED' } },
+    { event: 'review_dismissed', dismissed_review: { state: 'changes_requested' } },
+    { event: 'review_dismissed', dismissed_review: null },
+  ];
+  const got = await dismissedReviews(fixtures({ '/repos/o/r/issues/12/events': events }), 'o/r', 12);
+  assert.deepEqual([...got], [[5, 'changes_requested'], [6, 'approved']]);
+  await assert.rejects(dismissedReviews(fixtures({ '/repos/o/r/issues/12/events': new Error('GitHub GET: 403') }), 'o/r', 12), /403/);
+});
+
+test('merge: a dismissed changes-requested review still vetoes until that login approves the head again; a dismissed approval does not', () => {
+  const review = (id: number, login: string, state: string, at: string, commitId = HEAD) => ({ id, login, state, commitId, submittedAt: at });
+  const m = (reviews: ReturnType<typeof review>[], dismissed: [number, string][], comments: Comment[] = []) =>
+    mergeHumans({ pr: 12, head: HEAD, reviews, comments, logins: CFG.logins, dismissed: new Map(dismissed), deletions: [] });
+
+  const veto = m([review(5, 'octocat', 'DISMISSED', hoursAgo(3))], [[5, 'changes_requested']]);
+  assert.equal(veto.objectedBy, 'octocat');
+  assert.match(veto.why!, new RegExp(`a changes-requested review by octocat on this head, submitted ${hoursAgo(3)}, was dismissed.*octocat can approve the head again`));
+  assert.deepEqual(m([review(5, 'octocat', 'DISMISSED', hoursAgo(3))], [[5, 'approved']]), {}, 'a dismissed approval is just gone');
+  assert.deepEqual(m([review(5, 'octocat', 'DISMISSED', hoursAgo(3))], [[5, 'commented']]), {});
+  const unknown = m([review(5, 'octocat', 'DISMISSED', hoursAgo(3))], []);
+  assert.equal(unknown.objectedBy, 'octocat', 'a dismissal with no event counts as a veto');
+  assert.match(unknown.why!, /no dismissal record/);
+  assert.deepEqual(m([review(5, 'mallory', 'DISMISSED', hoursAgo(3))], []), {}, 'not a listed login');
+  assert.deepEqual(m([review(5, 'octocat', 'DISMISSED', hoursAgo(3), 'f'.repeat(40))], [[5, 'changes_requested']]), {}, 'a veto on an older head');
+  // The objection counts at its submission time, not the dismissal's.
+  assert.deepEqual(
+    m([review(5, 'octocat', 'DISMISSED', hoursAgo(3)), review(6, 'octocat', 'APPROVED', hoursAgo(1))], [[5, 'changes_requested']]),
+    { approvedBy: 'octocat' },
+    'a later approval of the head by the same login lifts it',
+  );
+  assert.deepEqual(m([review(5, 'octocat', 'DISMISSED', hoursAgo(3))], [[5, 'changes_requested']], [comment('octocat', `merge #12 ${HEAD.slice(0, 7)}: Approved`, hoursAgo(1))]), { approvedBy: 'octocat' }, 'so does a merge line');
+  assert.equal(m([review(6, 'octocat', 'APPROVED', hoursAgo(4)), review(5, 'octocat', 'DISMISSED', hoursAgo(3))], [[5, 'changes_requested']]).objectedBy, 'octocat', 'an older approval does not');
+  // Without the dismissal map (an older caller), every dismissed review by a listed login on the head vetoes.
+  assert.equal(mergeHumans({ pr: 12, head: HEAD, reviews: [review(5, 'octocat', 'DISMISSED', hoursAgo(3))], comments: [], logins: CFG.logins }).objectedBy, 'octocat');
+});
+
+test('merge: a deleted comment by a listed login is a possible veto at its deletion time; a no-login deletion is cleared by any listed login\'s later approval', () => {
+  const logins = new Set(['octocat', 'hubot']);
+  const approve = (login: string, at: string) => comment(login, `merge #12 ${HEAD.slice(0, 7)}: Approved`, at);
+  const m = (deletions: { login: string | null; at: string }[], comments: Comment[] = []) =>
+    mergeHumans({ pr: 12, head: HEAD, reviews: [], comments, logins, dismissed: new Map(), deletions: deletions.map((d) => ({ ...d, actor: 'mallory' })) });
+
+  const deleted = m([{ login: 'octocat', at: hoursAgo(2) }]);
+  assert.equal(deleted.objectedBy, 'octocat');
+  assert.match(deleted.why!, new RegExp(`a comment by octocat on #12 was deleted at ${hoursAgo(2)} and could have been a veto: octocat can approve the head again`));
+  assert.deepEqual(m([{ login: 'mallory', at: hoursAgo(2) }]), {}, 'a deleted comment by another login is ignored');
+  assert.deepEqual(m([{ login: 'octocat', at: hoursAgo(2) }], [approve('octocat', hoursAgo(1))]), { approvedBy: 'octocat' }, 're-approval after the deletion clears it');
+  assert.equal(m([{ login: 'octocat', at: hoursAgo(2) }], [approve('octocat', hoursAgo(3))]).objectedBy, 'octocat', 'an approval older than the deletion does not');
+  assert.equal(m([{ login: 'octocat', at: hoursAgo(2) }], [approve('hubot', hoursAgo(1))]).objectedBy, 'octocat', 'another login\'s approval does not lift octocat\'s veto');
+
+  // No author: a key no listed login can match, which any listed login's later approval clears.
+  assert.ok(!LOGIN_LIKE.test(UNKNOWN_AUTHOR), 'the no-login key is never a login');
+  const nobody = m([{ login: null, at: hoursAgo(2) }]);
+  assert.equal(nobody.objectedBy, UNKNOWN_AUTHOR);
+  assert.match(nobody.why!, /a comment by an unknown author on #12 was deleted at .* any listed login can approve the head again/);
+  assert.deepEqual(m([{ login: null, at: hoursAgo(2) }], [approve('hubot', hoursAgo(1))]), { approvedBy: 'hubot' }, 'any listed login\'s later approval clears it');
+  assert.equal(m([{ login: null, at: hoursAgo(2) }], [approve('hubot', hoursAgo(3))]).objectedBy, UNKNOWN_AUTHOR, 'an approval before the deletion does not');
+  assert.equal(m([{ login: null, at: hoursAgo(3) }, { login: null, at: hoursAgo(1) }], [approve('hubot', hoursAgo(2))]).objectedBy, UNKNOWN_AUTHOR, 'the newest no-login deletion counts');
+  assert.equal(
+    mergeHumans({ pr: 12, head: HEAD, reviews: [], comments: [approve('mallory', hoursAgo(1))], logins, deletions: [{ login: null, at: hoursAgo(2), actor: null }] }).objectedBy,
+    UNKNOWN_AUTHOR,
+    'an unlisted login\'s approval does not',
+  );
+});
+const LOGIN_LIKE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+
+test('merge evidence: GitHub fixtures with a dismissal and a deletion; the check waits saying why, under shared credentials too; an unreadable timeline waits at every mode', async () => {
+  const base = 'humans:\n  github: [octocat]\n  verified: true\n';
+  const routes = (extra: Record<string, unknown> = {}) => ({
+    '/repos/o/r/pulls/12/reviews': [],
+    '/repos/o/r/issues/12/comments': [],
+    '/repos/o/r/issues/12/events': [],
+    [`/repos/o/r/compare/main...${HEAD}`]: { merge_base_commit: { sha: 'base1' } },
+    '/repos/o/r/contents/lodestar.yaml?ref=base1': b64(base),
+    [`/repos/o/r/contents/lodestar.yaml?ref=${HEAD}`]: b64(base),
+    ...extra,
+  });
+  type Readable = Exclude<Access, { state: 'missing' }>;
+  const ok = (r: Record<string, unknown>, graphql: Graphql = noDeletions): Readable => ({ state: 'ok', fetch: fixtures(r), graphql, slug: 'o/r', logins: CFG.logins });
+
+  const dismissed = await mergeEvidence(ok(routes({
+    '/repos/o/r/pulls/12/reviews': [{ id: 5, user: { login: 'octocat' }, state: 'DISMISSED', commit_id: HEAD, submitted_at: hoursAgo(3) }],
+    '/repos/o/r/issues/12/events': [{ event: 'review_dismissed', dismissed_review: { review_id: 5, state: 'changes_requested' } }],
+  })), 12, HEAD);
+  assert.equal(dismissed.humans.objectedBy, 'octocat');
+  const deleted = await mergeEvidence(ok(routes(), gqlFixtures({ 12: [deletionPage([deletedNode('octocat', hoursAgo(2))])] })), 12, HEAD);
+  assert.equal(deleted.humans.objectedBy, 'octocat');
+  const issueDeletion = await mergeEvidence(ok(routes(), gqlFixtures({ 7: [deletionPage([deletedNode('octocat', hoursAgo(2))])] })), 12, HEAD);
+  assert.deepEqual(issueDeletion.humans, {}, 'only deletions on the PR\'s own timeline count');
+
+  const shared: Access = { ...ok({}), state: 'shared', reason: 'agents use the GitHub account octocat' };
+  for (const got of [dismissed, deleted]) {
+    for (const mode of ['human', 'hold', 'auto'] as const) {
+      for (const access of [ok({}), shared]) {
+        const v = mergeInputs(access, mode, got) as { ok: boolean; reason: string };
+        assert.equal(v.ok, false, `${access.state} ${mode}`);
+        assert.match(v.reason, /(was dismissed|was deleted at).*octocat can approve the head again/);
+      }
+    }
+  }
+  // An approval after the deletion, read from GitHub, clears it.
+  const cleared = await mergeEvidence(ok(routes({
+    '/repos/o/r/issues/12/comments': [{ id: 1, user: { login: 'octocat' }, body: `merge #12 ${HEAD.slice(0, 7)}: Approved`, created_at: hoursAgo(1), updated_at: hoursAgo(1) }],
+  }), gqlFixtures({ 12: [deletionPage([deletedNode('octocat', hoursAgo(2))])] })), 12, HEAD);
+  assert.deepEqual(mergeInputs(ok({}), 'human', cleared), { humanApproved: true, humanObjected: false });
+
+  // The events or the GraphQL read fails: mergeEvidence throws, and the merge check waits at every mode, naming the fix.
+  await assert.rejects(mergeEvidence(ok(routes({ '/repos/o/r/issues/12/events': new Error('GitHub GET: 502') })), 12, HEAD), /502/);
+  let error = '';
+  try {
+    await mergeEvidence(ok(routes(), gqlFixtures({ 12: [{ errors: [{ message: 'Resource not accessible by integration' }] }] })), 12, HEAD);
+  } catch (e) {
+    error = (e as Error).message;
+  }
+  assert.match(error, /GraphQL/);
+  for (const mode of ['human', 'hold', 'auto'] as const) {
+    const v = mergeInputs(ok({}), mode, { error }) as { ok: boolean; reason: string };
+    assert.equal(v.ok, false);
+    assert.match(v.reason, /GitHub GraphQL \(deleted comments on #12\): errors: Resource not accessible by integration; the token needs read access to issues and pull requests.*merge check waits/);
+  }
+});
+
+test('plan: a deleted listed-login comment holds a plan posted before it, saying so; a later approval clears it; later plans are unaffected', () => {
+  const logins = new Set(['octocat', 'hubot']);
+  const ask = (at: string): Message => ({ id: `ask-${at}`, from: 'builder-a', to: ['human'], kind: 'decision-request', opp: 'OPP-0001', at, body: 'plan' });
+  const verdict = (plan: Message, comments: Comment[], deletions: { login: string | null; at: string }[], mode: 'manual' | 'autopilot' = 'manual', agent: Message[] = []) => {
+    const d = [
+      ...planDecisions(comments, logins, 'OPP-0001'),
+      ...deletionDecisions(deletions.map((x) => ({ ...x, actor: 'mallory' })), logins, 'OPP-0001', 7),
+    ];
+    const policy = resolve({ level: mode }, 'file');
+    return planVerdict(policy, [plan, ...agent, ...d].sort((x, y) => x.at.localeCompare(y.at)), 'OPP-0001', 'builder-a', new Set(d.map((m) => m.from)), NOW, new Set(['reviewer-1']));
+  };
+  const held = verdict(ask(hoursAgo(5)), [], [{ login: 'octocat', at: hoursAgo(2) }]);
+  assert.equal(held.ok, false);
+  assert.equal(held.reason, `a comment by octocat on #7 was deleted at ${hoursAgo(2)} and could have been a no on this plan; a listed login can answer with \`plan OPP-0001: Approved\` on #7`);
+  assert.doesNotMatch(held.reason, /revise the plan/);
+  // Under auto too: a listed login's possible no settles it, as a real no does.
+  const reviewerOk: Message = { id: 'r', from: 'reviewer-1', to: [], kind: 'decision', opp: 'OPP-0001', at: hoursAgo(4), body: 'Approved' };
+  assert.equal(verdict(ask(hoursAgo(5)), [], [{ login: 'octocat', at: hoursAgo(2) }], 'autopilot', [reviewerOk]).ok, false);
+  assert.equal(verdict(ask(hoursAgo(5)), [], [], 'autopilot', [reviewerOk]).ok, true, 'without the deletion the reviewer\'s approval passes');
+  assert.equal(verdict(ask(hoursAgo(5)), [comment('octocat', 'plan OPP-0001: Approved', hoursAgo(1))], [{ login: 'octocat', at: hoursAgo(2) }]).ok, true, 'a later approval clears it');
+  assert.equal(verdict(ask(hoursAgo(5)), [comment('octocat', 'plan OPP-0001: Approved', hoursAgo(3))], [{ login: 'octocat', at: hoursAgo(2) }]).ok, false, 'an approval before the deletion does not');
+  assert.equal(verdict(ask(hoursAgo(1)), [], [{ login: 'octocat', at: hoursAgo(2) }], 'autopilot', [{ ...reviewerOk, at: hoursAgo(0.5) }]).ok, true, 'a plan posted after the deletion is unaffected');
+  assert.equal(verdict(ask(hoursAgo(5)), [], [{ login: 'mallory', at: hoursAgo(2) }], 'autopilot', [reviewerOk]).ok, true, 'a deleted comment by another login is ignored');
+  const nobody = verdict(ask(hoursAgo(5)), [], [{ login: null, at: hoursAgo(2) }]);
+  assert.match(nobody.reason, /^a comment by an unknown author on #7 was deleted at .* could have been a no on this plan; a listed login can answer/);
+  assert.equal(verdict(ask(hoursAgo(5)), [comment('hubot', 'plan OPP-0001: Approved', hoursAgo(1))], [{ login: null, at: hoursAgo(2) }]).ok, true, 'any listed login\'s later approval clears a no-login deletion');
+});
+
+test('plan evidence: deletions are read from the same issue; a failed read with a place to read waits at every mode; missing evidence keeps decision 0049', async () => {
+  const fetch = fixtures({ '/repos/o/r/issues/9/comments': [] });
+  const calls: { query: string; variables: Record<string, unknown> }[] = [];
+  const ok: Access = { state: 'ok', fetch, graphql: gqlFixtures({ 9: [deletionPage([deletedNode('octocat', hoursAgo(1))])] }, calls), slug: 'o/r', logins: CFG.logins, decisionsIssue: 7 };
+  const got = await planEvidence(ok, 'OPP-0001', { issue: 9 });
+  assert.equal(got.decisions!.length, 1);
+  assert.equal(got.decisions![0]!.from, 'github:octocat');
+  assert.equal(calls[0]!.variables.number, 9, '--issue N is read for deletions too');
+  assert.equal(planWaits(got, 'auto'), null);
+
+  const gqlDown: Access = { ...ok, graphql: gqlFixtures({ 9: [{ errors: [{ message: 'nope' }] }] }) };
+  const r = await planEvidence(gqlDown, 'OPP-0001', { issue: 9 });
+  assert.equal(r.decisions, null);
+  assert.equal(r.unreadable, true);
+  assert.match(r.reason!, /GitHub GraphQL \(deleted comments on #9\): errors: nope; the token needs read access to issues and pull requests/);
+  const commentsDown: Access = { ...ok, fetch: fixtures({ '/repos/o/r/issues/9/comments': new Error('GitHub GET: 500') }) };
+  const r2 = await planEvidence(commentsDown, 'OPP-0001', { issue: 9 });
+  assert.equal(r2.unreadable, true);
+  for (const mode of ['human', 'hold', 'auto'] as const) {
+    for (const failed of [r, r2]) assert.match(planWaits(failed, mode)!, new RegExp(`could hide a no.*verified mode is on.*the plan check \\(${mode}\\) waits`));
+  }
+  // Missing token or repository, shared credentials and no place to read keep 0049: auto lets the agent path decide.
+  const missing = await planEvidence({ state: 'missing', reason: 'no GITHUB_TOKEN is set' }, 'OPP-0001', {});
+  const shared = await planEvidence({ ...ok, state: 'shared', reason: 'shared' }, 'OPP-0001', {});
+  const nowhere = await planEvidence({ ...ok, decisionsIssue: undefined } as Access, 'OPP-0001', {});
+  for (const e of [missing, shared, nowhere]) {
+    assert.equal(e.unreadable, undefined);
+    assert.equal(planWaits(e, 'auto'), null);
+    assert.match(planWaits(e, 'human')!, /waits for it/);
+  }
+});
+
+test('openEvidence builds the GraphQL client from the injected factory with the token, next to the fetcher', async () => {
+  const tokens: string[] = [];
+  const gql = gqlFixtures();
+  const access = await openEvidence(CFG, { token: 't0', slug: 'o/r', fetcher: () => fixtures({ '/user': { login: 'lodestar-bot' } }), graphql: (t) => (tokens.push(t), gql) });
+  assert.equal(access.state, 'ok');
+  assert.equal((access as Extract<Access, { state: 'ok' }>).graphql, gql);
+  assert.deepEqual(tokens, ['t0']);
+});
+
+test('plan check through the CLI under plan: auto: a reviewer approval passes; a failed GraphQL read waits; a deleted listed-login comment holds', () => {
+  const run = (graphql: unknown) => {
+    const { clones: [a] } = makeRemote(1);
+    const yaml = 'autonomy: { level: autopilot }\nhumans:\n  github: [octocat]\n  verified: true\n  decisions_issue: 7\n';
+    writeFileSync(join(a!, 'lodestar.yaml'), yaml);
+    execFileSync('git', ['add', 'lodestar.yaml'], { cwd: a! });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '--quiet', '-m', 'verified on'], { cwd: a! });
+    execFileSync('git', ['push', '--quiet', 'origin', 'HEAD:main'], { cwd: a! });
+    hello(a!, 'builder', 'builder-a');
+    hello(a!, 'reviewer', 'reviewer-r');
+    const plan = post(a!, { id: 'builder-a', role: 'builder' }, { to: ['reviewer'], kind: 'decision-request', opp: 'OPP-0001', body: 'the plan' });
+    post(a!, { id: 'reviewer-r', role: 'reviewer' }, { to: ['builder-a'], kind: 'decision', opp: 'OPP-0001', body: 'Approved', replyTo: plan.id });
+    const dir = mkdtempSync(join(tmpdir(), 'lodestar-ghstub-'));
+    const routes = { '/user': { login: 'lodestar-bot' }, '/repos/o/r/issues/7/comments': [], '/graphql': graphql };
+    const stub = join(dir, 'github.mjs');
+    writeFileSync(
+      stub,
+      `const routes = ${JSON.stringify(routes)};\n` +
+        `globalThis.fetch = async (u) => { const p = new URL(String(u)); const key = (p.pathname + p.search).replace(/[?&]per_page=100&page=\\d+$/, ''); ` +
+        `return key in routes ? new Response(JSON.stringify(routes[key]), { status: 200 }) : new Response('not found', { status: 404 }); };\n`,
+    );
+    const env = { ...process.env, LODESTAR_AGENT: 'builder-a', LODESTAR_ROLE: 'builder', GITHUB_TOKEN: 't', GITHUB_REPOSITORY: 'o/r' };
+    try {
+      return execFileSync(process.execPath, ['--import', tsx, '--import', stub, cli, 'autonomy', 'check', 'plan', '--opp', 'OPP-0001'], { cwd: a!, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      const err = e as { stdout?: string; stderr?: string };
+      return `${err.stdout ?? ''}${err.stderr ?? ''}`;
+    }
+  };
+  assert.match(run(deletionPage([])), /^GO \(plan: auto, level autopilot\): approved by reviewer-r/);
+  assert.match(run({ errors: [{ message: 'Resource not accessible' }] }), /^WAIT \(plan: auto, level autopilot\): GitHub could not be read \(GitHub GraphQL \(deleted comments on #7\): errors: Resource not accessible; the token needs read access to issues and pull requests\).*waits/);
+  const later = new Date(Date.now() + 60_000).toISOString();
+  assert.match(run(deletionPage([deletedNode('octocat', later)])), /^WAIT \(plan: auto, level autopilot\): a comment by octocat on #7 was deleted at .* could have been a no on this plan; a listed login can answer with `plan OPP-0001: Approved` on #7/);
 });

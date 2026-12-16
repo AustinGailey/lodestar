@@ -56,7 +56,7 @@ const base = (): Record<string, string> => ({
 test('RoleSet: has() is exact for known ids and refuses for an unknown one; every whole-set read refuses', () => {
   const view = new MemView({ ...base(), 'agents/builder-x.json': unknownRole('builder-x') });
   for (const [what, set, members] of [
-    ['humans', humansOf(view), { hank: true, human: true, 'reviewer-r': false, 'builder-a': false, nobody: false }],
+    ['humans', humansOf(view), { hank: true, human: false, 'reviewer-r': false, 'builder-a': false, nobody: false }],
     ['reviewers', reviewersOf(view), { hank: false, human: false, 'reviewer-r': true, 'builder-a': false, nobody: false }],
   ] as const) {
     assert.ok(set instanceof RoleSet && set instanceof Set, what);
@@ -92,13 +92,36 @@ test('RoleSet: has() is exact for known ids and refuses for an unknown one; ever
   // Repaired: a plain set, whole reads included.
   const fixed = new MemView({ ...base(), 'agents/builder-x.json': presence('builder-x', 'human') });
   const humans = humansOf(fixed);
-  assert.deepEqual([...humans].sort(), ['builder-x', 'hank', 'human']);
-  assert.equal(humans.size, 3);
-  assert.deepEqual(JSON.parse(JSON.stringify(humans)).sort(), ['builder-x', 'hank', 'human']);
+  assert.deepEqual([...humans].sort(), ['builder-x', 'hank']);
+  assert.equal(humans.size, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(humans)).sort(), ['builder-x', 'hank']);
   assert.equal(humans.unknown.size, 0);
   assert.deepEqual([...reviewersOf(fixed)], ['reviewer-r']);
   assert.deepEqual(rolesOf(fixed).length, 4);
-  assert.deepEqual([...humansOf(null)], ['human'], 'no bus: unchanged');
+  assert.deepEqual([...humansOf(null)], [], 'no bus: no one (decision 0061)');
+});
+
+test('RoleSet.unknown is a copy: changing it, or its file lists, lifts no refusal', () => {
+  const view = new MemView({ ...base(), 'agents/builder-x.json': unknownRole('builder-x') });
+  for (const set of [humansOf(view), reviewersOf(view)]) {
+    const first = set.unknown;
+    assert.notEqual(set.unknown, first, 'a new Map on every read');
+    assert.deepEqual([...first], [['builder-x', ['agents/builder-x.json']]]);
+    const paths = first.get('builder-x')!;
+    assert.ok(Object.isFrozen(paths), 'each file list is frozen');
+    assert.throws(() => (paths as string[]).push('agents/other.json'));
+    (first as Map<string, readonly string[]>).clear();
+    assert.throws(() => set.has('builder-x'), isUnknown('agents/builder-x.json'), 'has still refuses');
+    assert.throws(() => set.size, isUnknown('agents/builder-x.json'), 'size still refuses');
+    assert.deepEqual([...set.unknown.keys()], ['builder-x']);
+    assert.deepEqual(set.unknown.get('builder-x'), ['agents/builder-x.json'], 'the files are unchanged');
+  }
+  // The Map given to RoleSet.of is copied too, file lists included.
+  const given = new Map([['x', ['agents/x.json']]]);
+  const set = RoleSet.of(['hank'], given);
+  given.get('x')!.length = 0;
+  given.clear();
+  assert.throws(() => set.has('x'), isUnknown('agents/x.json'));
 });
 
 test('which records narrow: only a parsed record with a string id under agents/<name>.json whose role alone is unreadable', () => {
@@ -121,7 +144,8 @@ test('which records narrow: only a parsed record with a string id under agents/<
       for (const id of ['hank', 'reviewer-r', 'builder-a', 'nobody'].filter((x) => !ids.includes(x))) {
         assert.equal(set.has(id), read === reviewersOf ? id === 'reviewer-r' : id === 'hank', `${what}: ${id}`);
       }
-      if (!ids.includes('human')) assert.equal(set.has('human'), read !== reviewersOf, `${what}: the bare id "human"`);
+      // Decision 0061: the bare id "human" is not a human unless registered as one.
+      if (!ids.includes('human')) assert.equal(set.has('human'), false, `${what}: the bare id "human"`);
       assert.throws(() => [...set], isUnknown(path), what);
     }
     assert.throws(() => rolesOf(view), isUnknown(path), `${what}: the whole list refuses`);

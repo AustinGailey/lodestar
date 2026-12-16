@@ -617,7 +617,7 @@ test('held posts: reap lists a send lock nobody finished and a send hold, and wr
     const plan = reap(a!, reaper, { ...opts, dryRun });
     assert.deepEqual(plan.heldPosts.map((p) => p.id).sort(), ['hold', 'odd', 'old'], `dry run: ${dryRun}`);
     assert.equal(plan.heldPostsNote, undefined);
-    assert.match(plan.heldPosts.find((p) => p.id === 'old')!.note, /^held: a run by mallory .* took this post at .* and recorded no result\./);
+    assert.match(plan.heldPosts.find((p) => p.id === 'old')!.note, /^held: a run by "mallory .* took this post at .* and recorded no result\./);
     const after = fetchBus(a!);
     assert.equal(after.commit, before.commit, `no commit for a held post (dry run: ${dryRun})`);
     for (const [path, content] of Object.entries(files)) assert.equal(after.read(path), content, `${path} is byte for byte as it was`);
@@ -647,7 +647,7 @@ test('held posts: reap lists a send lock nobody finished and a send hold, and wr
     const lines = r.out.split('\n').filter((l) => l.startsWith('held post '));
     assert.equal(lines.length, 3, r.out);
     for (const line of lines) assert.doesNotMatch(line, CONTROL, line);
-    assert.ok(lines.some((l) => /^held post old to li c{97}: held: a run by mallory .* or reject it and queue it again$/.test(l)), r.out);
+    assert.ok(lines.some((l) => /^held post old to li c{97}: held: a run by "mallory .* or reject it and queue it again$/.test(l)), r.out);
     for (const [path, content] of Object.entries(files)) assert.equal(fetchBus(a!).read(path), content, path);
   }
 });

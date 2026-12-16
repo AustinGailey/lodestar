@@ -6,12 +6,14 @@
  * keyword (`post`, `pickup`, `heading`, `plan`), so a quoted `> pickup: pause` or a line that
  * mentions a command mid-sentence never matches. The line is then bounded and stripped of control
  * and bidi characters (`oneLineText`) before anything in it is read, and every id and value must
- * match a strict pattern or enum before it is used. Nothing here reads GitHub or the bus: these
+ * match a strict pattern or enum before it is used (a post is named by its full id or by its short
+ * handle, decision 0067). Nothing here reads GitHub or the bus: these
  * are pure functions over comment text.
  *
  * Which lines count, and the newest-wins rule, live in src/autonomy/steer.ts (`post`, `pickup`,
  * `heading`) and src/autonomy/verified.ts (`plan`, unchanged from decision 0049).
  */
+import { createHash } from 'node:crypto';
 import { APPROVE } from './policy.ts';
 import { Heading } from '../matrix/heading.ts';
 import { EFFORT_POINTS, PILLARS, THEATERS, TYPES } from '../matrix/schema.ts';
@@ -41,6 +43,20 @@ export const MAX_LINE = 200;
  */
 export const POST_ID = /^\d{8}T\d{9}Z-[a-z0-9][a-z0-9-]{0,40}-[0-9a-f]{4}$/;
 
+/**
+ * A short post handle (decision 0067): exactly 6 hex characters, read case-insensitively because
+ * phones capitalize. It can never match `POST_ID`, so a `post` line names either a full id or a
+ * handle, never both.
+ */
+export const HANDLE = /^[0-9a-f]{6}$/i;
+
+/**
+ * A post's handle: the first 6 hex characters of sha256(id). Derived, never stored, so every agent
+ * computes the same one. A handle is resolved against every post on the bus (`resolvePostRef` in
+ * src/autonomy/steer.ts), never trusted on its own.
+ */
+export const postHandle = (id: string): string => createHash('sha256').update(id).digest('hex').slice(0, 6);
+
 /** A milestone name in a `heading:` line: letters, digits, dot, dash and underscore. */
 const MILESTONE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 
@@ -49,6 +65,8 @@ const HEADING_KEYS = ['pillar', 'type', 'theater', 'milestone', 'max-effort'] as
 export type Route =
   /** `post ID: <say>`: "Approved" approves the queued post; any other text holds it. */
   | { kind: 'post'; id: string; approve: boolean }
+  /** `post <handle>: <say>`: the same, naming the post by its short handle (decision 0067). Lower case. */
+  | { kind: 'post'; handle: string; approve: boolean }
   /** `pickup: pause` / `pickup: resume`. */
   | { kind: 'pickup'; pause: boolean }
   /** `heading: key=value ...` sets the course; `heading: clear` goes back to lodestar.yaml. */
@@ -71,9 +89,11 @@ export interface CommandLine {
 export const REFUSALS = {
   long: 'the line is too long',
   grammar: 'the line could not be read',
-  postId: 'not a post id',
+  postId: 'not a post id or handle',
   headingKey: 'an unknown heading key or value',
   unknownId: 'unknown or no longer waiting',
+  ambiguous: 'the handle matches more than one post, so nothing is approved; use the full id',
+  ambiguousHold: 'the handle matches more than one post, so every waiting match is held; use the full id',
   beforeAnchor: 'written before the post was queued',
   edited: 'an edited comment never approves or widens',
   shared: 'agents share a listed account, so only a hold or a pause counts',
@@ -140,8 +160,10 @@ export function parseLine(raw: string, index: number): CommandLine | null {
   if (plan) return { index, text, route: { kind: 'plan', opp: plan[1]!.toUpperCase(), approve: APPROVE.test(oneLineText(plan[2]!)) } };
   const post = /^post\s+(\S+)\s*:(.*)$/i.exec(text);
   if (post) {
-    if (!POST_ID.test(post[1]!)) return { index, text, refused: 'postId' };
-    return { index, text, route: { kind: 'post', id: post[1]!, approve: APPROVE.test(oneLineText(post[2]!)) } };
+    const approve = APPROVE.test(oneLineText(post[2]!));
+    if (POST_ID.test(post[1]!)) return { index, text, route: { kind: 'post', id: post[1]!, approve } };
+    if (HANDLE.test(post[1]!)) return { index, text, route: { kind: 'post', handle: post[1]!.toLowerCase(), approve } };
+    return { index, text, refused: 'postId' };
   }
   const pickup = /^pickup\s*:\s*(pause|resume)$/i.exec(text);
   if (pickup) return { index, text, route: { kind: 'pickup', pause: pickup[1]!.toLowerCase() === 'pause' } };

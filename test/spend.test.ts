@@ -12,7 +12,7 @@ import { resolve } from '../src/autonomy/policy.ts';
 import { buildReport, renderReport } from '../src/report/report.ts';
 import type { WarInput } from '../src/warroom/types.ts';
 import type { Opportunity as Opp } from '../src/matrix/schema.ts';
-import { makeRemote } from './helpers.ts';
+import { makeRemote, registerHuman } from './helpers.ts';
 
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 // Absolute, because the child runs inside a temp clone with no node_modules.
@@ -133,6 +133,7 @@ test('spend: reaching the cap pauses pickup; only spend in the cap unit and in t
 
 test('spend: only a human raises the cap or lifts the pause; records from anyone else change nothing', () => {
   const { clones: [a] } = makeRemote(1);
+  registerHuman(a!);
   config(a!, 'spend: { weekly_cap: 10 }\n');
   const now = Date.now();
   recordSpend(a!, builder, { amount: 12, unit: 'usd' });
@@ -166,6 +167,7 @@ test('spend: only a human raises the cap or lifts the pause; records from anyone
 
 test('spend: a human lift holds for the rest of that week only, and says who, when and spend since', () => {
   const { clones: [a] } = makeRemote(1);
+  registerHuman(a!);
   config(a!, 'spend: { weekly_cap: 10 }\n');
   const weekMs = 7 * 24 * 3600_000;
   const start = weekStart(Date.now());
@@ -189,6 +191,7 @@ test('spend: a human lift holds for the rest of that week only, and says who, wh
 
 test('spend: unreadable records fail closed, and are never read as no cap or no spend', () => {
   const { clones: [a] } = makeRemote(1);
+  registerHuman(a!);
   // The bus could not be reached at all.
   const blind = spendStatus(a!, null, HUMANS, NOW);
   assert.deepEqual([blind.paused, blind.liftable], [true, false]);
@@ -262,6 +265,7 @@ test('report: spend for the period per project, and cost per shipped item', () =
 
 test('report: says when a project is paused, and who lifted a pause, when, and spend since', () => {
   const { clones: [a] } = makeRemote(1);
+  registerHuman(a!);
   config(a!, 'spend: { weekly_cap: 10 }\n');
   const policy = resolve({ level: 'autopilot' }, 'file');
   const at = new Date(Math.max(weekStart(Date.now()), Date.now() - 60_000)).toISOString();
@@ -296,6 +300,7 @@ test('report: says when a project is paused, and who lifted a pause, when, and s
 
 test('cli: while paused, next offers nothing, claim (with or without --steal) and quick refuse, check work says WAIT; held work and humans continue', () => {
   const { clones: [a, b] } = makeRemote(2);
+  registerHuman(a!);
   for (const repo of [a!, b!]) config(repo, 'autonomy:\n  level: autopilot\nspend:\n  weekly_cap: 10\n');
   run(a!, ['hello', '--role', 'builder', '--id', 'builder-a']);
   run(a!, ['quick', 'something already under way']); // builder-a holds OPP-0002 before the cap is reached
@@ -347,6 +352,7 @@ test('cli: while paused, next offers nothing, claim (with or without --steal) an
 
 test('cli: a human order does not lift the pause; the same order is honoured once a human resumes', () => {
   const { clones: [a] } = makeRemote(1);
+  registerHuman(a!);
   config(a!, 'autonomy:\n  level: manual\nspend:\n  weekly_cap: 1000\n  unit: tokens\n');
   run(a!, ['post', '--to', 'builder-a', '--kind', 'order', '--opp', 'OPP-0001', 'please', 'take', 'this'], AS_HUMAN);
   assert.match(run(a!, ['autonomy', 'check', 'work', '--opp', 'OPP-0001'], AS_BUILDER), /^GO .*human ordered this work/);

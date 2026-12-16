@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { BusConflict, transact, type BusView } from '../bus/bus.ts';
-import { identityOf, RoleUnknown, type Agent } from '../bus/agents.ts';
+import { identityOf, requireHuman, RoleUnknown, type Agent } from '../bus/agents.ts';
 import { stampOf } from '../bus/events.ts';
 import { EFFORT_POINTS, OPP_ID, PILLARS, THEATERS, TYPES, theaterOf, type Opportunity } from './schema.ts';
 
@@ -117,7 +117,10 @@ export function setHeading(repo: string, agent: Agent, heading: Heading | null):
   const at = new Date().toISOString();
   const record: HeadingRecord = { heading: heading === null ? null : Heading.parse(heading), by: agent.id, at };
   const path = `${recordDir}/${stampOf(at)}-${agent.id}-${randomBytes(2).toString('hex')}.json`;
-  transact(repo, `heading: ${heading === null ? 'cleared' : 'set'} by ${agent.id}`, identityOf(agent), () => [{ path, content: JSON.stringify(record, null, 2) + '\n' }]);
+  transact(repo, `heading: ${heading === null ? 'cleared' : 'set'} by ${agent.id}`, identityOf(agent), (view) => {
+    requireHuman(view, agent, 'set the heading');
+    return [{ path, content: JSON.stringify(record, null, 2) + '\n' }];
+  });
   return record;
 }
 

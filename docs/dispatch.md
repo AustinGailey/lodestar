@@ -178,7 +178,7 @@ under `issued`. A `review:` key that does not parse fails `lodestar validate` an
 `lodestar autonomy check plan|merge`, `lodestar autonomy` and `lodestar status` say why, and
 `lodestar validate` warns. The ways out are a human's:
 
-- approve the head as a human: `npx lodestar review submit --pr N --sha SHA --verdict approve`;
+- approve the head as a human (an identity registered with `lodestar hello --role human`; the bare id `human` is not one, [decision 0061](decisions/0061-a-bare-human-id-is-not-a-registered-human.md)): `npx lodestar review submit --pr N --sha SHA --verdict approve`;
 - answer the plan with a `decision` whose body starts "Approved";
 - merge a PR that sets `review.reviewers` back to `any`.
 

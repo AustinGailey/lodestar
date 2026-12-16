@@ -14,7 +14,11 @@ passes six checks, and the automation level says who passes each one.
 
 Each check is in one of three modes:
 
-- **human**: a human identity must act.
+- **human**: a human identity must act. A "human identity" here and below is an id registered on
+  the bus with the human role (`lodestar hello --role human --id <id>`). Declaring the role is not
+  enough, and the bare id `human` gets no pass of its own: it stays a message address (`--to human`
+  reaches every human), but it decides nothing until something registers it as a human
+  ([decision 0061](decisions/0061-a-bare-human-id-is-not-a-registered-human.md)).
 - **hold**: an agent may act once a hold window (default 4 hours) has passed with no human
   objection. Only `plan`, `merge` and `publish` can be on hold.
 - **auto**: an agent may act as soon as the evidence is there. For `select`, the heading selects.
@@ -106,7 +110,8 @@ npx lodestar autonomy set full --check merge=hold,publish=hold --hold-hours merg
 ```
 
 `set` records an override on the bus (`autonomy/` records). The newest one written by a human
-identity wins over the file until the next one. Records from any other identity are ignored.
+identity wins over the file until the next one. Records from any other identity are ignored, and
+`set` refuses to write one from an identity that is not registered as a human.
 
 The same can be done in the [Observatory](observatory.md): the [Course panel](course-panel.md)
 sets the level, the per-check modes and the hold windows, and writes the same records.
@@ -212,7 +217,8 @@ npx lodestar spend cap --clear       # human only: back to lodestar.yaml's cap
 ```
 
 These write spend-control records (`spend-control/`), and only records from a human identity count,
-the same rule as the heading and the automation level. No agent command raises the cap, removes it
+the same rule as the heading and the automation level; `spend cap`, `spend resume` and
+`heading set|clear` refuse an identity that is not registered as a human. No agent command raises the cap, removes it
 or lifts the pause. The other way to change the cap is the `spend:` key itself, in a PR, and that
 is a human's decision too: **a reviewer does not approve an agent's PR that raises or removes the
 cap unless the PR quotes the human's decision and says where it was made.**
@@ -325,6 +331,19 @@ While it is on:
   comment, and the comment keeps its author's login, so a `plan` or `merge` line in a comment that
   was edited after it was posted does not approve (a "no" in it still stops). Fixed a typo? Post a
   fresh comment. A review counts by its state, which an edit can't change.
+- **A veto can't be erased (decision 0068).** Anyone with write access can delete a comment or
+  dismiss a review. A dismissed review by a listed login on the head still vetoes, at the time it
+  was submitted, when GitHub's `review_dismissed` event says it requested changes or when no such
+  event is found. A deleted comment on the PR, or on the decisions issue (or `--issue N`), whose
+  author is a listed login counts as a possible veto, or a possible "no" on every plan posted
+  before it, at the time it was deleted: its text is gone, so it could have been one. A deleted
+  comment whose author GitHub doesn't name counts the same way, and any listed login can clear it.
+  It stands until a listed login approves again after it: that login approves the head again (a
+  review, or `merge #N <head sha>: Approved`), or writes `plan OPP-XXXX: Approved`. Reposting the
+  plan moves it past the deletion, as it moves past a real no. The check says which comment was
+  deleted, or which review dismissed, and when. Deletions are read with GitHub's GraphQL API (REST
+  records none), so the token needs read access to issues and pull requests. Edits that rewrite a
+  "no" are not covered yet.
 - **Read from main.** The plan and merge checks take verified mode from `lodestar.yaml` on main
   (fetched), not from the checkout they run in, so a branch that sets `verified: false` can't switch
   the check off for its own PR. When main has it on, main's logins and decisions issue are used.
@@ -351,7 +370,10 @@ While it is on:
   unreachable, the evidence counts as missing: a check that needs it waits and says why, it never
   falls back to bus identities, and a hold window does not pass. The merge check reads GitHub at
   every mode (a veto and a guarded config change matter even under auto). A `plan: auto` check still
-  passes on the reviewer agent's approval.
+  passes on the reviewer agent's approval when there is no token or repository, under shared
+  credentials, or with no decisions issue and no `--issue N`. The exception: when GitHub can be read
+  and there is a place to read, but reading the comments or the deletions fails, the plan check
+  waits at every mode, `auto` included, since the failed read could hide a "no" (decision 0068).
 - **Shared credentials protect nothing.** If agents push with the human's own GitHub account,
   everything they write looks like the human's. Verified mode checks the token's own login
   (`GET /user`); when it is a listed login, no approval counts, no hold window passes, and
@@ -379,14 +401,26 @@ line; the keyword ignores case, and anything else in the comment is ignored:
 | --- | --- |
 | `post <ID>: hold` | Stops a queued post. Any text after the colon other than `Approved` holds it. |
 | `post <ID>: Approved` | Passes the post's hold window and the publish check (the author and legal rules still apply). |
+| `post <handle>: hold` / `Approved` | The same, naming the post by its 6-character handle (decision 0067). |
 | `pickup: pause` | Agents pick up no new work in this project, like the spend pause, with the same carve-outs. |
 | `pickup: resume` | Ends a pause set this way. It never lifts the spend pause, and `spend resume` never lifts this one. |
 | `heading: pillar=a,b type=x theater=y milestone=m max-effort=N` | Sets the heading (any of the keys). `heading: clear` goes back to `lodestar.yaml`. |
 | `plan OPP-XXXX: Approved` | The plan check, as above. |
 
 The morning log (`lodestar report`) ends with the lines that apply that day, filled in and ready to
-copy: one `post <ID>: hold` per queued post, one `plan ...: Approved` per plan waiting, `pickup:
-pause` (or `resume` while paused) and the current heading. Post ids are long; copy them from the log.
+copy: one `post <handle>: hold` per queued post, one `plan ...: Approved` per plan waiting, `pickup:
+pause` (or `resume` while paused) and the current heading.
+
+**Short post handles** (decision 0067). A post's handle is the first 6 hex characters of the
+sha256 of its id, so `post 3fa9c2: hold` is easy to type on a phone; any case works. The log prints
+the handle (beside the id in "needs you", in place of it in the footer) when no other post on the
+bus shares it, and the full id otherwise; the full id always works. A handle is matched against
+every post on the bus in any state, unreadable records included, never only the queued ones:
+- one match: it counts exactly as the full id would, under every rule below;
+- no match, or a match that is no longer queued: refused, nothing changes;
+- more than one match: an `Approved` approves nothing, and a hold holds every queued match written
+  before the line. A hold only narrows, so a record added later with the same handle can't release
+  it. `steer pull` answers that the full id is needed.
 
 - **The checks read GitHub, every time.** `next`, `claim`, `quick`, the `work`, `select` and
   `publish` checks, `posts approve`, `heading`, `dispatch` and `report` read the issue themselves.

@@ -9,17 +9,21 @@ import { queuePost, type QueuedPost } from '../src/bus/posts.ts';
 import { pickupVerdict, type SpendStatus } from '../src/bus/spend.ts';
 import { resolve } from '../src/autonomy/policy.ts';
 import { DEFAULT_PUBLISH, type PublishConfig } from '../src/publish/config.ts';
-import { commandLines, parseLine, REFUSALS, routeName, MAX_LINE, type Route } from '../src/autonomy/routes.ts';
+import { commandLines, HANDLE, parseLine, POST_ID as POST_ID_RE, postHandle, REFUSALS, routeName, MAX_LINE, type Route } from '../src/autonomy/routes.ts';
 import { planDecisions, type Comment, type Fetcher, type VerifiedConfig } from '../src/autonomy/verified.ts';
 import {
   answerText,
+  busPostIds,
   counted,
   FOOTER_MAX,
   judgeComment,
   MAX_ANSWERS,
   pickupPause,
   planPull,
+  postIdsOf,
+  postName,
   postSay,
+  resolvePostRef,
   readSteering,
   RECEIPT_DIR,
   steerFooter,
@@ -228,7 +232,7 @@ test('posts: a hold stops, an approval passes the window, silence passes it only
   const config: PublishConfig = DEFAULT_PUBLISH;
   const agent: Agent = { id: 'builder-b', role: 'builder' };
   const base = () => ({ ok: false, reason: 'BASE' });
-  const judge = (s: Steering, p = post(), pol = policy) => steeredPublish(s, { policy: pol, config, agent, post: p, now: NOW }, base);
+  const judge = (s: Steering, p = post(), pol = policy) => steeredPublish(s, { policy: pol, config, agent, post: p, postIds: [POST_ID], now: NOW }, base);
 
   assert.deepEqual(judge(OFF), { ok: false, reason: 'BASE' }, 'off: the check as before');
   assert.deepEqual(judge(steering([], 'missing')), { ok: false, reason: 'BASE' }, 'unread: the window does not pass');
@@ -357,7 +361,7 @@ test('answers: fixed words only, starting `lodestar:`, never a login, an id or t
 });
 
 test('pull plan: one receipt per new command comment, answers capped, strangers answered once, no text kept for them', () => {
-  const live = { posts: [post()], plans: new Set(['OPP-0052']) };
+  const live = { posts: [post()], ids: [POST_ID], plans: new Set(['OPP-0052']) };
   const cs = [
     comment('octocat', 'good morning', hoursAgo(9)),
     comment('octocat', `pickup: pause\npost ${POST_ID}: hold\nplan OPP-0052: Approved\nplan OPP-0099: Approved`, hoursAgo(3)),
@@ -512,4 +516,146 @@ test('repository pin (OPP-0136): a GITHUB_REPOSITORY or remote naming another re
   assert.equal(ok.read!.state, 'ok');
   assert.equal(ok.read!.slug, 'acme/app', 'the pinned repository is read');
   assert.ok(calls.some((c) => c.startsWith('/repos/acme/app/issues/7/comments')));
+});
+
+// ---------------------------------------------------------------------------------------------
+// Short post handles (OPP-0133, decision 0067)
+
+/** A second post id whose handle collides with POST_ID's (found by search, fixed here). */
+const TWIN = '20261215T090000208Z-builder-c-3b1d';
+const H = 'eef3aa';
+
+test('handles: 6 hex of sha256(id), either case, never a post id; malformed handles refused; the full id unchanged', () => {
+  assert.equal(postHandle(POST_ID), H);
+  assert.equal(postHandle(TWIN), H, 'the fixture twin collides');
+  assert.ok(!POST_ID_RE.test(H) && HANDLE.test(H) && !HANDLE.test(POST_ID), 'a handle can never be read as a post id');
+  const r = (x: string) => parseLine(x, 0);
+  assert.deepEqual(r(`post ${H}: hold`)?.route, { kind: 'post', handle: H, approve: false });
+  assert.deepEqual(r('post EEF3AA: Approved')?.route, { kind: 'post', handle: H, approve: true }, 'a phone-capitalized handle is folded');
+  assert.deepEqual(r(`post ${POST_ID}: hold`)?.route, { kind: 'post', id: POST_ID, approve: false }, 'the full id parses as before');
+  assert.equal(r(`post ${POST_ID.toUpperCase()}: hold`)?.refused, 'postId', 'the full id stays case-sensitive');
+  for (const bad of ['post eef3a: hold', 'post eef3aa1: hold', 'post eef3ag: hold', 'post eef3aa-x: hold']) assert.equal(r(bad)?.refused, 'postId', bad);
+  assert.equal(r(`post ${H} junk: hold`)?.refused, 'grammar');
+  assert.equal(r(`post ${H}: ${'x'.repeat(MAX_LINE)}`)?.refused, 'long', 'the same 200-character bound');
+  assert.equal(routeName({ kind: 'post', handle: H, approve: true }), 'post: approved');
+});
+
+test('handles: resolved against every post id on the bus, malformed records included; none or many never resolve to one', () => {
+  const handle = { kind: 'post' as const, handle: H, approve: false };
+  assert.deepEqual(resolvePostRef(handle, [POST_ID]), { ids: [POST_ID], ambiguous: false });
+  assert.deepEqual(resolvePostRef(handle, [POST_ID, TWIN]), { ids: [POST_ID, TWIN], ambiguous: true });
+  assert.deepEqual(resolvePostRef(handle, []), { refused: 'unknownId' });
+  assert.deepEqual(resolvePostRef(handle, undefined), { refused: 'unknownId' }, 'no list: a handle never counts');
+  assert.deepEqual(resolvePostRef({ kind: 'post', handle: 'abcdef', approve: false }, [POST_ID]), { refused: 'unknownId' });
+  assert.deepEqual(resolvePostRef({ kind: 'post', id: POST_ID, approve: true }, undefined), { ids: [POST_ID], ambiguous: false }, 'a full id needs no list');
+  assert.deepEqual(postIdsOf([`posts/${POST_ID}.json`, `posts/${TWIN}.json`, 'posts/junk.json', `posts/x/${TWIN}.json`], []), [POST_ID, TWIN], 'every file name shaped like a post id, readable or not');
+
+  // On a real bus: the twin's record is malformed, so listPosts drops it, but it still makes the handle ambiguous.
+  const { clones: [a] } = makeRemote(1);
+  hello(a!, 'builder', 'builder-a');
+  transact(a!, 'fixture posts', identityOf({ id: 'builder-a', role: 'builder' }), () => [
+    { path: `posts/${POST_ID}.json`, content: JSON.stringify(post()) },
+    { path: `posts/${TWIN}.json`, content: '{ not json' },
+  ]);
+  const ids = busPostIds(fetchBus(a!));
+  assert.deepEqual(ids, [POST_ID, TWIN]);
+  const live = { posts: [post()], ids, plans: new Set<string>() };
+  const at = hoursAgo(1);
+  assert.deepEqual(judgeComment(comment('octocat', `post ${H}: Approved`, at), 'ok', live).map((l) => l.why), ['ambiguous']);
+  assert.deepEqual(judgeComment(comment('octocat', `post ${H}: hold`, at), 'ok', live).map((l) => l.why), ['ambiguousHold']);
+  assert.deepEqual(judgeComment(comment('octocat', `post ${H}: hold`, at), 'ok', { ...live, posts: [], ids: [TWIN] }).map((l) => l.why), ['unknownId'], 'the only match is unreadable');
+  assert.equal(postName(POST_ID, ids), POST_ID, 'the log prints the full id when a malformed record shares the handle');
+});
+
+test('handles: a hold or an approval by handle works as the full id does, under every 0050 rule', () => {
+  const policy = resolve({ level: 'autopilot', checks: { publish: 'hold' }, hold_hours: { publish: 2 } }, 'file');
+  const agent: Agent = { id: 'builder-b', role: 'builder' };
+  const base = () => ({ ok: false, reason: 'BASE' });
+  const judge = (s: Steering, p = post(), postIds: string[] = [POST_ID]) => steeredPublish(s, { policy, config: DEFAULT_PUBLISH, agent, post: p, postIds, now: NOW }, base);
+
+  const hold = comment('octocat', `post ${H}: hold`, hoursAgo(2));
+  assert.match(judge(steering([hold])).reason, /held on GitHub/);
+  assert.match(judge(steering([{ ...hold, edited: true }], 'shared')).reason, /held on GitHub/, 'a hold by handle counts edited and shared');
+  assert.equal(judge(steering([comment('octocat', 'post EEF3AA: hold', hoursAgo(2))])).ok, false, 'either case');
+  assert.equal(judge(steering([comment('octocat', `post ${H}: hold`, hoursAgo(5))])).ok, true, 'written before the post was queued: does not count');
+  assert.equal(judge(steering([comment('mallory', `post ${H}: hold`, hoursAgo(2))])).ok, true, 'a stranger changes nothing');
+  assert.equal(judge(steering([comment('octocat', 'post abcdef: hold', hoursAgo(2))])).ok, true, 'no match: nothing changes');
+  assert.equal(postSay(steering([hold]), post()), undefined, 'no id list: a handle line never counts');
+
+  const fresh = post({ queuedAt: hoursAgo(1) });
+  const approve = comment('octocat', `post ${H}: Approved`, hoursAgo(0.5));
+  assert.match(judge(steering([approve]), fresh).reason, /approved on GitHub by octocat/);
+  assert.equal(judge(steering([{ ...approve, edited: true }]), fresh).ok, false, 'an edited approval never passes');
+  assert.deepEqual(judge(steering([approve], 'shared'), fresh), { ok: false, reason: 'BASE' }, 'shared: never');
+  assert.equal(judge(steering([approve]), { ...fresh, author: 'builder-b' }).ok, false, 'the author never approves its own post');
+  assert.equal(judge(steering([approve]), { ...fresh, queuedAt: hoursAgo(0.2) }).ok, false, 'an approval before the post was queued does not count');
+  assert.equal(judge(steering([comment('mallory', `post ${H}: Approved`, hoursAgo(0.5))]), fresh).ok, false);
+
+  // Newest wins across the two spellings.
+  const idHold = comment('octocat', `post ${POST_ID}: hold`, hoursAgo(0.2));
+  assert.match(judge(steering([approve, idHold]), fresh).reason, /held on GitHub/, 'handle approval, then a newer full-id hold: held');
+  const olderIdHold = comment('octocat', `post ${POST_ID}: hold`, hoursAgo(0.8));
+  assert.equal(judge(steering([olderIdHold, approve]), fresh).ok, true, 'full-id hold, then a newer handle approval: approved');
+  const idApprove = comment('octocat', `post ${POST_ID}: Approved`, hoursAgo(0.8));
+  assert.match(judge(steering([idApprove, approve, comment('octocat', `post ${H}: wait`, hoursAgo(0.1))]), fresh).reason, /held on GitHub/, 'full-id approval, then a newer handle hold: held');
+});
+
+test('handles: ambiguity never releases a hold and never approves; a handle cannot move to a newer post', () => {
+  const policy = resolve({ level: 'autopilot', checks: { publish: 'hold' }, hold_hours: { publish: 2 } }, 'file');
+  const agent: Agent = { id: 'builder-b', role: 'builder' };
+  const base = () => ({ ok: false, reason: 'BASE' });
+  const judge = (s: Steering, p: QueuedPost, postIds: string[]) => steeredPublish(s, { policy, config: DEFAULT_PUBLISH, agent, post: p, postIds, now: NOW }, base);
+
+  // A human holds the post by handle; afterwards someone writes a colliding record. The original stays held.
+  const hold = comment('octocat', `post ${H}: hold`, hoursAgo(2));
+  assert.match(judge(steering([hold]), post(), [POST_ID]).reason, /held on GitHub/);
+  assert.match(judge(steering([hold]), post(), [POST_ID, TWIN]).reason, /held on GitHub/, 'the collision does not release the hold');
+  const twin = post({ id: TWIN, queuedAt: hoursAgo(1) });
+  assert.equal(postSay(steering([hold]), twin, [POST_ID, TWIN]), undefined, 'the twin queued after the line: the anchor keeps it out');
+  const earlyTwin = post({ id: TWIN, queuedAt: hoursAgo(3) });
+  assert.match(judge(steering([hold]), earlyTwin, [POST_ID, TWIN]).reason, /held on GitHub/, 'an ambiguous hold holds every waiting match');
+
+  // An ambiguous approval approves nothing, and does not override an earlier hold.
+  const fresh = post({ queuedAt: hoursAgo(1) });
+  const approve = comment('octocat', `post ${H}: Approved`, hoursAgo(0.5));
+  assert.equal(judge(steering([approve]), fresh, [POST_ID]).ok, true);
+  assert.deepEqual(judge(steering([approve]), fresh, [POST_ID, TWIN]).ok, false, 'ambiguous: not approved');
+  assert.match(judge(steering([comment('octocat', `post ${H}: hold`, hoursAgo(0.8)), approve]), fresh, [POST_ID, TWIN]).reason, /held on GitHub/, 'the hold stands');
+
+  // The wrong-post case: the handle named a post that was published; a new queued post shares it.
+  const newer = post({ id: TWIN, queuedAt: hoursAgo(1) });
+  assert.equal(judge(steering([approve]), newer, [POST_ID, TWIN]).ok, false, 'the newer post is not approved by a handle that also names the published one');
+  const live = { posts: [post({ state: 'published' }), newer], ids: [POST_ID, TWIN], plans: new Set<string>() };
+  assert.deepEqual(judgeComment(approve, 'ok', live).map((l) => l.why), ['ambiguous']);
+  assert.deepEqual(judgeComment(comment('octocat', `post ${H}: hold`, hoursAgo(0.5)), 'ok', { ...live, ids: [POST_ID] }).map((l) => l.why), ['unknownId'], 'a unique handle of a post no longer waiting');
+});
+
+test('handles in steer pull: carried for a unique match, refused in fixed words otherwise', () => {
+  const live = { posts: [post()], ids: [POST_ID], plans: new Set<string>() };
+  assert.deepEqual(judgeComment(comment('octocat', `post ${H}: hold\npost EEF3AA: Approved`, hoursAgo(1)), 'ok', live).map((l) => [l.outcome, l.command, l.why]), [
+    ['carried', 'post: hold', undefined],
+    ['carried', 'post: approved', undefined],
+  ]);
+  assert.deepEqual(judgeComment(comment('octocat', `post ${H}: hold`, hoursAgo(5)), 'ok', live).map((l) => l.why), ['beforeAnchor']);
+  assert.deepEqual(judgeComment(comment('octocat', `post ${H}: Approved`, hoursAgo(1), true), 'ok', live).map((l) => l.why), ['edited']);
+  assert.deepEqual(judgeComment(comment('octocat', 'post abcdef: hold', hoursAgo(1)), 'ok', live).map((l) => l.why), ['unknownId']);
+  const held = answerText({ comment: 9, lines: [{ text: 'x', outcome: 'refused', command: 'post: hold', why: 'ambiguousHold' }] });
+  assert.equal(held, 'lodestar: refused post: hold: the handle matches more than one post, so every waiting match is held; use the full id (comment 9); the next log confirms it');
+  const approved = answerText({ comment: 9, lines: [{ text: 'x', outcome: 'refused', command: 'post: approved', why: 'ambiguous' }] });
+  assert.match(approved, /so nothing is approved; use the full id, nothing changed/);
+});
+
+test('handles in the log: the footer and the needs-you line print the handle when it is unique, the full id otherwise', () => {
+  const base = { posts: [post()], plans: [], heading: { pillars: ['governance' as const] }, paused: false, since: NOW - 24 * 3600_000, until: NOW };
+  assert.equal(steerFooter(steering([]), { ...base, postIds: [POST_ID] })!.commands[0], `post ${H}: hold`);
+  assert.equal(steerFooter(steering([]), { ...base, postIds: [POST_ID, TWIN] })!.commands[0], `post ${POST_ID}: hold`, 'two posts share it');
+  assert.equal(steerFooter(steering([]), base)!.commands[0], `post ${POST_ID}: hold`, 'no id list: the full id');
+
+  const input: WarInput = { mode: 'live', source: 'acme/app', now: NOW, me: null, opportunities: [], agents: [], claims: [], messages: [], events: [], posts: [post()], prs: [], apps: [], warnings: [] };
+  const policy = resolve({ level: 'autopilot', checks: { publish: 'hold' } }, 'file');
+  const on = buildReport(input, policy, new Set(), { steering: steering([]), postIds: [POST_ID] });
+  assert.equal(on.needsYou[0]!.what, `post ${POST_ID} (handle ${H}) to linkedin`);
+  assert.match(renderReport([on]), new RegExp(`- \`post ${H}: hold\``));
+  assert.equal(buildReport(input, policy, new Set(), { steering: steering([]), postIds: [POST_ID, TWIN] }).needsYou[0]!.what, `post ${POST_ID} to linkedin`);
+  assert.equal(buildReport(input, policy, new Set(), { postIds: [POST_ID] }).needsYou[0]!.what, `post ${POST_ID} to linkedin`, 'steering off: no handle');
 });

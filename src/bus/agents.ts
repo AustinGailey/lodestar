@@ -198,10 +198,10 @@ function readRoles(view: BusView | null): { agents: Agent[]; unknown: Map<string
  * Who holds which role: id and role of every presence record. Every check that asks "is this a
  * human?" or "is this a reviewer?" reads the same records, so a skipped presence record must never
  * change the answer. A skipped record that still shows a string `id` and a known `role` keeps them;
- * one that does not could be a human whose settings would stop counting, a reviewer whose "no" on a
- * plan would vanish, or another role sitting on the id "human". This whole list refuses on any such
- * record, naming the file (`RoleUnknown`). `humansOf` and `reviewersOf` refuse only a question about
- * an id such a record may be about (decision 0048).
+ * one that does not could be a human whose settings would stop counting or a reviewer whose "no"
+ * on a plan would vanish. This whole list refuses on any such record, naming the file
+ * (`RoleUnknown`). `humansOf` and `reviewersOf` refuse only a question about an id such a record
+ * may be about (decision 0048).
  */
 export function rolesOf(view: BusView | null): Agent[] {
   const { agents, unknown } = readRoles(view);
@@ -223,13 +223,17 @@ export class RoleSet extends Set<string> {
 
   static of(members: Iterable<string>, unknown: Map<string, string[]>): RoleSet {
     const out = new RoleSet(members);
-    out.#unknown = new Map(unknown);
+    out.#unknown = new Map([...unknown].map(([id, paths]) => [id, [...paths]]));
     return out;
   }
 
-  /** The ids whose role cannot be read, with their files. Empty when every presence record is readable. */
+  /**
+   * The ids whose role cannot be read, with their files. Empty when every presence record is
+   * readable. A fresh copy on every read (each file list copied and frozen): changing what it
+   * returns never changes what this set refuses.
+   */
   get unknown(): ReadonlyMap<string, readonly string[]> {
-    return this.#unknown;
+    return new Map([...this.#unknown].map(([id, paths]) => [id, Object.freeze([...paths])]));
   }
 
   #whole(): void {
@@ -288,17 +292,34 @@ for (const op of ['union', 'intersection', 'difference', 'symmetricDifference', 
 }
 
 /**
- * Who counts as a human: every identity registered with the role, plus the bare id "human" unless
- * something registered under it with another role. The automation level, the spend cap, the
- * heading, plan approvals, orders and the publish and legal checks all read this set. An id whose
- * presence record has an unreadable role is unknown (`RoleSet`); while `agents/human.json` is one,
- * so is the bare id "human".
+ * Who counts as a human: every identity registered on the bus with the human role, and no one
+ * else. The bare id "human" gets no pass of its own (decision 0061): it is a message address
+ * (`--to human` reaches every human), not an identity, so it counts only once something registers
+ * under it as a human. The automation level, the spend cap, the heading, plan approvals, orders,
+ * PI and sprint decisions and the publish and legal checks all read this set. An id whose presence
+ * record has an unreadable role is unknown (`RoleSet`); while `agents/human.json` is one, so is
+ * the id "human".
  */
 export function humansOf(view: BusView | null): RoleSet {
   const { agents, unknown } = readRoles(view);
-  const out = agents.filter((a) => a.role === 'human').map((a) => a.id);
-  if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.push('human');
-  return RoleSet.of(out, unknown);
+  return RoleSet.of(
+    agents.filter((a) => a.role === 'human').map((a) => a.id),
+    unknown,
+  );
+}
+
+/**
+ * Refuse unless `agent` declares the human role and is registered as a human on `view`. Every
+ * human-only write calls this inside its transaction, so a declared role alone (an unregistered
+ * id, or the bare id "human") never writes a record that the readers would then ignore.
+ */
+export function requireHuman(view: BusView, agent: Agent, what: string): void {
+  if (agent.role !== 'human') throw new BusConflict(`only a human can ${what}`);
+  if (!humansOf(view).has(agent.id)) {
+    throw new BusConflict(
+      `only a human can ${what}: ${agent.id} declares the human role but is not registered as a human on the bus. The human registers with \`lodestar hello --role human --id ${agent.id}\`.`,
+    );
+  }
 }
 
 /** Who counts as a reviewer (their newest decision settles a plan where the plan check is auto). */

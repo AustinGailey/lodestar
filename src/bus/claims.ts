@@ -1,5 +1,5 @@
 import { transact, BusConflict, type BusView } from './bus.ts';
-import { humansOf, identityOf, type Agent } from './agents.ts';
+import { humansOf, identityOf, requireHuman, type Agent } from './agents.ts';
 import { isHumanActor } from '../publish/rules.ts';
 import { OPP_ID } from '../matrix/schema.ts';
 import { MalformedRecord, missingString, parseJson, readOne, readRecords, type Skipped } from './malformed.ts';
@@ -294,6 +294,7 @@ export function assign(repo: string, human: Agent, opp: string, target: string, 
   transact(repo, `assign: ${opp} to ${target} by ${human.id}`, identityOf(human), (view) => {
     const now = new Date().toISOString();
     const { held, malformed } = claimForTakeover(view, human, opp);
+    requireHuman(view, human, 'assign work to another agent');
     const was = malformed ? ` (over the unreadable claim ${malformed.path})` : held && held.agent !== target ? ` (was ${held.agent})` : '';
     result = {
       opp,
@@ -319,6 +320,7 @@ export function recall(repo: string, human: Agent, opp: string, expected?: strin
   transact(repo, `recall: ${opp} by ${human.id}`, identityOf(human), (view) => {
     removed = null;
     const { held, malformed } = claimForTakeover(view, human, opp);
+    requireHuman(view, human, 'recall another agent\'s claim');
     if (malformed) {
       // Its holder cannot be read, so it cannot be told to be `expected`'s.
       if (expected) throw new BusConflict(`${malformed.message}. Its holder cannot be read, so it is not recalled as ${expected}'s; left in place`);

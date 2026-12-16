@@ -599,7 +599,7 @@ test('pi select / reject (cli): only a registered human decides, and the bus mus
   };
 
   for (const sub of ['select', 'reject']) {
-    for (const who of [as('builder-aaaa', 'builder'), as('reviewer-bbbb', 'reviewer'), as('builder-aaaa', 'human'), as('nobody-dddd', 'human')]) {
+    for (const who of [as('builder-aaaa', 'builder'), as('reviewer-bbbb', 'reviewer'), as('builder-aaaa', 'human'), as('nobody-dddd', 'human'), as('human', 'human')]) {
       const r = run(dir, ['pi', sub, 'PI-01'], who);
       assert.equal(r.code, 1, `${sub} as ${who.LODESTAR_AGENT}/${who.LODESTAR_ROLE}`);
       assert.match(r.err, new RegExp(`only a human can ${sub} a PI`));
