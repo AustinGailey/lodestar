@@ -1,0 +1,27 @@
+id: OPP-0149
+title: "Verified mode: GitHub routes for the legal gate, the spend cap and its
+  lift, and Observatory refusal text"
+type: build
+pillar: governance
+status: candidate
+summary: "Split from OPP-0119 (decision 0070). In verified mode the legal gate
+  (posts legal pass/fail), setting the spend cap, lifting the spend pause and
+  Observatory commands still refuse their bus path and have no GitHub route.
+  Add listed-login comment lines for them on the decisions issue (legal <post>:
+  pass, spend: resume, spend cap: N usd|tokens / clear) with decision 0050's
+  matching rules, and make the Observatory's refusal name the GitHub line for
+  each command. Evidence: noGithubRouteYet sites in src/cli.ts and
+  src/warroom/commands.ts."
+source:
+  - OPP-0119
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "The legal pass/fail, spend cap and spend pause lift each have a
+    listed-login GitHub comment route in verified mode, matched at the start of
+    a line, after the thing it answers, newest line winning; a widening line
+    counts only from an unedited comment with evidence ok"
+  - "Observatory commands keep refusing in verified mode, and each refusal names
+    the GitHub line for that command in fixed words"
+  - "Every route is tested with fixtures only, and verified mode off stays
+    unchanged"

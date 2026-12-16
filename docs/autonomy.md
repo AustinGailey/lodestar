@@ -383,13 +383,25 @@ While it is on:
   missing. An App writes as `<app>[bot]`, which can never be a listed login, so its evidence is never
   shared. Every other token, fine-grained ones included, is checked with `GET /user`. Give agents
   their own account (a bot user or a GitHub App token) before relying on it.
-- **Not yet on GitHub (OPP-0119).** Work orders, releases, rejecting a post on the bus, PI and
-  sprint decisions, the spend cap and its lift, and Observatory commands have no GitHub route yet.
-  While verified mode is on they refuse their bus path and say so, and a weekly cap set on the bus
-  stops counting (the `spend:` key of `lodestar.yaml` still applies). Without a decisions issue a
-  publish hold window cannot pass either. Checks in `auto` are unaffected. Checking who last
-  changed `lodestar.yaml` itself is OPP-0120. Holding or approving a post, pausing pickup and the
-  heading have a route: steering by reply, below.
+- **Decision lines (decision 0070).** A listed login decides these with one comment line on the
+  decisions issue, under the same rules as steering by reply (start of line, a listed login, an
+  edited comment or shared credentials never widen, the newest counted line wins):
+
+  | Line | Decides | Counts when |
+  |---|---|---|
+  | `order OPP-XXXX: Approved` (other text withdraws) | the `work` check for that item (`autonomy check work`, `claim`); bus orders never count in verified mode | newest line for the item (no other anchor, as with a bus order) |
+  | `release <full 40-hex sha>: Approved` | the `release` check | the sha is this checkout's `HEAD` and the working tree is clean; anything unreadable waits |
+  | `pi PI-NN: Approved` (other text rejects) | `lodestar pi select` / `pi reject`, recorded as `by: github:<login>` | written after the newest commit on main touching the PI file; a failed read decides nothing |
+  | `sprint SPRINT-NN: Approved` | `lodestar sprint accept`, recorded as `by: github:<login>` | the same anchor, on the sprint file |
+  | `post <id or handle>: hold` | lets any agent record that rejection with `lodestar posts reject` | the newest counted line for the post, after it was queued, is a hold |
+
+- **Not yet on GitHub (OPP-0149).** The legal gate, the spend cap and its lift, and Observatory
+  commands have no GitHub route yet. While verified mode is on they refuse their bus path and say
+  so, and a weekly cap set on the bus stops counting (the `spend:` key of `lodestar.yaml` still
+  applies). Without a decisions issue a publish hold window cannot pass, and no decision line
+  above can be read. Checks in `auto` are unaffected. Checking who last changed `lodestar.yaml`
+  itself is OPP-0120. Holding or approving a post, pausing pickup and the heading have a route:
+  steering by reply, below.
 
 ### Steering by reply
 

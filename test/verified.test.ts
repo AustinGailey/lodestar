@@ -203,7 +203,7 @@ test('off means no network: the CLI gives the same answer with humans absent and
   assert.match(set.out, /verified mode is on.*`autonomy:` key of lodestar\.yaml on main/);
   const release = run(['autonomy', 'check', 'release'], { LODESTAR_AGENT: 'austin', LODESTAR_ROLE: 'human' });
   assert.equal(release.code, 1, 'a bus human is judged as an agent');
-  assert.match(release.out, /a human ships releases here\. verified mode is on.*OPP-0119/);
+  assert.match(release.out, /a human ships releases here\. verified mode is on.*release <full HEAD sha>: Approved/);
   const show = run(['autonomy']);
   assert.match(show.out, /verified mode: on\. Human decisions count only from GitHub logins octocat/);
   assert.match(show.out, /WARNING: no GITHUB_TOKEN/);
@@ -408,7 +408,7 @@ test('publish in verified mode: no hold window passes, since a human objection t
   const config = loadPublishConfig(repo);
   const go = { ok: true, reason: 'publish check is auto' };
   assert.equal(publishInVerified(repo, resolve({ level: 'full' }, 'file'), config, { channel: 'x' }, go), go, 'auto with no hold: unchanged');
-  assert.match(publishInVerified(repo, resolve({ level: 'autopilot' }, 'file'), config, { channel: 'x' }, { ok: true, reason: 'no human objection within the 4h hold window' }).reason, /hold window can't pass.*OPP-0119/);
+  assert.match(publishInVerified(repo, resolve({ level: 'autopilot' }, 'file'), config, { channel: 'x' }, { ok: true, reason: 'no human objection within the 4h hold window' }).reason, /hold window can't pass.*decisions_issue/);
   assert.match(publishInVerified(repo, resolve({ level: 'full' }, 'file'), config, { channel: 'x' }, { ok: false, reason: 'the agent that passed the legal gate cannot also approve the post' }).reason, /verified mode is on/);
   assert.equal(deciderOf(repo, { id: 'austin', role: 'human' as const }).role, 'builder', 'a bus human acts as an agent');
   assert.deepEqual(decidingHumans(repo, null), new Set());
