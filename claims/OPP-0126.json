@@ -1,8 +1,0 @@
-{
-  "opp": "OPP-0126",
-  "agent": "builder-e5a1",
-  "branch": "opp/OPP-0126-inbox-and-thread-print-message-bodies-sa",
-  "claimedAt": "2026-12-15T23:06:05.658Z",
-  "heartbeatAt": "2026-12-16T01:54:51.487Z",
-  "note": "quick: inbox and thread print message bodies safely"
-}
