@@ -21,6 +21,7 @@ import { isStaleFor, listClaims } from '../bus/claims.ts';
 import { listEvents, newEvent, type OpsEvent } from '../bus/events.ts';
 import { listMessages, newMessage, type Message } from '../bus/messages.ts';
 import { currentPolicy } from '../autonomy/policy.ts';
+import { decidingHumans, verifiedAtMain } from '../autonomy/verified.ts';
 import type { ReviewSettings } from '../review/config.ts';
 import { issueIndex, issuedFor, newIssuance, planTarget, prTarget, recordsFor, targetKey, targetLabel, type Issuance, type Target } from '../review/issue.ts';
 import { listReviews, readRequest, type Review } from '../review/review.ts';
@@ -103,6 +104,19 @@ interface Seen {
   reviewers: Set<string>;
 }
 
+/**
+ * The humans whose answer settles a request, as the gate and the plan check count them: verified
+ * mode is read from main, and when main can't be read nobody on the bus counts (a reviewer is issued
+ * rather than a request left unanswered).
+ */
+function answeringHumans(repo: string, view: BusView): Set<string> {
+  try {
+    return decidingHumans(repo, view, verifiedAtMain(repo));
+  } catch {
+    return new Set();
+  }
+}
+
 /** Has someone whose word counts already answered this request? */
 function answered(view: BusView, t: Target, counted: (id: string) => boolean, seen: Seen): boolean {
   const counts = (id: string) => !t.authors.includes(id) && (seen.humans.has(id) || counted(id));
@@ -122,7 +136,9 @@ export function planReviewers(view: BusView, ctx: ReviewerContext): ReviewerPlan
   const messages = listMessages(view);
   const events = listEvents(view);
   const humans = humansOf(view);
-  const seen: Seen = { messages, events, humans, reviewers: new Set(listAgents(view).filter((a) => a.role === 'reviewer').map((a) => a.id)) };
+  // Whose answer settles a request: in verified mode no bus identity speaks for the human (decision
+  // 0049), so a bus "human" answer leaves the request open, as the checks leave it.
+  const seen: Seen = { messages, events, humans: answeringHumans(ctx.repo, view), reviewers: new Set(listAgents(view).filter((a) => a.role === 'reviewer').map((a) => a.id)) };
   const index = issueIndex(view, messages);
   const failedIds = new Set(events.filter((e) => e.kind === REVIEWER_FAILED_EVENT && e.detail).map((e) => e.detail!));
   // A reviewer that registered is at work, not failing to start: it has `REVIEW_WINDOWS` start

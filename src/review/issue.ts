@@ -26,7 +26,7 @@ import type { BusView } from '../bus/bus.ts';
 import { listAgents } from '../bus/agents.ts';
 import { readClaim } from '../bus/claims.ts';
 import { listMessages, type Message } from '../bus/messages.ts';
-import { HUMAN_EXITS, cannotIssue, type ReviewSettings } from './config.ts';
+import { cannotIssue, humanExits, type ReviewSettings } from './config.ts';
 import { authorsOf, evaluate, gateOf, type Gate, type PrGate, type Review, type ReviewRequest } from './review.ts';
 import { MalformedRecord } from '../bus/malformed.ts';
 
@@ -206,7 +206,7 @@ export function planTarget(view: BusView, messages: Message[], opp: string, requ
 
 const waitingNote = (settings: ReviewSettings, maxAgents: number) => {
   const stuck = cannotIssue(settings, maxAgents);
-  return `${stuck ? `no reviewer can be issued: ${stuck}` : 'the next `lodestar dispatch` pass by a listed issuer starts one'}. ${HUMAN_EXITS}`;
+  return `${stuck ? `no reviewer can be issued: ${stuck}` : 'the next `lodestar dispatch` pass by a listed issuer starts one'}. ${humanExits(settings)}`;
 };
 
 /**
@@ -216,8 +216,19 @@ const waitingNote = (settings: ReviewSettings, maxAgents: number) => {
  * whose holder might be the reviewer, a `request-changes` from anyone) holds it here; a `success`
  * then has to pass again counting only approvals from humans and from a reviewer issued for this
  * PR's current request. `issued` is never the more permissive of the two.
+ *
+ * `githubApproval` is a listed GitHub login whose newest verdict on this head approves, read by
+ * the caller in verified mode only (decision 0049), where it is the human's approval: a gate that
+ * waits only for an approval (no blocker, nothing unreadable) passes on it, in either mode.
  */
-export function judgeFor(view: BusView, pr: number, sha: string, settings: ReviewSettings, humans: Set<string> | (() => Set<string>), maxAgents = 0): PrGate {
+export function judgeFor(view: BusView, pr: number, sha: string, settings: ReviewSettings, humans: Set<string> | (() => Set<string>), maxAgents = 0, githubApproval?: string): PrGate {
+  const judged = judgeOnBus(view, pr, sha, settings, humans, maxAgents);
+  if (!githubApproval || judged.gate.state !== 'pending' || !judged.request || judged.skipped.length) return judged;
+  if (readableAuthors(view, judged.request) === null) return judged;
+  return { ...judged, gate: { state: 'success', description: `Approved on GitHub by github:${githubApproval.toLowerCase()} on ${sha.slice(0, 7)}` } };
+}
+
+function judgeOnBus(view: BusView, pr: number, sha: string, settings: ReviewSettings, humans: Set<string> | (() => Set<string>), maxAgents: number): PrGate {
   const judged = gateOf(view, pr, sha);
   if (settings.mode !== 'issued' || !judged.request) return judged;
   const { request, reviews } = judged;

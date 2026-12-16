@@ -182,6 +182,16 @@ under `issued`. A `review:` key that does not parse fails `lodestar validate` an
 - answer the plan with a `decision` whose body starts "Approved";
 - merge a PR that sets `review.reviewers` back to `any`.
 
+In verified mode (`humans.verified: true` on main, decision 0049) a bus identity with the human
+role is an agent, so the first two do nothing. There the ways out come from a listed GitHub login
+(`humans.github`): a review that approves the head on GitHub, or a comment line
+`merge #N <head sha>: Approved`, passes the review gate (`review status`, the public
+`lodestar/review` status) and the merge check alike, as long as no listed login's newest verdict on
+that head objects; a comment line `plan OPP-XXXX: Approved` on the decisions issue answers the
+plan. The PR that sets `review.reviewers` back to `any` merges by the same GitHub approval, so
+verified mode never leaves `issued` without a way out. The GitHub approval counts only with a token
+that is not a listed login's own; when main can't be read, the gate waits.
+
 For an author on such a repo: do not launch your own reviewer, it will not count. Request review
 as usual and wait for the issued one, or ask the human. (The operating manual's "Finishing" step 4
 still describes the `any` flow; it should gain this line when a human turns `issued` on.)

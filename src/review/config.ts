@@ -45,6 +45,11 @@ export interface ReviewSettings {
   maxReviewers: number;
   /** Why the settings were read as stricter than written, if they were. */
   problems: string[];
+  /**
+   * Set by the caller when verified mode is on (decision 0049). It never changes who counts: it
+   * only makes the text name the human exits that work there (`humanExits`).
+   */
+  verified?: boolean;
 }
 
 export const DEFAULT_REVIEW: ReviewSettings = { mode: 'any', issuers: [], maxReviewers: 0, problems: [] };
@@ -166,6 +171,19 @@ export const HUMAN_EXITS =
   'a human answers the plan with a decision starting "Approved", or a PR sets `review.reviewers` back to `any`.';
 
 /**
+ * The same exits in verified mode, where a bus identity with the human role counts as an agent
+ * (decision 0049): the human's approval comes from a listed GitHub login. The PR that sets
+ * `review.reviewers` back to `any` passes the gate by that approval too, so the human always has a way out.
+ */
+export const VERIFIED_HUMAN_EXITS =
+  'Ways out, all a human\'s, and in verified mode only from a listed GitHub login (`humans.github`): it approves the head on GitHub ' +
+  '(a review on the head, or a comment line `merge #N <head sha>: Approved`), it answers the plan with a comment line ' +
+  '`plan OPP-XXXX: Approved`, or a PR sets `review.reviewers` back to `any` (approved on GitHub the same way).';
+
+/** The human exits that work under these settings. */
+export const humanExits = (s: Pick<ReviewSettings, 'verified'>): string => (s.verified ? VERIFIED_HUMAN_EXITS : HUMAN_EXITS);
+
+/**
  * Why no reviewer can be issued with these settings, or null when one can. `maxAgents` is
  * `dispatch.max_agents`; the launch command lives on the dispatcher's machine and is not known here.
  */
@@ -185,6 +203,6 @@ export function describeReviewers(s: ReviewSettings, maxAgents: number): string[
   }
   const out = [`reviewers: issued (only reviewers started by \`lodestar dispatch\` under a listed issuer count; issuers: ${s.issuers.join(', ') || 'none'}. docs/dispatch.md)`];
   const stuck = cannotIssue(s, maxAgents);
-  if (stuck) out.push(`  NEEDS YOU: no reviewer can be issued: ${stuck}. ${HUMAN_EXITS}`);
+  if (stuck) out.push(`  NEEDS YOU: no reviewer can be issued: ${stuck}. ${humanExits(s)}`);
   return out;
 }

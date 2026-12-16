@@ -74,6 +74,11 @@ refused by a session safety layer at least once, which left a plan waiting for a
   `max_reviewers` 0, `review status`, `autonomy check plan|merge`, `autonomy` and `status` say why
   and name what a human can do: approve the head as a human, answer the plan with "Approved", or
   merge a PR that sets the mode back to `any`. `validate` warns.
+  In verified mode (decision 0049) the human is a listed GitHub login, not a bus identity: their
+  approval of the head on GitHub (a review, or `merge #N <head sha>: Approved`) is the human
+  approval at the gate and in the merge check, their `plan OPP-XXXX: Approved` line answers the
+  plan, and the exits text says so. Both gate computations read verified mode from main and the
+  same deciding humans, so `review status` and `autonomy check merge` never disagree about a head.
 
 ## What this is not
 Bus identities are declared, not authenticated (decision 0002). Anyone with push access to the bus

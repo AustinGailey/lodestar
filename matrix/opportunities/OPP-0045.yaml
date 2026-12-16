@@ -38,7 +38,7 @@ acceptance:
     mode a repo is in
 actuals:
   effort: 8
-  completed_at: 2026-12-15
+  completed_at: 2026-12-16
   pr: https://github.com/AustinGailey/lodestar/pull/13
   notes: "`lodestar dispatch` issues reviewers for open review and plan requests and records each
     on the bus (`issued/`); `review.reviewers: issued` makes the gate and the plan check count only
@@ -46,5 +46,8 @@ actuals:
     max_reviewers 0, max_agents 0. Bigger than scored: ten reviewer conditions, mostly the
     fail-closed and stricter-of-main rules. After review: `issued` narrows whose approval counts
     and never whose objection counts (both checks must also pass as `any` judges them, with a
-    property test), and a `main` that cannot be fetched or found reads as closed. Follow-ups: OPP-0078 (dashboard and report show the
+    property test), and a `main` that cannot be fetched or found reads as closed. With verified
+    mode merged in, `review status`, `gate-all` and the dispatcher read verified mode from main and
+    its deciding humans as the merge check does, and a listed login's GitHub approval of the head is
+    the human's way out (exits text says so). Follow-ups: OPP-0078 (dashboard and report show the
     issued gate), OPP-0079 (operating manual line, left for the human)."

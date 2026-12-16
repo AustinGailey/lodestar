@@ -37,11 +37,11 @@ import { nameText, safeLine } from './untrusted.ts';
 import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, matrixOnMain, statusOnMain } from './matrix/durable.ts';
-import { prHead, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
+import { prHead, requestReview, submitReview, VERDICTS, type Gate, type Verdict } from './review/review.ts';
 import { MalformedRecord, skippedRecords, type Skipped } from './bus/malformed.ts';
 import { checkBus } from './bus/check.ts';
 import { openPulls, setStatus } from './review/github.ts';
-import { cannotIssue, describeReviewers, loadReviewConfig, reviewSettings, type ReviewSettings } from './review/config.ts';
+import { cannotIssue, describeReviewers, humanExits, loadReviewConfig, reviewSettings, type ReviewSettings } from './review/config.ts';
 import { judgeFor, planVerdictFor } from './review/issue.ts';
 import { api } from './github.ts';
 import { githubIssues } from './sync/github-issues.ts';
@@ -55,7 +55,7 @@ import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, leg
 import { describeResult, heldSummary, runDue, runExitCode } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
 import { githubSlugSources, readLive } from './warroom/sources.ts';
-import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, openEvidence, publishInVerified, planEvidence, repositoryPinWarning, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
+import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, oneLineText, openEvidence, publishInVerified, planEvidence, repositoryPinWarning, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
 import { buildReport, indexSafeWarnings, renderReport } from './report/report.ts';
 import { init, pinWarning } from './init/init.ts';
 import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
@@ -369,8 +369,16 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const sha = prHead(repo, pr);
       if (flags.sha && flags.sha !== sha) fail(`PR #${pr} head is ${sha.slice(0, 7)}, not ${String(flags.sha).slice(0, 7)}: the gate only judges the current head`);
       const view = fetchBus(repo);
-      const settings = reviewSettings(repo);
-      const { reviews, gate } = judgeFor(view, pr, sha, settings, () => humansOf(view), maxAgentsOf(repo));
+      let ctx: Awaited<ReturnType<typeof gateContext>>;
+      try {
+        ctx = await gateContext(repo, view);
+      } catch (e) {
+        // Fail closed, as the merge check does: without main, verified mode is unknown.
+        console.log(`PENDING: ${gateUnknown(e)}`);
+        process.exit(1);
+      }
+      const { settings } = ctx;
+      const { reviews, gate } = judgeFor(view, pr, sha, settings, ctx.humans, maxAgentsOf(repo), await ctx.approval(pr, sha));
       for (const r of reviews) {
         console.log(`  ${r.at}  ${r.reviewer.padEnd(16)} ${r.verdict.padEnd(16)} @ ${r.sha.slice(0, 7)}${r.sha === sha ? '' : ' (outdated)'}`);
       }
@@ -385,10 +393,16 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const slug = process.env.GITHUB_REPOSITORY ?? fail('GITHUB_REPOSITORY is required');
       const view = fetchBus(repo);
       // The workflow checks out `main`, so the mode is read from `main` (and never from a PR's branch).
-      const settings = reviewSettings(repo);
-      const humans = () => humansOf(view);
+      let ctx: Awaited<ReturnType<typeof gateContext>> | null = null;
+      let unknown = '';
+      try {
+        ctx = await gateContext(repo, view);
+      } catch (e) {
+        unknown = gateUnknown(e);
+      }
       for (const p of await openPulls(token, slug)) {
-        const { gate } = judgeFor(view, p.number, p.sha, settings, humans, maxAgentsOf(repo));
+        // Fail closed, as the merge check does: without main, verified mode is unknown and nothing passes.
+        const gate: Gate = ctx ? judgeFor(view, p.number, p.sha, ctx.settings, ctx.humans, maxAgentsOf(repo), await ctx.approval(p.number, p.sha)).gate : { state: 'pending', description: unknown };
         await setStatus(token, slug, p.sha, gate, `https://github.com/${slug}/tree/${BUS_BRANCH}/reviews/pr-${p.number}`);
         console.log(`#${p.number} @ ${p.sha.slice(0, 7)}: ${gate.state} (${gate.description})`);
       }
@@ -399,7 +413,59 @@ async function review(repo: string, sub: string | undefined, positionals: string
   }
 }
 
-/** Identities that count as human: every registered human-role agent, plus "human". */
+/**
+ * What the review gate reads beyond the bus, exactly as `autonomy check merge` reads it: verified
+ * mode from main (a branch can't switch it off, decision 0049), the humans who decide under it (none
+ * from the bus when it is on), and in verified mode a listed login's GitHub approval of the head.
+ * Throws when main can't be read; callers fail closed.
+ */
+async function gateContext(repo: string, view: BusView) {
+  const verified = verifiedAtMain(repo);
+  const settings: ReviewSettings = { ...reviewSettings(repo), ...(verified ? { verified: true } : {}) };
+  const access = verified ? await githubAccess(repo, verified) : null;
+  return {
+    settings,
+    humans: () => decidingHumans(repo, view, verified),
+    approval: (pr: number, sha: string) => githubApprovalOf(access, pr, sha),
+  };
+}
+
+const gateUnknown = (e: unknown) => `the review gate waits: verified mode on main could not be read (${oneLineText((e as Error).message)})`;
+
+/**
+ * A listed login's GitHub approval of `sha` (decision 0049), or undefined: only with a token that is
+ * not a listed login's own (shared credentials prove nothing), and never past a listed login's objection.
+ */
+async function githubApprovalOf(access: Access | null, pr: number, sha: string): Promise<string | undefined> {
+  if (access?.state !== 'ok') return undefined;
+  try {
+    const got = await mergeEvidence(access, pr, sha);
+    return got.humans.objectedBy ? undefined : got.humans.approvedBy;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether this checkout turns verified mode on, without reaching main (validate stays offline); unreadable counts as on. */
+function verifiedOffline(repo: string): boolean {
+  try {
+    return !!verifiedConfig(repo);
+  } catch {
+    return true;
+  }
+}
+
+/** Review settings for text only (show, status, validate): flagged verified when main, else this checkout, has it on. */
+function shownReviewSettings(repo: string): ReviewSettings {
+  let verified: boolean;
+  try {
+    verified = !!(verifiedAtMain(repo) ?? verifiedConfig(repo));
+  } catch {
+    verified = verifiedOffline(repo);
+  }
+  return { ...reviewSettings(repo), ...(verified ? { verified: true } : {}) };
+}
+
 /** `--hold-hours 2` (every holdable check) or `--hold-hours publish=8,merge=1` (per check). */
 function parseHoldHours(raw: string): number | Partial<Record<HoldableCheck, number>> {
   const positive = (v: string) => {
@@ -471,7 +537,7 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
     case 'show': {
       console.log(describe(policyOf(repo, tryBus(repo))));
       // Which reviewer mode the repo is in (docs/dispatch.md): a repo setting, not part of the level.
-      console.log(describeReviewers(reviewSettings(repo), maxAgentsOf(repo)).join('\n'));
+      console.log(describeReviewers(shownReviewSettings(repo), maxAgentsOf(repo)).join('\n'));
       const verified = await describeVerified(repo);
       if (verified) console.log(verified);
       return;
@@ -539,7 +605,7 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
         }
         case 'plan': {
           const opp = (flags.opp as string) ?? fail('autonomy check plan needs --opp');
-          const settings = reviewSettings(repo);
+          const settings: ReviewSettings = { ...reviewSettings(repo), ...(verified ? { verified: true } : {}) };
           // Under `issued` an objection counts from whoever `any` would hear, and a waiting plan says why.
           if (verified) {
             const mode = policy.checks.plan;
@@ -572,25 +638,27 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
           const pr = Number(flags.pr);
           if (!Number.isInteger(pr)) fail('autonomy check merge needs --pr');
           const sha = prHead(repo, pr);
-          const settings = reviewSettings(repo);
-          const judged = judgeFor(view, pr, sha, settings, humans, maxAgentsOf(repo));
+          const settings: ReviewSettings = { ...reviewSettings(repo), ...(verified ? { verified: true } : {}) };
+          // In verified mode the human's say comes from GitHub only; it is read whatever the mode, since
+          // a veto and a change to the guarded lodestar.yaml keys matter even under auto.
+          const access = verified ? await githubAccess(repo, verified) : null;
+          let got: Awaited<ReturnType<typeof mergeEvidence>> | { error: string } | null = null;
+          if (access && access.state !== 'missing') {
+            try {
+              got = await mergeEvidence(access, pr, sha);
+            } catch (e) {
+              got = { error: (e as Error).message };
+            }
+          }
+          // A listed login's approval of the head is the human's approval at the gate too, as `review status` counts it.
+          const githubApproval = access?.state === 'ok' && got && !('error' in got) && !got.humans.objectedBy ? got.humans.approvedBy : undefined;
+          const judged = judgeFor(view, pr, sha, settings, humans, maxAgentsOf(repo), githubApproval);
           const { request, gate } = judged;
           const reviews = judged.reviews.filter((r) => r.sha === sha && r.verdict !== 'comment');
           // Each human's newest verdict on this head counts; a later approval lifts their own objection.
           const humanLatest = new Map(reviews.filter((r) => humans.has(r.reviewer)).map((r) => [r.reviewer, r.verdict]));
           const approvedAt = reviews.filter((r) => r.verdict === 'approve').at(-1)?.at;
-          if (verified) {
-            // The human's say comes from GitHub only; it is read whatever the mode, since a veto and a
-            // change to the guarded lodestar.yaml keys matter even under auto.
-            const access = await githubAccess(repo, verified);
-            let got: Awaited<ReturnType<typeof mergeEvidence>> | { error: string } | null = null;
-            if (access.state !== 'missing') {
-              try {
-                got = await mergeEvidence(access, pr, sha);
-              } catch (e) {
-                got = { error: (e as Error).message };
-              }
-            }
+          if (verified && access) {
             const inputs = mergeInputs(access, policy.checks.merge, got);
             v = 'ok' in inputs ? { ok: false, reason: `${inputs.reason}. ${VERIFIED_NOTE}` } : mergeVerdict(policy, { gate: gate.state, approvedAt, ...inputs });
           } else {
@@ -960,7 +1028,7 @@ async function main(argv: string[]) {
       // Every line may quote a hand-written file or a bus record: printed safely, one line each.
       if (errors.length) fail(`${errors.length} problem(s):\n  ${errors.map((e) => safeLine(e)).join('\n  ')}`);
       const stuck = reviewers?.mode === 'issued' ? cannotIssue(reviewers, maxAgentsOf(repo)) : null;
-      if (stuck) console.error(`warning: review.reviewers is issued and no reviewer can be issued: ${stuck}. Until then only a human's review or decision passes the gate and the plan check.`);
+      if (stuck) console.error(`warning: review.reviewers is issued and no reviewer can be issued: ${stuck}. Until then only a human's review or decision passes the gate and the plan check. ${humanExits({ verified: verifiedOffline(repo) })}`);
       return console.log(`ok: ${opportunities.length} opportunities valid${busLine}`);
     }
 
@@ -1513,7 +1581,7 @@ async function main(argv: string[]) {
       console.log(`CLAIMS\n${claims.length ? table([['OPP', 'AGENT', 'HEARTBEAT', 'BRANCH', 'NOTE'], ...claims.map((c: Claim) => [c.opp, c.agent, ago(c.heartbeatAt) + (isStaleFor(c, humans) ? ' STALE' : ''), c.branch, (c.humanDecision ? `[for human: ${c.humanDecision}] ` : '') + (c.note ?? '')])]) : '(none)'}\n`);
       if (me) console.log(`UNREAD for ${me.id}: ${inbox(view, me).length}`);
       // Only under `issued`: the mode, and a Needs-you line when no reviewer can be issued.
-      const reviewers = reviewSettings(repo);
+      const reviewers = shownReviewSettings(repo);
       if (reviewers.mode === 'issued') console.log(`\nREVIEWERS\n${describeReviewers(reviewers, maxAgentsOf(repo)).join('\n')}`);
       return;
     }

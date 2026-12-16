@@ -22,7 +22,7 @@ import { dispatchPass, passLine } from '../src/dispatch/dispatch.ts';
 import { DryRunLauncher, type LaunchRequest, type Launcher } from '../src/dispatch/launcher.ts';
 import { LAUNCH_EVENT, MAX_FAILED_STARTS } from '../src/dispatch/plan.ts';
 import { REVIEW_WINDOWS, reviewerPrompt } from '../src/dispatch/reviewers.ts';
-import { DEFAULT_REVIEW, HUMAN_EXITS, NO_MAIN_PROBLEM, cannotIssue, describeReviewers, loadReviewConfig, parseReviewSettings, reviewSettings, stricter, type ReviewSettings } from '../src/review/config.ts';
+import { DEFAULT_REVIEW, HUMAN_EXITS, NO_MAIN_PROBLEM, VERIFIED_HUMAN_EXITS, humanExits, cannotIssue, describeReviewers, loadReviewConfig, parseReviewSettings, reviewSettings, stricter, type ReviewSettings } from '../src/review/config.ts';
 import { ISSUED_DIR, gateFor, issuancePath, issuedFor, issuedGate, issuedPlanVerdict, newIssuance, planApprovers, planTarget, planVerdictFor, planWaitNote, prTarget, type Issuance, type Target } from '../src/review/issue.ts';
 import { authorsOf, evaluate, listReviews, readRequest, requestReview, submitReview, type Review, type ReviewRequest } from '../src/review/review.ts';
 import { humansOf } from '../src/warroom/settings.ts';
@@ -847,6 +847,109 @@ test('property: over generated histories, whatever passes under `issued` passes 
 });
 
 // ── docs: honest, and they say which mode a repo is in ────────────────────────────────────────
+
+// ── verified mode × `issued` (decision 0049 with 0067) ─────────────────────────────────────────
+
+/** A clone whose main has verified mode on, `issued` reviewers with nothing able to issue, at level full. */
+function verifiedIssuedRepo() {
+  const { origin, clones } = makeRemote(2);
+  const [a, d] = clones as [string, string];
+  writeFileSync(join(a, 'lodestar.yaml'), 'autonomy:\n  level: full\nreview:\n  reviewers: issued\nhumans:\n  github: [octocat]\n  verified: true\n');
+  git(a, ['add', 'lodestar.yaml']);
+  git(a, ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '--quiet', '-m', 'verified and issued']);
+  git(a, ['push', '--quiet', 'origin', 'HEAD:main']);
+  return { origin, a, d };
+}
+
+/** A fetch stub for GitHub: fixed answers by path, 404 for anything else. */
+function githubStub(routes: Record<string, unknown>): string {
+  const dir = mkdtempSync(join(tmpdir(), 'lodestar-ghstub-'));
+  const file = join(dir, 'github.mjs');
+  writeFileSync(
+    file,
+    `const routes = ${JSON.stringify(routes)};\n` +
+      `globalThis.fetch = async (u) => { const p = new URL(String(u)); const key = (p.pathname + p.search).replace(/[?&]per_page=100&page=\\d+$/, ''); ` +
+      `return key in routes ? new Response(JSON.stringify(routes[key]), { status: 200 }) : new Response('not found', { status: 404 }); };\n`,
+  );
+  return file;
+}
+
+test('verified × issued: `review status` and `autonomy check merge` agree; a bus "human" passes neither, a listed login\'s GitHub approval passes both', () => {
+  const { a } = verifiedIssuedRepo();
+  claim(a, author, OPP, BRANCH);
+  askReview(a);
+  git(a, ['push', '-q', 'origin', 'HEAD:refs/pull/7/head']);
+  const head = git(a, ['rev-parse', 'HEAD']);
+  const yaml = readFileSync(join(a, 'lodestar.yaml'), 'utf8');
+  const b64 = { encoding: 'base64', content: Buffer.from(yaml).toString('base64') };
+  const routes = (reviews: unknown[]) => ({
+    '/user': { login: 'lodestar-bot' },
+    '/repos/o/r/pulls/7/reviews': reviews,
+    '/repos/o/r/issues/7/comments': [],
+    [`/repos/o/r/compare/main...${head}`]: { merge_base_commit: { sha: 'base1' } },
+    '/repos/o/r/contents/lodestar.yaml?ref=base1': b64,
+    [`/repos/o/r/contents/lodestar.yaml?ref=${head}`]: b64,
+  });
+  const env = { ...process.env, LODESTAR_AGENT: author.id, LODESTAR_ROLE: 'builder', GITHUB_TOKEN: 't', GITHUB_REPOSITORY: 'o/r' };
+  const run = (stub: string, as: Record<string, string>, ...args: string[]) =>
+    spawnSync(process.execPath, ['--import', tsx, '--import', stub, cli, ...args], { cwd: a, env: { ...env, ...as }, encoding: 'utf8' });
+
+  // A bus identity that calls itself human approves the head: in verified mode it is an agent, and not an issued one.
+  const none = githubStub(routes([]));
+  assert.equal(run(none, { LODESTAR_AGENT: 'austin', LODESTAR_ROLE: 'human' }, 'review', 'submit', '--pr', '7', '--sha', head, '--verdict', 'approve', 'Looks fine.').status, 0);
+  const status = run(none, {}, 'review', 'status', '--pr', '7');
+  assert.equal(status.status, 1, status.stdout + status.stderr);
+  assert.match(status.stdout, /^PENDING: Awaiting a dispatcher-issued reviewer/m);
+  assert.match(status.stdout, /only from a listed GitHub login/, 'the exits named are the ones verified mode honours');
+  assert.doesNotMatch(status.stdout, /review submit/, 'and not the bus route verified mode ignores');
+  const merge = run(none, {}, 'autonomy', 'check', 'merge', '--pr', '7');
+  assert.equal(merge.status, 1);
+  assert.match(merge.stdout, /^WAIT .*Awaiting a dispatcher-issued reviewer.*only from a listed GitHub login/);
+
+  // A listed login approves the head on GitHub: the human's way out, and both computations say so.
+  const approved = githubStub(routes([{ user: { login: 'octocat' }, state: 'APPROVED', commit_id: head, submitted_at: '2026-12-16T10:00:00Z' }]));
+  const passed = run(approved, {}, 'review', 'status', '--pr', '7');
+  assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+  assert.match(passed.stdout, /^SUCCESS: Approved on GitHub by github:octocat on /m);
+  assert.match(run(approved, {}, 'autonomy', 'check', 'merge', '--pr', '7').stdout, /^GO \(merge: auto, level full\)/);
+
+  // An approval of another commit, an unlisted login, or shared credentials count for nothing.
+  const elsewhere = githubStub(routes([
+    { user: { login: 'octocat' }, state: 'APPROVED', commit_id: 'b'.repeat(40), submitted_at: '2026-12-16T10:00:00Z' },
+    { user: { login: 'stranger' }, state: 'APPROVED', commit_id: head, submitted_at: '2026-12-16T10:00:00Z' },
+  ]));
+  assert.equal(run(elsewhere, {}, 'review', 'status', '--pr', '7').status, 1);
+  assert.equal(run(elsewhere, {}, 'autonomy', 'check', 'merge', '--pr', '7').status, 1);
+  const shared = githubStub({ ...routes([{ user: { login: 'octocat' }, state: 'APPROVED', commit_id: head, submitted_at: '2026-12-16T10:00:00Z' }]), '/user': { login: 'octocat' } });
+  assert.equal(run(shared, {}, 'review', 'status', '--pr', '7').status, 1, 'a token of a listed login proves nothing');
+  // A listed login's newest verdict objects: no approval at the gate, and the merge waits.
+  const vetoed = githubStub(routes([
+    { user: { login: 'octocat' }, state: 'APPROVED', commit_id: head, submitted_at: '2026-12-16T10:00:00Z' },
+    { user: { login: 'octocat' }, state: 'CHANGES_REQUESTED', commit_id: head, submitted_at: '2026-12-16T11:00:00Z' },
+  ]));
+  assert.equal(run(vetoed, {}, 'review', 'status', '--pr', '7').status, 1);
+  assert.equal(run(vetoed, {}, 'autonomy', 'check', 'merge', '--pr', '7').status, 1);
+});
+
+test('verified × issued: the human exits text names the GitHub route; a bus "human" answer does not stop a reviewer being issued', async () => {
+  const verifiedSettings: ReviewSettings = { ...issued([], 0), verified: true };
+  assert.equal(humanExits(issued()), HUMAN_EXITS);
+  assert.equal(humanExits(verifiedSettings), VERIFIED_HUMAN_EXITS);
+  for (const needle of ['listed GitHub login', 'merge #N <head sha>: Approved', 'plan OPP-XXXX: Approved', '`any`']) assert.ok(VERIFIED_HUMAN_EXITS.includes(needle), needle);
+  assert.ok(describeReviewers(verifiedSettings, 0).join('\n').includes(VERIFIED_HUMAN_EXITS));
+  assert.ok(!describeReviewers(verifiedSettings, 0).join('\n').includes(HUMAN_EXITS));
+
+  const { a, d } = verifiedIssuedRepo();
+  setLevel(d, human, { level: 'autopilot' });
+  claim(a, author, OPP, BRANCH);
+  askReview(a);
+  // A self-registered bus "human" approves: under verified mode that settles nothing, so a reviewer is still issued.
+  hello(d, 'human', 'austin');
+  approve(d, { id: 'austin', role: 'human' });
+  const stub = new StubLauncher();
+  await pass(d, stub, issued());
+  assert.ok(reviewOf(stub.requests, 'pr-7'), 'the request stays open for an issued reviewer');
+});
 
 test('docs: the mode, the three settings, the human exits and the limits of bus identity are written down', () => {
   const dispatch = read('docs/dispatch.md');
