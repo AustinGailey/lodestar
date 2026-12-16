@@ -378,7 +378,6 @@ async function review(repo: string, sub: string | undefined, positionals: string
   }
 }
 
-/** Identities that count as human: every registered human-role agent, plus "human". */
 /** `--hold-hours 2` (every holdable check) or `--hold-hours publish=8,merge=1` (per check). */
 function parseHoldHours(raw: string): number | Partial<Record<HoldableCheck, number>> {
   const positive = (v: string) => {

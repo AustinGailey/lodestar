@@ -9,7 +9,10 @@ summary: "Several human-only passes check the declared role alone, not registrat
   src/bus/claims.ts. So LODESTAR_ROLE=human under any unregistered id passes them. Found while
   doing OPP-0123, which closed the bare `human` id pass in humansOf and made the human-only writers
   (heading, spend cap and lift, automation level, assign, recall, dispatch reset) require a
-  registered human (decision 0061), but left these readers alone to keep that PR small."
+  registered human (decision 0061), but left these readers alone to keep that PR small. Also from
+  the OPP-0123 review: `lodestar quick` with LODESTAR_ROLE=human registers any id as a human through
+  ensureRegistered (src/bus/agents.ts:115-124, src/cli.ts:1291), the same as `hello --role human`,
+  while `incident open` refuses to register non-builders; decide whether `quick` should refuse it too."
 source:
   - OPP-0123
 depends_on: []

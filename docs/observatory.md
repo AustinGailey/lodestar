@@ -231,8 +231,9 @@ At every mode:
 
 The Observatory acts as a human identity, so **Approve** and **Reject** there are a human's decision
 at every mode, held to the same rule as `posts approve` and `posts reject`: the page's identity
-must be **registered as a human** on the bus (`lodestar hello --role human`; the bare default id
-`human` counts unless something else is registered under it). The server checks this against a
+must be **registered as a human** on the bus (`lodestar hello --role human`); the default id
+`human` must be registered like any other id
+([decision 0061](decisions/0061-a-bare-human-id-is-not-a-registered-human.md)). The server checks this against a
 fresh read of the bus on every approve or reject, whether it comes from a button, the command bar
 (`approve 2`) or a direct request, and on approve it asks `approveVerdict` inside the bus
 transaction, so the author is refused too. `observatory --as <unregistered-id>` still starts, but it
