@@ -48,7 +48,7 @@ scores:
 actuals:
   effort: 2
   completed_at: '2026-12-15'
-  pr: https://github.com/AustinGailey/lodestar/pull/PRNUM
+  pr: https://github.com/AustinGailey/lodestar/pull/68
   notes: "multiLine in src/matrix/pi.ts shares one character-class constant with
     oneLine (oneLine unchanged); printMessage cleans id, from, to (a non-list is
     tolerated), kind, opp, replyTo, at (an unparseable time is printed cleaned)
