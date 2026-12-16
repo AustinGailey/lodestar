@@ -52,7 +52,7 @@ rationale:
 actuals:
   effort: 3
   completed_at: '2026-12-16'
-  pr: PRNUM
+  pr: https://github.com/AustinGailey/lodestar/pull/67
   notes: "humans.repository (owner/name, strict) pins the repository every verified
     evidence read uses; read from main through toVerified/effectiveVerified.
     evidenceRepo runs first in openEvidence: a GITHUB_REPOSITORY or LODESTAR_REMOTE
