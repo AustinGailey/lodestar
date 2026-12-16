@@ -1,0 +1,23 @@
+id: OPP-0119
+title: "Verified mode: GitHub comment routes for the remaining human decisions"
+type: build
+pillar: governance
+status: candidate
+summary: "OPP-0049 shipped verified mode with GitHub evidence for the plan and
+  merge checks only. In verified mode every other human decision refuses its bus
+  path and has no GitHub route yet: work orders (order OPP-XXXX), release
+  (release OPP-XXXX: Approved), the publish check and the post stop (post ID:
+  Approved / any other text objects, which also lets a publish hold window pass
+  again), PI and sprint decisions (pi PI-NN: Approved, sprint SPRINT-NN:
+  Approved), the heading, the spend cap and its lift, and Observatory commands.
+  Add a listed-login comment route for each (reviewer condition 6 on OPP-0049),
+  with the same matching rules: created after the thing answered, start of line,
+  newest line wins."
+source:
+  - OPP-0049
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "Each human decision listed in the summary has a listed-login GitHub comment route in verified mode, matched at the start of a line, after the thing it answers, newest line winning"
+  - "A publish hold window can pass again in verified mode once objections to posts are read from GitHub"
+  - "Every route is tested with fixtures only, and verified mode off stays unchanged"

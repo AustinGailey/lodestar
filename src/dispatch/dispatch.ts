@@ -25,6 +25,7 @@ import { oneLine } from '../matrix/pi.ts';
 import type { Next } from '../matrix/next.ts';
 import type { Opportunity } from '../matrix/schema.ts';
 import { humansOf } from '../warroom/settings.ts';
+import { decidingHumans } from '../autonomy/verified.ts';
 import { loadDispatchConfig, type DispatchConfig } from './config.ts';
 import type { Launcher, LaunchRequest } from './launcher.ts';
 import { LAUNCH_EVENT, MAX_FAILED_STARTS, failedStarts, isStarting, listSlots, planDispatch, sessionPrompt, slotJson, slotPath, type DispatchInput, type DispatchPlan, type Slot } from './plan.ts';
@@ -73,6 +74,7 @@ interface Context {
 
 function inputFrom(ctx: Context, view: BusView): DispatchInput {
   const humans = humansOf(view);
+  const deciding = decidingHumans(ctx.repo, view);
   const held = claimsHeld(view, ctx.now);
   return {
     opps: ctx.opps,
@@ -82,10 +84,12 @@ function inputFrom(ctx: Context, view: BusView): DispatchInput {
     slots: listSlots(view),
     events: listEvents(view),
     messages: listMessages(view),
-    policy: currentPolicy(ctx.repo, view, humans),
-    heading: currentHeading(ctx.repo, view, humans).heading,
+    // Checks go by who decides (nobody on the bus in verified mode, decision 0049); staleness by who is a person.
+    policy: currentPolicy(ctx.repo, view, deciding),
+    heading: currentHeading(ctx.repo, view, deciding).heading,
     humans,
-    spend: spendStatus(ctx.repo, view, humans, ctx.now),
+    deciders: deciding,
+    spend: spendStatus(ctx.repo, view, deciding, ctx.now),
     config: ctx.config,
     limit: ctx.limit,
     closed: ctx.closed,
