@@ -16,7 +16,7 @@ import { randomBytes } from 'node:crypto';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { BusConflict, transact, type BusView } from '../bus/bus.ts';
-import { identityOf, type Agent } from '../bus/agents.ts';
+import { identityOf, RoleUnknown, type Agent } from '../bus/agents.ts';
 import { stampOf } from '../bus/events.ts';
 import type { Message } from '../bus/messages.ts';
 
@@ -145,7 +145,9 @@ export function listOverrides(view: BusView, humans: Set<string>): Override[] {
       const { by, at, ...rest } = raw;
       const s = Settings.safeParse(rest);
       if (s.success && !validateSettings(s.data)) out.push({ ...s.data, by, at });
-    } catch {
+    } catch (e) {
+      // An author whose role cannot be read may be a human: the level is not answered (decision 0048).
+      if (e instanceof RoleUnknown) throw e;
       // a malformed record never changes the policy
     }
   }

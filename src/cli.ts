@@ -1670,7 +1670,7 @@ async function main(argv: string[]) {
         }
         const humans = humansOf(view);
         // The course and the dial as the checks read them: nobody on the bus decides in verified mode (decision 0049).
-        let deciding = humans;
+        let deciding: Set<string> = humans;
         try {
           deciding = decidingHumans(path, view);
         } catch {

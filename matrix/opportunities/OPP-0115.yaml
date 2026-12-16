@@ -1,0 +1,41 @@
+id: OPP-0115
+title: "Release gate: an abort during mark_go is not undone"
+type: build
+pillar: security-stability
+status: scored
+summary: mark_go in reliability/lodestar/gate.py reads the release lock and
+  writes it back with os.replace. An --abort with the token (visible in --status
+  during the checks) that lands between the read and the replace leaves the lock
+  back in place after an aborted row was recorded. The window is small (review
+  of PR 28, still open at its last round). Compare the inode before the replace,
+  or write the GO mark as its own file, and test the interleaving.
+source:
+  - pr:#28
+rationale:
+  effort: "A few lines in mark_go plus an interleaving test that injects the abort
+    between read and replace. Confidence medium. Evidence:
+    reliability/lodestar/gate.py, OPP-0103."
+  value: "An abort a person ran is honoured: the release lane does not come back
+    locked after a recorded aborted row. Confidence medium. Evidence:
+    reliability/lodestar/gate.py."
+  time_criticality: "The window is the few lines between read_lock and os.replace
+    in mark_go; not seen in practice. Confidence high. Evidence:
+    reliability/lodestar/gate.py."
+  risk_reduction: "Removes a race where the release record says aborted but the
+    lock is back, so a later --done could still publish against it. Confidence
+    medium. Evidence: reliability/lodestar/gate.py,
+    docs/decisions/0041-release-gate-done-needs-a-lock.md."
+  feasibility: "mark_go (gate.py:533) is small and isolated; the inode compare or
+    a separate GO-mark file is clear, but a deterministic interleaving test in
+    Python needs a hook. Confidence medium. Evidence:
+    reliability/lodestar/gate.py."
+depends_on: []
+agent_mode: agent+review
+acceptance: []
+scores:
+  value: 3
+  time_criticality: 1
+  risk_reduction: 3
+  feasibility: 7
+  effort: 2
+  toil_hours_per_week: 0

@@ -1,0 +1,37 @@
+id: OPP-0118
+title: "Decision 0043: say that the dispatch sweep fails closed on an unreadable
+  presence record"
+type: build
+pillar: governance
+status: scored
+summary: Docs only. Since PR 43 the dispatch sweep in src/dispatch/dispatch.ts
+  calls humansOf, so an unreadable presence record makes the sweep throw where
+  it used to succeed. That fails closed and is intended, but decision 0043 does
+  not mention it (review of PR 43). Add one sentence to the decision's
+  consequences.
+source:
+  - pr:#43
+rationale:
+  effort: "One sentence in a decision record. Confidence high. Evidence:
+    docs/decisions/0043-a-humans-claim-is-never-stale.md."
+  value: "One sentence that tells a reader why the dispatch sweep throws on an
+    unreadable presence record. Confidence high. Evidence:
+    docs/decisions/0043-a-humans-claim-is-never-stale.md."
+  time_criticality: "Docs only; nothing waits on it. Confidence high. Evidence:
+    docs/decisions/0043-a-humans-claim-is-never-stale.md."
+  risk_reduction: "Stops a later agent from 'fixing' the fail-closed throw in
+    dispatch.ts (calls to humansOf at lines 75 and 129) as a bug. Confidence
+    medium. Evidence: src/dispatch/dispatch.ts."
+  feasibility: "One sentence in the Consequences section of decision 0043.
+    Confidence high. Evidence:
+    docs/decisions/0043-a-humans-claim-is-never-stale.md."
+depends_on: []
+agent_mode: autonomous
+acceptance: []
+scores:
+  value: 1
+  time_criticality: 1
+  risk_reduction: 2
+  feasibility: 10
+  effort: 1
+  toil_hours_per_week: 0

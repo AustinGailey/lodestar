@@ -1,0 +1,38 @@
+id: OPP-0113
+title: validate prints unknown keys in sprint and PI files on one safe line
+type: build
+pillar: security-stability
+status: scored
+summary: An unrecognized key in a matrix/sprints or matrix/pis file is printed
+  raw by lodestar validate and sprint burndown, escape and direction-changing
+  characters included (reproduced in the review of PR 18; PI files do the same
+  on main). Pass loader messages through the existing one-line cleaner before
+  printing, and add a test with a hostile key.
+source:
+  - pr:#18
+rationale:
+  effort: "Wrap the issue messages in the two loaders with oneLine and add one
+    hostile-key test. Confidence high. Evidence: src/matrix/sprint.ts,
+    src/matrix/pi.ts, test/sprint.test.ts."
+  value: "validate and sprint burndown print a clean line for a bad key; a
+    correctness and safety polish on rarely edited files. Confidence high.
+    Evidence: src/matrix/sprint.ts, src/matrix/pi.ts."
+  time_criticality: "Sprint and PI files are rare and hand-written; nothing waits
+    on it. Confidence high. Evidence: src/matrix/sprint.ts."
+  risk_reduction: "A PR's sprint or PI file can put escape or direction-changing
+    characters into CI and reviewer terminals through zod's unrecognized-key
+    message (sprint.ts:178). Confidence high. Evidence: src/matrix/sprint.ts,
+    src/cli.ts."
+  feasibility: "Both loaders push zod issue messages into errors; oneLine already
+    exists in pi.ts and is imported by sprint.ts. Confidence high. Evidence:
+    src/matrix/sprint.ts, src/matrix/pi.ts."
+depends_on: []
+agent_mode: agent+review
+acceptance: []
+scores:
+  value: 2
+  time_criticality: 1
+  risk_reduction: 3
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0

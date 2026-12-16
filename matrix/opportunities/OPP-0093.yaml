@@ -2,7 +2,7 @@ id: OPP-0093
 title: A presence record with an unreadable role stops fewer commands
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: >-
   After OPP-0025, one presence record whose role cannot be read (cut short, or
   no known role) makes every command that depends on a role or on the automation
@@ -18,7 +18,18 @@ source:
   - OPP-0025
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - One presence record whose role cannot be read makes a role-dependent command refuse only when
+    the command asks about that id (or needs the whole list); other commands answer exactly as they
+    would on a repaired bus.
+  - No check answers more permissively than it would with the record repaired to any role;
+    overrides, headings, spend controls, plan decisions, legal and approval verdicts and claim
+    holders by an unknown id refuse; nothing that reads them swallows the refusal.
+  - A presence file that does not parse, or names no id, keeps the full refusal (case B rejected
+    in the plan review).
+  - Decision 0048 records the rule, the rejected file-name assumption, and the audit of every
+    caller and every try/catch around a role check.
+  - Tests including the property test; npm run check passes.
 scores:
   value: 3
   time_criticality: 1
@@ -44,3 +55,8 @@ rationale:
     strict and partial answers, a decision record, and tests that prove no check
     loosens; OPP-0025 in the same area ran from 3 to 5. Confidence medium.
     Evidence: src/bus/agents.ts, OPP-0025."
+actuals:
+  effort: 5
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/44
+  notes: "humansOf and reviewersOf return a RoleSet (src/bus/agents.ts): has() exact for known ids, RoleUnknown (a BusConflict naming the file) for an id a role-only damaged record may be about (its id, its file name's id, the bare id human for agents/human.json); every whole-set read (iterator, size, forEach, keys/values/entries, spread, Array.from, new Set, set operations, JSON.stringify) throws while any id is unknown. rolesOf stays strict. A presence file that does not parse or names no id refuses everything as before. listOverrides, listHeadings, listControls and spendStatus rethrow RoleUnknown instead of ignoring the record; posts run blocks the one post and records nothing; reap probes every claim holder and message author before writing. Two existing tests now read the whole set to keep asserting the refusal. Decision 0048 with the audit tables; property test over 250 random buses."

@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { BusConflict, transact, type BusView } from '../bus/bus.ts';
-import { identityOf, type Agent } from '../bus/agents.ts';
+import { identityOf, RoleUnknown, type Agent } from '../bus/agents.ts';
 import { stampOf } from '../bus/events.ts';
 import { EFFORT_POINTS, OPP_ID, PILLARS, THEATERS, TYPES, theaterOf, type Opportunity } from './schema.ts';
 
@@ -94,7 +94,9 @@ export function listHeadings(view: BusView, humans: Set<string>): HeadingRecord[
         const h = Heading.safeParse(raw.heading);
         if (h.success) out.push({ heading: h.data, by: raw.by, at: raw.at });
       }
-    } catch {
+    } catch (e) {
+      // An author whose role cannot be read may be a human: the heading is not answered (decision 0048).
+      if (e instanceof RoleUnknown) throw e;
       // a malformed record never changes the heading
     }
   }
