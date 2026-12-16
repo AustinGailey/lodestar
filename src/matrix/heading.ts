@@ -37,8 +37,8 @@ export type Heading = z.infer<typeof Heading>;
 
 export interface CurrentHeading {
   heading: Heading;
-  /** Where it came from: nothing set (open water), lodestar.yaml, or a human's record on the bus. */
-  source: 'none' | 'file' | 'bus';
+  /** Where it came from: nothing set (open water), lodestar.yaml, a human's record on the bus, or a listed login's `heading:` line on GitHub (decision 0050). */
+  source: 'none' | 'file' | 'bus' | 'github';
   setBy?: string;
   /** When a human set it on the bus. For a file heading, when lodestar.yaml last changed, if known. */
   setAt?: string;
@@ -140,6 +140,6 @@ export function describeHeading(c: CurrentHeading): string {
     h.exclude?.length && `never ${h.exclude.join(', ')}`,
   ].filter(Boolean);
   const course = parts.length ? parts.join('; ') : 'open water: every ready item fits';
-  const origin = c.source === 'bus' ? `set by ${c.setBy} at ${c.setAt}` : c.source === 'file' ? `from ${CONFIG_FILE}${c.setAt ? `, last changed ${c.setAt}` : ''}` : 'none set';
+  const origin = c.source === 'bus' ? `set by ${c.setBy} at ${c.setAt}` : c.source === 'github' ? `set on GitHub by ${c.setBy} at ${c.setAt}` : c.source === 'file' ? `from ${CONFIG_FILE}${c.setAt ? `, last changed ${c.setAt}` : ''}` : 'none set';
   return `heading: ${h.note ? `"${h.note}" · ` : ''}${course} (${origin})`;
 }

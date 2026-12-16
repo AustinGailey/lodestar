@@ -200,7 +200,11 @@ export function workVerdict(policy: Policy, agent: Agent, opts: { opp?: string; 
   return { ok: false, reason: `automation level ${policy.level}: a human assigns work here. Wait for an order, or ask the human.` };
 }
 
-const APPROVE = /^\s*approved\b/i;
+/**
+ * An approving decision: "Approved" as the whole answer, or followed by a space, `.`, `,`, `:` or
+ * `!`. "Approved? not yet" and "Approvedish" are a no. Verified mode's GitHub lines use it too.
+ */
+export const APPROVE = /^\s*approved(?:$|[\s.,:!])/i;
 
 /**
  * Plan approval for `opp`, from the thread's messages. The newest decision-request by `requester`

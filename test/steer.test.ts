@@ -1,0 +1,480 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fetchBus, transact } from '../src/bus/bus.ts';
+import { hello, identityOf, type Agent } from '../src/bus/agents.ts';
+import { queuePost, type QueuedPost } from '../src/bus/posts.ts';
+import { pickupVerdict, type SpendStatus } from '../src/bus/spend.ts';
+import { resolve } from '../src/autonomy/policy.ts';
+import { DEFAULT_PUBLISH, type PublishConfig } from '../src/publish/config.ts';
+import { commandLines, parseLine, REFUSALS, routeName, MAX_LINE, type Route } from '../src/autonomy/routes.ts';
+import { planDecisions, type Comment, type Fetcher, type VerifiedConfig } from '../src/autonomy/verified.ts';
+import {
+  answerText,
+  counted,
+  FOOTER_MAX,
+  judgeComment,
+  MAX_ANSWERS,
+  pickupPause,
+  planPull,
+  postSay,
+  readSteering,
+  RECEIPT_DIR,
+  steerFooter,
+  steeredHeading,
+  steeredPublish,
+  steerSetup,
+  type Receipt,
+  type SteerRead,
+  type Steering,
+} from '../src/autonomy/steer.ts';
+import { pullRefusal, steerPull } from '../src/autonomy/steer-pull.ts';
+import { buildReport, renderReport } from '../src/report/report.ts';
+import { planDispatch } from '../src/dispatch/plan.ts';
+import { DEFAULT_DISPATCH } from '../src/dispatch/config.ts';
+import { Opportunity } from '../src/matrix/schema.ts';
+import type { CurrentHeading } from '../src/matrix/heading.ts';
+import type { WarInput } from '../src/warroom/types.ts';
+import { makeRemote } from './helpers.ts';
+
+delete process.env.LODESTAR_AGENT;
+delete process.env.LODESTAR_ROLE;
+
+// The fetch trap: nothing in this file may reach the network. Every GitHub read goes through a fixture `Fetcher`.
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (u: unknown) => {
+  throw new Error(`no network in these tests (${String(u)})`);
+}) as typeof fetch;
+test.after(() => {
+  globalThis.fetch = realFetch;
+});
+
+const NOW = Date.parse('2026-12-15T12:00:00Z');
+const hoursAgo = (h: number) => new Date(NOW - h * 3600_000).toISOString();
+const CFG: VerifiedConfig = { logins: new Set(['octocat']), decisionsIssue: 7 };
+const ON = { state: 'on' as const, cfg: CFG, issue: 7 };
+let nextId = 1000;
+const comment = (login: string, body: string, at: string, edited = false, id = nextId++): Comment => ({ id, login, body, createdAt: at, edited });
+const read = (comments: Comment[], state: SteerRead['state'] = 'ok'): SteerRead => ({
+  issue: 7,
+  state,
+  slug: 'acme/app',
+  logins: CFG.logins,
+  comments: state === 'missing' ? [] : comments,
+  ...(state === 'shared' ? { reason: 'agents use the GitHub account octocat, which is listed' } : state === 'missing' ? { reason: 'no GITHUB_TOKEN is set' } : {}),
+});
+const steering = (comments: Comment[], state: SteerRead['state'] = 'ok'): Steering => ({ setup: ON, read: read(comments, state) });
+const OFF: Steering = { setup: { state: 'off' } };
+
+const POST_ID = '20261215T080000000Z-builder-a-1a2b';
+const post = (over: Partial<QueuedPost> = {}): QueuedPost => ({ id: POST_ID, author: 'builder-a', theater: 'social', channel: 'linkedin', body: 'hi', state: 'queued', queuedAt: hoursAgo(4), ...over });
+
+/** A fetcher over fixed answers; throws for anything else. */
+function fixtures(routes: Record<string, unknown>, calls: string[] = []): Fetcher {
+  return async (path) => {
+    calls.push(path);
+    const key = path.replace(/[?&]per_page=100&page=\d+$/, '');
+    if (!(key in routes)) throw new Error(`GitHub GET ${key}: 404 Not Found`);
+    const v = routes[key];
+    if (v instanceof Error) throw v;
+    return v;
+  };
+}
+const trap: Fetcher = async (path) => {
+  throw new Error(`no GitHub call allowed here (${path})`);
+};
+const rawComment = (c: Comment) => ({ id: c.id, user: { login: c.login }, body: c.body, created_at: c.createdAt, updated_at: c.edited ? hoursAgo(0) : c.createdAt });
+
+// ---------------------------------------------------------------------------------------------
+
+test('grammar: one command per line, keyword at the very start, ids and values strict', () => {
+  const r = (s: string) => parseLine(s, 0);
+  assert.deepEqual(r(`post ${POST_ID}: hold`)?.route, { kind: 'post', id: POST_ID, approve: false });
+  assert.deepEqual(r(`POST ${POST_ID}: Approved`)?.route, { kind: 'post', id: POST_ID, approve: true }, 'the keyword ignores case');
+  assert.deepEqual(r(`post ${POST_ID}: not today please`)?.route, { kind: 'post', id: POST_ID, approve: false }, 'any other text holds');
+  assert.equal(r('post 123: hold')?.refused, 'postId');
+  assert.deepEqual(r('pickup: pause')?.route, { kind: 'pickup', pause: true });
+  assert.deepEqual(r('Pickup:Resume')?.route, { kind: 'pickup', pause: false });
+  assert.equal(r('pickup: pause now')?.refused, 'grammar');
+  assert.deepEqual(r('plan opp-0052: Approved')?.route, { kind: 'plan', opp: 'OPP-0052', approve: true }, 'ids are upper-cased');
+  assert.deepEqual(r('heading: pillar=governance,agility-accessibility type=build max-effort=5 milestone=v1.2')?.route, {
+    kind: 'heading',
+    heading: { pillars: ['governance', 'agility-accessibility'], types: ['build'], max_effort: 5, milestones: ['v1.2'] },
+  });
+  assert.deepEqual(r('heading: clear')?.route, { kind: 'heading', heading: null });
+  for (const bad of ['heading: pillar=nope', 'heading: note=hello', 'heading: include=OPP-0001', 'heading: max-effort=4', 'heading: max-effort=5,8', 'heading: type=build type=skill', 'heading: milestone=a/b', 'heading:', 'heading: pillar=']) {
+    assert.equal(r(bad)?.refused, bad === 'heading:' ? 'grammar' : 'headingKey', bad);
+  }
+  // Not command-shaped: ignored, no answer.
+  for (const chat of ['> pickup: pause', ' pickup: pause', 'please pickup: pause', 'lodestar: carried pickup: pause (comment 1)', 'thanks!', 'postal: hold', 'headings: clear']) assert.equal(r(chat), null, chat);
+});
+
+test('grammar: hostile text is stripped before reading, and a long line is refused whole', () => {
+  assert.deepEqual(parseLine('pickup:‮ pause', 0)?.route, { kind: 'pickup', pause: true }, 'bidi characters go before matching');
+  assert.equal(parseLine('pickup: pause\u0007\u0000', 0)?.text, 'pickup: pause');
+  const long = `post ${POST_ID}: ${'x'.repeat(MAX_LINE)}`;
+  const l = parseLine(long, 0)!;
+  assert.equal(l.refused, 'long');
+  assert.ok(l.text.length <= MAX_LINE);
+  assert.deepEqual(
+    commandLines('Good morning\r\npickup: pause\n> heading: clear\nlodestar: carried heading: set\nheading: type=build').map((x) => x.route?.kind),
+    ['pickup', 'heading'],
+    'only lines that start with a keyword; quotes and answers never match',
+  );
+});
+
+test('plan decisions read the same as before the routes module (decision 0049, unchanged)', () => {
+  const logins = new Set(['octocat']);
+  const cs = [comment('octocat', 'plan OPP-0001: Approved', hoursAgo(1), false, 1), comment('octocat', 'plan OPP-0001: Approved', hoursAgo(1), true, 2), comment('octocat', 'x\nplan opp-0001 : not yet', hoursAgo(1), false, 3)];
+  assert.deepEqual(
+    planDecisions(cs, logins, 'OPP-0001').map((m) => [m.id, m.body]),
+    [
+      ['github-comment-1-0', 'Approved'],
+      ['github-comment-3-1', 'not yet'],
+    ],
+  );
+});
+
+test('edit rule: widening lines need an unedited comment in ok state; holds and pauses count anyway', () => {
+  const cs = [
+    comment('octocat', 'pickup: pause', hoursAgo(5), true),
+    comment('octocat', 'pickup: resume', hoursAgo(4), true),
+    comment('stranger', 'pickup: resume', hoursAgo(3)),
+    comment('OctoCat', 'heading: type=build', hoursAgo(2), true),
+  ];
+  assert.deepEqual(counted(read(cs)).map((x) => routeName(x.route)), ['pickup: pause'], 'edited pause counts; edited resume, edited heading and a stranger do not');
+  const shared = [comment('octocat', 'pickup: resume', hoursAgo(2)), comment('octocat', `post ${POST_ID}: hold`, hoursAgo(1)), comment('octocat', `post ${POST_ID}: Approved`, hoursAgo(0.5))];
+  assert.deepEqual(counted(read(shared, 'shared')).map((x) => routeName(x.route)), ['post: hold'], 'shared credentials: only narrowing lines');
+  assert.deepEqual(counted(read(shared, 'missing')), [], 'nothing counts when unread');
+});
+
+test('pickup: paused by a listed login, newest wins, fail closed when unread, and its own state next to the spend pause', () => {
+  assert.equal(pickupPause(OFF), undefined, 'off: no steer pause at all');
+  assert.equal(pickupPause({ setup: { state: 'inert', reason: 'x' } }), undefined, 'inert: pickup exactly as today');
+  assert.equal(pickupPause(steering([]))!.paused, false);
+  const paused = pickupPause(steering([comment('octocat', 'pickup: pause', hoursAgo(2))]))!;
+  assert.equal(paused.paused, true);
+  assert.match(paused.reason, /`pickup: pause` by octocat on GitHub \(https:\/\/github\.com\/acme\/app\/issues\/7#issuecomment-\d+\)/);
+  assert.equal(pickupPause(steering([comment('octocat', 'pickup: pause', hoursAgo(2)), comment('octocat', 'pickup: resume', hoursAgo(1))]))!.paused, false, 'newest wins');
+  assert.equal(pickupPause(steering([comment('octocat', 'pickup: resume', hoursAgo(2)), comment('octocat', 'pickup: pause', hoursAgo(1))]))!.paused, true);
+  assert.equal(pickupPause(steering([comment('octocat', 'pickup: pause', hoursAgo(2)), comment('octocat', 'pickup: resume', hoursAgo(1), true)]))!.paused, true, 'an edited resume never lifts it');
+  assert.equal(pickupPause(steering([comment('octocat', 'pickup: pause', hoursAgo(2)), comment('octocat', 'pickup: resume', hoursAgo(1))], 'shared'))!.paused, true, 'shared: a resume never counts');
+  assert.equal(pickupPause(steering([comment('mallory', 'pickup: pause', hoursAgo(1))]))!.paused, false, 'a stranger changes nothing');
+  const unread = pickupPause(steering([], 'missing'))!;
+  assert.equal(unread.paused, true, 'unreadable GitHub pauses pickup');
+  assert.match(unread.reason, /no GITHUB_TOKEN is set/);
+  assert.equal(pickupPause({ setup: { state: 'unknown', reason: 'main never fetched' }, read: { issue: 0, state: 'missing', reason: 'unknown', logins: new Set(), comments: [] } })!.paused, true);
+
+  const open: SpendStatus = { capSource: 'none', weekStart: '', weekEnd: '', spent: {}, paused: false, liftable: false, reason: 'no cap' };
+  const capped: SpendStatus = { ...open, paused: true, liftable: true, reason: 'pickup is paused: $10.00 spent of the $10.00 a week cap' };
+  const agent = { role: 'builder' as const };
+  assert.equal(pickupVerdict(open, agent, { steer: paused }).ok, false);
+  assert.match(pickupVerdict(open, agent, { steer: paused }).reason, /`pickup: resume` on issue #7; `lodestar spend resume` does not/);
+  assert.equal(pickupVerdict(capped, agent, { steer: { ...paused, paused: false } }).ok, false, 'a resume on GitHub never lifts the spend pause');
+  assert.equal(pickupVerdict({ ...capped, paused: false, lift: { by: 'h', at: '', spentSince: {} } }, agent, { steer: paused }).ok, false, 'a spend lift never lifts the GitHub pause');
+  assert.equal(pickupVerdict(open, agent, { steer: paused, holds: true }).ok, true, 'held claims continue');
+  assert.equal(pickupVerdict(open, agent, { steer: paused, forHuman: true }).ok, true, 'carrying a human decision continues');
+  assert.equal(pickupVerdict(open, agent).ok, true);
+  assert.deepEqual(pickupVerdict(capped, agent), pickupVerdict(capped, agent, { steer: undefined }), 'no steer: the spend verdict is unchanged');
+});
+
+test('heading: from GitHub when ok, unknown (selects nothing) when unread, never wider; shared and clear fall back', () => {
+  const file: CurrentHeading = { heading: { types: ['skill'] }, source: 'file' };
+  const fb = () => file;
+  assert.deepEqual(steeredHeading(OFF, fb), { current: file });
+  const set = steeredHeading(steering([comment('octocat', 'heading: type=build', hoursAgo(3)), comment('octocat', 'heading: pillar=governance', hoursAgo(2))]), fb);
+  assert.deepEqual(set.current.heading, { pillars: ['governance'] }, 'newest wins');
+  assert.equal(set.current.source, 'github');
+  assert.equal(set.current.setBy, 'octocat');
+  assert.deepEqual(steeredHeading(steering([comment('octocat', 'heading: pillar=governance', hoursAgo(3)), comment('octocat', 'heading: clear', hoursAgo(2))]), fb), { current: file });
+  assert.deepEqual(steeredHeading(steering([comment('octocat', 'heading: pillar=governance', hoursAgo(3), true)]), fb), { current: file }, 'an edited heading never counts');
+  assert.deepEqual(steeredHeading(steering([comment('octocat', 'heading: pillar=governance', hoursAgo(3))], 'shared'), fb), { current: file });
+  assert.deepEqual(steeredHeading(steering([comment('octocat', 'heading: pillar=bogus', hoursAgo(3))]), fb), { current: file }, 'an unreadable line changes nothing');
+  const unknown = steeredHeading(steering([], 'missing'), () => {
+    throw new Error('never read the wider heading');
+  });
+  assert.ok(unknown.unknown);
+  assert.deepEqual(unknown.current.heading, {});
+});
+
+test('dispatch: an unread decisions issue launches nothing, and an unknown heading selects nothing', () => {
+  const opp = (n: number, status: string) =>
+    Opportunity.parse({ id: `OPP-000${n}`, title: `Item ${n}`, type: 'build', pillar: 'governance', status, summary: 's', source: ['t'], scores: { value: 5, time_criticality: 5, risk_reduction: 5, feasibility: 8, effort: 3 }, agent_mode: 'autonomous', acceptance: ['x'] });
+  const open: SpendStatus = { capSource: 'none', weekStart: '', weekEnd: '', spent: {}, paused: false, liftable: false, reason: 'no cap' };
+  const input = {
+    opps: [opp(1, 'selected'), opp(2, 'scored')],
+    claims: [],
+    slots: [],
+    events: [],
+    messages: [],
+    policy: resolve({ level: 'autopilot' }, 'file'),
+    heading: {},
+    humans: new Set<string>(),
+    spend: open,
+    config: { ...DEFAULT_DISPATCH, maxAgents: 3 },
+    now: NOW,
+  };
+  assert.deepEqual(planDispatch(input).launches.map((l) => l.opp.id), ['OPP-0001', 'OPP-0002']);
+  const blocked = planDispatch({ ...input, steer: pickupPause(steering([], 'missing')) });
+  assert.equal(blocked.launches.length, 0);
+  assert.match(blocked.blocked!, /no GITHUB_TOKEN/);
+  assert.deepEqual(planDispatch({ ...input, headingUnknown: 'unread' }).launches.map((l) => l.opp.id), ['OPP-0001'], 'a human-selected item keeps its place');
+});
+
+test('posts: a hold stops, an approval passes the window, silence passes it only after a read; anchors and ids are checked', () => {
+  const policy = resolve({ level: 'autopilot', checks: { publish: 'hold' }, hold_hours: { publish: 2 } }, 'file');
+  const config: PublishConfig = DEFAULT_PUBLISH;
+  const agent: Agent = { id: 'builder-b', role: 'builder' };
+  const base = () => ({ ok: false, reason: 'BASE' });
+  const judge = (s: Steering, p = post(), pol = policy) => steeredPublish(s, { policy: pol, config, agent, post: p, now: NOW }, base);
+
+  assert.deepEqual(judge(OFF), { ok: false, reason: 'BASE' }, 'off: the check as before');
+  assert.deepEqual(judge(steering([], 'missing')), { ok: false, reason: 'BASE' }, 'unread: the window does not pass');
+  assert.equal(judge(steering([])).ok, true, 'ok and silent: the 2h window has passed (queued 4h ago)');
+  assert.equal(judge(steering([]), post({ queuedAt: hoursAgo(1) })).ok, false, 'still inside the window');
+  assert.match(judge(steering([]), post({ queuedAt: hoursAgo(1) })).reason, new RegExp(`post ${POST_ID}: Approved\` on issue #7`));
+  const hold = comment('octocat', `post ${POST_ID}: hold`, hoursAgo(2));
+  assert.match(judge(steering([hold])).reason, /held on GitHub/);
+  assert.match(judge(steering([{ ...hold, edited: true }])).reason, /held on GitHub/, 'an edited hold still stops');
+  assert.match(judge(steering([hold], 'shared')).reason, /held on GitHub/, 'shared: a hold still stops');
+  assert.deepEqual(judge(steering([], 'shared')), { ok: false, reason: 'BASE' }, 'shared and silent: as before, it waits');
+  assert.equal(judge(steering([comment('octocat', `post ${POST_ID}: hold`, hoursAgo(5))])).ok, true, 'a line from before the post was queued does not count');
+  assert.equal(judge(steering([comment('mallory', `post ${POST_ID}: hold`, hoursAgo(2))])).ok, true, 'a stranger changes nothing');
+
+  const fresh = post({ queuedAt: hoursAgo(1) });
+  const approve = comment('octocat', `post ${POST_ID}: Approved`, hoursAgo(0.5));
+  assert.match(judge(steering([approve]), fresh).reason, /approved on GitHub by octocat/);
+  assert.equal(judge(steering([approve]), fresh).ok, true);
+  assert.equal(judge(steering([{ ...approve, edited: true }]), fresh).ok, false, 'an edited approval never passes');
+  assert.deepEqual(judge(steering([approve], 'shared'), fresh), { ok: false, reason: 'BASE' }, 'shared: an approval never counts');
+  assert.equal(judge(steering([approve, comment('octocat', `post ${POST_ID}: wait`, hoursAgo(0.2))]), fresh).ok, false, 'newest wins');
+  assert.equal(judge(steering([approve]), { ...fresh, author: 'builder-b' }).ok, false, 'the author still never approves its own post');
+  const human = resolve({ level: 'guided', checks: { publish: 'human' } }, 'file');
+  assert.equal(judge(steering([]), post(), human).ok, false, 'publish: human waits for a listed login');
+  assert.equal(judge(steering([approve]), fresh, human).ok, true);
+  assert.equal(postSay(steering([approve]), { id: 'other', queuedAt: hoursAgo(9) }), undefined);
+});
+
+test('reading: off and inert make no GitHub call; a failed read is missing; a listed token is shared', async () => {
+  assert.deepEqual(await readSteering({ state: 'off' }, { token: 't', slug: 'acme/app', fetcher: () => trap }), { setup: { state: 'off' } });
+  assert.deepEqual((await readSteering({ state: 'inert', reason: 'r' }, { token: 't', slug: 'acme/app', fetcher: () => trap })).read, undefined);
+  assert.equal((await readSteering(ON, { slug: 'acme/app', fetcher: () => trap })).read!.state, 'missing', 'no token');
+  const c = comment('octocat', 'pickup: pause', hoursAgo(1));
+  const calls: string[] = [];
+  const ok = await readSteering(ON, { token: 't', slug: 'acme/app', fetcher: () => fixtures({ '/user': { login: 'lodestar-bot' }, '/repos/acme/app/issues/7/comments': [rawComment(c)] }, calls) });
+  assert.equal(ok.read!.state, 'ok');
+  assert.equal(pickupPause(ok)!.paused, true);
+  assert.deepEqual(calls, ['/user', '/repos/acme/app/issues/7/comments?per_page=100&page=1']);
+  const broken = await readSteering(ON, { token: 't', slug: 'acme/app', fetcher: () => fixtures({ '/user': { login: 'lodestar-bot' }, '/repos/acme/app/issues/7/comments': new Error('GitHub GET: 502') }) });
+  assert.equal(broken.read!.state, 'missing');
+  assert.match(broken.read!.reason!, /502/);
+  const shared = await readSteering(ON, { token: 't', slug: 'acme/app', fetcher: () => fixtures({ '/user': { login: 'OctoCat' }, '/repos/acme/app/issues/7/comments': [] }) });
+  assert.equal(shared.read!.state, 'shared');
+});
+
+test('setup: verified mode comes from main; no decisions issue is inert; main unknown fails closed only when the checkout has it on', () => {
+  const { origin, clones: [a] } = makeRemote(1);
+  void origin;
+  writeFileSync(join(a!, 'lodestar.yaml'), 'humans:\n  github: [octocat]\n  verified: false\n');
+  assert.deepEqual(steerSetup(a!, () => ({ logins: CFG.logins, decisionsIssue: 9 })), { state: 'on', cfg: { logins: CFG.logins, decisionsIssue: 9 }, issue: 9 }, 'main on wins over a checkout that says off');
+  assert.equal(steerSetup(a!, () => ({ logins: CFG.logins })).state, 'inert');
+  assert.equal(steerSetup(a!).state, 'off', 'main has no humans key and the checkout is off');
+  const lone = mkdtempSync(join(tmpdir(), 'lodestar-steer-'));
+  writeFileSync(join(lone, 'lodestar.yaml'), 'humans:\n  github: [octocat]\n  verified: true\n  decisions_issue: 3\n');
+  assert.equal(steerSetup(lone).state, 'unknown', 'main never fetched, checkout on: fail closed');
+  writeFileSync(join(lone, 'lodestar.yaml'), 'humans:\n  github: [octocat]\n');
+  assert.equal(steerSetup(lone).state, 'off');
+});
+
+test('footer: nothing when off, one line when inert, shared or missing, and only the commands that apply', () => {
+  const base = { posts: [post(), post({ id: '20261215T090000000Z-builder-a-ffff', state: 'approved' })], plans: ['OPP-0052'], heading: { pillars: ['governance' as const] }, paused: false, since: NOW - 24 * 3600_000, until: NOW };
+  assert.equal(steerFooter(OFF, base), undefined);
+  assert.match(steerFooter({ setup: { state: 'inert', reason: 'no issue set' } }, base)!.note!, /no issue set/);
+  assert.equal(steerFooter(steering([], 'missing'), base)!.commands.length, 0);
+  assert.match(steerFooter(steering([], 'missing'), base)!.steered[0]!, /^unconfirmed \(no GITHUB_TOKEN/);
+  assert.equal(steerFooter(steering([], 'shared'), base)!.commands.length, 0);
+  const ok = steerFooter(steering([comment('octocat', 'pickup: pause', hoursAgo(2)), comment('octocat', 'pickup: pause', hoursAgo(30))]), base)!;
+  assert.deepEqual(ok.commands, [`post ${POST_ID}: hold`, 'plan OPP-0052: Approved', 'pickup: pause', 'heading: pillar=governance']);
+  assert.equal(ok.steered.length, 1, 'only what was steered in the period');
+  assert.match(ok.steered[0]!, /^`pickup: pause` by octocat \(https:/);
+  assert.ok(steerFooter(steering([]), { ...base, paused: true })!.commands.includes('pickup: resume'));
+  assert.ok(steerFooter(steering([]), { ...base, heading: {} })!.commands.includes('heading: pillar=PILLAR'), 'a placeholder that refuses if sent unedited');
+  const many = Array.from({ length: 20 }, (_, i) => post({ id: `20261215T0800000${String(i).padStart(2, '0')}Z-builder-a-1a2b` }));
+  const cut = steerFooter(steering([]), { ...base, posts: many })!;
+  assert.equal(cut.commands.length, FOOTER_MAX);
+  assert.match(cut.more!, /^15 more/);
+});
+
+test('report: the morning log ends with the reply commands, and says nothing of them when off', () => {
+  const input = (over: Partial<WarInput> = {}): WarInput => ({ mode: 'live', source: 'acme/app', now: NOW, me: null, opportunities: [], agents: [], claims: [], messages: [], events: [], posts: [post()], prs: [], apps: [], warnings: [], ...over });
+  const policy = resolve({ level: 'autopilot' }, 'file');
+  const off = renderReport([buildReport(input(), policy, new Set())]);
+  assert.doesNotMatch(off, /steer/i);
+  const s = steering([comment('octocat', 'pickup: pause', hoursAgo(2))]);
+  const on = buildReport(input(), policy, new Set(), { steering: s });
+  assert.equal(on.needsYou[0]!.what, 'agent pickup is paused on GitHub');
+  const text = renderReport([on]);
+  assert.match(text, /\*\*Next up\*\*[\s\S]*\*\*Reply on #7 to steer\*\*\n- Steered since the last log: `pickup: pause` by octocat[^\n]*\n- `post 20261215T080000000Z-builder-a-1a2b: hold`\n- `pickup: resume`/);
+  const unknown = buildReport(input(), policy, new Set(), { steering: steering([], 'missing'), headingUnknown: 'no GITHUB_TOKEN is set' });
+  assert.match(renderReport([unknown]), /Course: unknown \(no GITHUB_TOKEN is set\); it selects nothing/);
+  assert.match(renderReport([unknown]), /Steered since the last log: unconfirmed/);
+});
+
+test('answers: fixed words only, starting `lodestar:`, never a login, an id or the comment text', () => {
+  const routes: Route[] = [
+    { kind: 'post', id: POST_ID, approve: true },
+    { kind: 'post', id: POST_ID, approve: false },
+    { kind: 'pickup', pause: true },
+    { kind: 'pickup', pause: false },
+    { kind: 'heading', heading: { milestones: ['secret-launch'] } },
+    { kind: 'heading', heading: null },
+    { kind: 'plan', opp: 'OPP-0052', approve: true },
+    { kind: 'plan', opp: 'OPP-0052', approve: false },
+  ];
+  const texts = [answerText({ comment: 42, outcome: 'not listed' })];
+  for (const r of routes) {
+    texts.push(answerText({ comment: 42, lines: [{ text: 'IGNORED TEXT octocat', outcome: 'carried', command: routeName(r) }] }));
+    for (const why of Object.keys(REFUSALS) as (keyof typeof REFUSALS)[]) texts.push(answerText({ comment: 42, lines: [{ text: 'IGNORED TEXT', outcome: 'refused', command: routeName(r), why }] }));
+  }
+  for (const why of Object.keys(REFUSALS) as (keyof typeof REFUSALS)[]) texts.push(answerText({ comment: 42, lines: [{ text: 'x', outcome: 'refused', why }] }));
+  const vocabulary = /^lodestar: [a-z0-9 :;,.()-]+$/;
+  for (const t of texts) {
+    assert.match(t, vocabulary, t);
+    assert.doesNotMatch(t, /IGNORED|octocat|secret|OPP-|builder|20261215|https?:/i, t);
+  }
+  assert.equal(new Set(texts).size, texts.length - 0, 'every template is distinct');
+});
+
+test('pull plan: one receipt per new command comment, answers capped, strangers answered once, no text kept for them', () => {
+  const live = { posts: [post()], plans: new Set(['OPP-0052']) };
+  const cs = [
+    comment('octocat', 'good morning', hoursAgo(9)),
+    comment('octocat', `pickup: pause\npost ${POST_ID}: hold\nplan OPP-0052: Approved\nplan OPP-0099: Approved`, hoursAgo(3)),
+    comment('octocat', 'heading: type=build', hoursAgo(2), true),
+    comment('octocat', `post ${POST_ID}: Approved`, hoursAgo(5)),
+    ...Array.from({ length: 12 }, (_, i) => comment(i % 2 ? 'mallory' : 'eve', 'pickup: resume', hoursAgo(1 - i / 100))),
+  ];
+  const plan = planPull(read(cs) as SteerRead & { state: 'ok' }, live, new Set(), hoursAgo(0));
+  assert.equal(plan.receipts.length, 15, 'the chat comment gets nothing');
+  const [first, edited, early] = [plan.receipts.find((r) => r.comment === cs[1]!.id)!, plan.receipts.find((r) => r.comment === cs[2]!.id)!, plan.receipts.find((r) => r.comment === cs[3]!.id)!];
+  assert.deepEqual(first.lines!.map((l) => [l.outcome, l.command, l.why]), [
+    ['carried', 'pickup: pause', undefined],
+    ['carried', 'post: hold', undefined],
+    ['carried', 'plan: approved', undefined],
+    ['refused', 'plan: approved', 'unknownId'],
+  ]);
+  assert.equal(edited.lines![0]!.why, 'edited');
+  assert.equal(early.lines![0]!.why, 'beforeAnchor');
+  const strangers = plan.receipts.filter((r) => r.outcome === 'not listed');
+  for (const r of strangers) assert.deepEqual(Object.keys(r).sort(), ['answer', 'at', 'comment', 'outcome'], 'no login, text or url for a stranger');
+  assert.equal(strangers.filter((r) => r.answer?.result === 'pending').length, 2, 'one answer per stranger per run');
+  assert.ok(plan.receipts.filter((r) => r.answer?.result === 'pending').length <= MAX_ANSWERS);
+  const again = planPull(read(cs) as SteerRead & { state: 'ok' }, live, new Set(plan.receipts.map((r) => r.comment)), hoursAgo(0));
+  assert.equal(again.receipts.length, 0, 'idempotent: answered comments are skipped');
+  const shared = planPull(read(cs, 'shared') as SteerRead & { state: 'shared' }, live, new Set(), hoursAgo(0));
+  assert.ok(shared.receipts.every((r) => !r.answer), 'shared credentials: no answers');
+  assert.deepEqual(judgeComment(comment('octocat', 'pickup: resume', hoursAgo(1)), 'shared', live).map((l) => l.why), ['shared']);
+  const finished = judgeComment(comment('octocat', `post ${POST_ID}: hold`, hoursAgo(1)), 'ok', { ...live, posts: [post({ state: 'published' })] });
+  assert.equal(finished[0]!.why, 'unknownId');
+});
+
+test('steer pull: refuses when off, writes the receipt before answering, never answers twice, records a failed answer', async () => {
+  assert.match(pullRefusal(OFF)!, /verified mode is off/);
+  assert.match(pullRefusal({ setup: { state: 'inert', reason: 'no issue' } })!, /no issue; nothing is read/);
+  assert.match(pullRefusal(steering([], 'missing'))!, /can't be read/);
+  await assert.rejects(steerPull('/nonexistent', { id: 'builder-a', role: 'builder' }, OFF, { plans: new Set() }), /verified mode is off/);
+
+  const { clones: [a] } = makeRemote(1);
+  hello(a!, 'builder', 'builder-a');
+  const agent: Agent = { id: 'builder-a', role: 'builder' };
+  const queued = queuePost(a!, agent, { channel: 'linkedin', body: 'hello' });
+  const after = new Date(Date.parse(queued.queuedAt) + 1000).toISOString();
+  const cs = [comment('octocat', `post ${queued.id}: hold`, after, false, 501), comment('mallory', 'pickup: resume', after, false, 502)];
+  const s = steering(cs);
+  const seen: { path: string; body: unknown; receipts: string[] }[] = [];
+  const poster = async (path: string, body: unknown) => {
+    seen.push({ path, body, receipts: fetchBus(a!).list(RECEIPT_DIR) });
+    if (seen.length === 2) throw new Error('GitHub POST: 403');
+    return {};
+  };
+  const dry = await steerPull(a!, agent, s, { dryRun: true, poster, plans: new Set() });
+  assert.equal(dry.receipts.length, 2);
+  assert.equal(fetchBus(a!).list(RECEIPT_DIR).length, 0, 'a dry run writes nothing');
+  assert.equal(seen.length, 0, 'and posts nothing');
+
+  const r = await steerPull(a!, agent, s, { poster, plans: new Set() });
+  assert.equal(r.receipts.length, 2);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[0]!.path, '/repos/acme/app/issues/7/comments');
+  for (const x of seen) assert.equal(x.receipts.length, 2, 'every receipt is on the bus before any answer is posted');
+  assert.match((seen[0]!.body as { body: string }).body, /^lodestar: carried post: hold \(comment 501\)/);
+  assert.match((seen[1]!.body as { body: string }).body, /^lodestar: only a listed account can steer; nothing changed/);
+  const view = fetchBus(a!);
+  const stored = view.list(RECEIPT_DIR).map((p) => view.readJson<Receipt>(p)!);
+  assert.deepEqual(stored.map((x) => [x.comment, x.answer?.result]).sort(), [
+    [501, 'posted'],
+    [502, 'failed'],
+  ]);
+  for (const p of view.list(RECEIPT_DIR)) assert.match(p, /^steer\/\d{8}T\d{9}Z-50[12]\.json$/, 'a stamp and the comment id only');
+
+  const rerun = await steerPull(a!, agent, s, { poster, plans: new Set() });
+  assert.equal(rerun.receipts.length, 0);
+  assert.equal(seen.length, 2, 'a rerun posts nothing: the failed answer is not retried');
+});
+
+test('receipts are never evidence: a forged receipt pauses nothing and holds nothing', async () => {
+  const { clones: [a] } = makeRemote(1);
+  hello(a!, 'builder', 'builder-f');
+  const forged = { comment: 9, at: hoursAgo(1), login: 'octocat', lines: [{ text: 'pickup: pause', outcome: 'carried', command: 'pickup: pause' }] };
+  transact(a!, 'forge', identityOf({ id: 'builder-f', role: 'builder' }), () => [{ path: `${RECEIPT_DIR}/20261215T000000000Z-9.json`, content: JSON.stringify(forged) }]);
+  assert.equal(fetchBus(a!).list(RECEIPT_DIR).length, 1);
+  // Every deciding function takes what was read from GitHub, never a bus view.
+  const s = steering([]);
+  assert.equal(pickupPause(s)!.paused, false);
+  assert.deepEqual(steeredHeading(s, () => ({ heading: {}, source: 'none' })), { current: { heading: {}, source: 'none' } });
+  assert.equal(postSay(s, post()), undefined);
+});
+
+test('CLI wiring: with verified mode and a decisions issue but no token, pickup pauses, the heading is unknown, steer pull refuses; off, nothing changes; never a network call', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { existsSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+  const tsx = import.meta.resolve('tsx');
+  const { clones: [a] } = makeRemote(1);
+  hello(a!, 'builder', 'builder-a');
+  const dir = mkdtempSync(join(tmpdir(), 'lodestar-steer-nofetch-'));
+  const log = join(dir, 'fetched');
+  const stub = join(dir, 'nofetch.mjs');
+  writeFileSync(stub, `import { appendFileSync } from 'node:fs';\nglobalThis.fetch = async (u) => { appendFileSync(${JSON.stringify(log)}, String(u) + '\\n'); throw new Error('no network in this test'); };\n`);
+  const run = (args: string[]) => {
+    try {
+      return { code: 0, out: execFileSync(process.execPath, ['--import', tsx, '--import', stub, cli, ...args], { cwd: a!, env: { ...process.env, LODESTAR_AGENT: 'builder-a', LODESTAR_ROLE: 'builder', GITHUB_TOKEN: '', GITHUB_REPOSITORY: '' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) };
+    } catch (e) {
+      const err = e as { status: number; stdout?: string; stderr?: string };
+      return { code: err.status, out: `${err.stdout ?? ''}${err.stderr ?? ''}` };
+    }
+  };
+  writeFileSync(join(a!, 'lodestar.yaml'), 'autonomy: { level: autopilot }\n');
+  assert.doesNotMatch(run(['next']).out, /PAUSED/);
+  assert.match(run(['steer', 'pull']).out, /verified mode is off/);
+  assert.doesNotMatch(run(['report']).out, /steer/i, 'off: no footer');
+
+  writeFileSync(join(a!, 'lodestar.yaml'), 'autonomy: { level: autopilot }\nhumans:\n  github: [octocat]\n  verified: true\n');
+  assert.doesNotMatch(run(['next']).out, /PAUSED/, 'no decisions issue: inert, pickup as before');
+  assert.match(run(['report']).out, /Steering by reply\*\*\n- steering by reply is off: verified mode is on but humans\.decisions_issue is not set/);
+
+  writeFileSync(join(a!, 'lodestar.yaml'), 'autonomy: { level: autopilot }\nhumans:\n  github: [octocat]\n  verified: true\n  decisions_issue: 7\n');
+  assert.match(run(['next']).out, /^PAUSED: pickup is paused: no GITHUB_TOKEN is set/);
+  const claim = run(['claim', 'OPP-0001']);
+  assert.notEqual(claim.code, 0);
+  assert.match(claim.out, /pickup is paused: no GITHUB_TOKEN/);
+  assert.match(run(['heading']).out, /^heading: unknown \(no GITHUB_TOKEN is set/);
+  const pull = run(['steer', 'pull']);
+  assert.notEqual(pull.code, 0);
+  assert.match(pull.out, /can't be read \(no GITHUB_TOKEN/);
+  assert.match(run(['report']).out, /Steered since the last log: unconfirmed/);
+  assert.equal(existsSync(log), false, 'no GitHub call was made');
+});

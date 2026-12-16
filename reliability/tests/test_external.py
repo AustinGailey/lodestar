@@ -629,6 +629,92 @@ class External(unittest.TestCase):
         r = self.cli("release", "cafe", "--who", "ci", "--done", token, "--version", "1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)                    # and still finishes normally
 
+    def abort(self, token):
+        return self.cli("release", "shop", "--who", "ci", "--abort", token)
+
+    def verdict(self, token, app="shop"):
+        """gate.token_verdict for `token`, read in its own process: the verdict string, or None."""
+        r = self.py("import json\nfrom lodestar import gate\nv = gate.token_verdict(%r, %r)\nprint(json.dumps(v and v['verdict']))" % (app, token))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_abort_without_a_lock_and_an_unseen_token_is_refused(self):
+        self.configure()
+        before = self.footprint()
+        for token in ("abc123", "0", "zz-not-hex"):
+            r = self.abort(token)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)     # one line
+            self.assertIn("release --abort refused: no release in progress for shop", r.stderr)
+            self.assertIn("Nothing was recorded. Check the token.", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertEqual(r.stdout, "")
+        self.assertEqual(self.footprint(), before)                                # no row, no changelog line
+        self.assertEqual(before, ([], None, None))
+        self.assertFalse(self.locked())
+
+    def test_repeat_abort_is_quiet_and_records_nothing(self):
+        self.configure()
+        token, _ = self.go()
+        r = self.abort(token)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        before = self.footprint()
+        self.assertEqual([v for v, _ in before[0]], ["aborted"])
+        r = self.abort(token)                                                     # a cleanup step that runs twice
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to abort: this token already finished: aborted at ", r.stdout)
+        self.assertIn("Nothing was recorded.", r.stdout)
+        self.assertEqual(r.stderr, "")
+        self.assertEqual(self.footprint(), before)                                # still one aborted row, changelog unchanged
+        self.assertFalse(self.locked())
+
+    def test_abort_after_done_keeps_the_published_verdict(self):
+        self.configure()
+        token, _ = self.go()
+        self.assertEqual(self.done(token).returncode, 0)
+        before = self.footprint()
+        self.assertEqual([v for v, _ in before[0]], ["published"])
+        r = self.abort(token)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to abort: this token already finished: published at ", r.stdout)
+        self.assertEqual(self.footprint(), before)                                # row count did not grow
+        self.assertEqual(self.verdict(token), "published")                        # --done's "already finished" still says published
+        r = self.done(token)
+        self.assertIn("this token already finished: published at ", r.stderr)
+
+    def test_abort_with_a_token_seen_only_under_another_app_is_refused(self):
+        os.makedirs(os.path.join(self.apps, "cafe"))
+        with open(os.path.join(self.apps, "cafe", "app.json"), "w") as f:
+            json.dump({"name": "Cafe", "source": self.src, "adapter": None, "release": {"critical": ["j.checkout"]}}, f)
+        with open(os.path.join(self.apps, "cafe", "registry.json"), "w") as f:
+            json.dump(dict(REG, app="cafe"), f)
+        self.configure()
+        r = self.cli("release", "cafe", "--who", "ci", "--note", "n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        token = r.stdout.strip().splitlines()[-1].split()[1]
+        r = self.cli("release", "cafe", "--who", "ci", "--done", token, "--version", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.verdict(token, "cafe"), "published")
+        before = self.footprint()
+        r = self.abort(token)                                                     # cafe's finished token, used on shop
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no release in progress for shop", r.stderr)
+        self.assertEqual(self.footprint(), before)
+        self.assertEqual(self.verdict(token, "cafe"), "published")
+
+    def test_abort_with_a_lock_held_is_unchanged(self):
+        self.configure()
+        token, _ = self.go()
+        r = self.abort("0")                                                       # another token: refused, lock kept
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("lock token mismatch", r.stderr)
+        self.assertTrue(self.locked())
+        self.assertEqual(self.releases(), [])
+        r = self.abort(token)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(self.locked())
+        self.assertEqual([(v, d["token"]) for v, d in self.releases()], [("aborted", token)])
+
     def test_done_or_abort_without_a_token_is_a_usage_error(self):
         self.configure(verify="touch verified", rollback="touch rolledback")
         for held in (False, True):

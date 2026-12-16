@@ -809,11 +809,21 @@ def release(app, who, note, version=None, cmd=None, done=None, abort=None, force
 def _abort(app, who, note, version, token):
     """--abort <token>: free the lock without a release (the outside publish did not happen, or failed). Also clears a
     .finishing marker. If a --done was still verifying, that call records its own verdict when it ends: this row and
-    that one both say so, and the caller is told."""
+    that one both say so, and the caller is told. With no lock it records nothing: an unseen token is refused (exit 1), a
+    token that already has a verdict is a quiet exit 0 (decision 0051)."""
     L = status(app)
     o = owner(app)
     if o and (who or L.get("lockedBy")) != o.get("who"):
         raise SystemExit("release refused: %s is owned by %s; --done/--abort need --who %s" % (one_line(app, 80), one_line(o.get("who"), 80), one_line(o.get("who"), 80)))
+    if read_lock(app) is None:   # no lock at all: decided on the same read as --done (0051)
+        seen = token_verdict(app, token)
+        if seen is None:   # a token never seen here (a typo, another app's token): nothing to abort, nothing recorded
+            raise SystemExit("release --abort refused: no release in progress for %s (no lock, and this token has no verdict). Nothing "
+                             "was recorded. Check the token." % one_line(app, 80))
+        # this token already finished (a cleanup step that runs twice): a quiet exit 0, and its verdict is never overwritten
+        print("nothing to abort: this token already finished: %s at %s. Nothing was recorded."
+              % (one_line(seen["verdict"], 40), one_line(seen["at"], 40)))
+        return 0
     m = read_marker(app, token) if L.get("token") == token else None
     release_lock(app, token)
     detail = {"token": token}

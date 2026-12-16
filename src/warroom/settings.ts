@@ -14,6 +14,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { humansOf, type Agent } from '../bus/agents.ts';
+import { verifiedConfig } from '../autonomy/verified.ts';
 import { BusConflict, fetchBus, type BusView } from '../bus/bus.ts';
 import { claimsHeld, type Claim } from '../bus/claims.ts';
 import {
@@ -180,12 +181,17 @@ function liveWorld(ctx: SettingsContext): World {
     unreachable = (e as Error).message.split('\n')[0]!;
   }
   const humans = humansOf(view);
+  // Who decides (decision 0049): nobody on the bus in verified mode, so the course shown is the one checks use.
+  const verified = verifiedConfig(ctx.repo);
+  const deciding = verified ? new Set<string>() : humans;
   const { opportunities } = loadMatrix(ctx.repo);
   // Readers (listHeadings, listOverrides) drop records whose author is not in `humans`, while
   // setHeading/setLevel only look at the role. So an unregistered id could write, and nothing
   // would change: read-only, with the way out.
   const reason =
-    ctx.me.role !== 'human'
+    verified
+      ? `Read-only: verified mode is on (humans.verified in lodestar.yaml), so the heading and the automation level come from lodestar.yaml on main. Change them in a PR a listed GitHub login approves.`
+      : ctx.me.role !== 'human'
       ? `Read-only: ${ctx.me.id} is a ${ctx.me.role}. Only a human sets the heading and the automation level.`
       : !view
         ? `Read-only: the bus can't be reached (${unreachable}), so nothing can be saved.`
@@ -196,9 +202,9 @@ function liveWorld(ctx: SettingsContext): World {
     opportunities,
     claims: view ? claimsHeld(view).claims : [],
     humans,
-    heading: currentHeading(ctx.repo, view, humans),
+    heading: currentHeading(ctx.repo, view, deciding),
     fileHeading: quiet(() => fileHeading(ctx.repo)),
-    policy: currentPolicy(ctx.repo, view, humans),
+    policy: currentPolicy(ctx.repo, view, deciding),
     fileLevel: quiet(() => fileSettings(ctx.repo))?.level ?? null,
     milestones: Object.keys(loadMilestones(ctx.repo).milestones),
     canSet: !reason,
