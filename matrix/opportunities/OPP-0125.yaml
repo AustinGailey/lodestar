@@ -35,7 +35,7 @@ acceptance:
 actuals:
   effort: 2
   completed_at: '2026-12-15'
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/60
   notes: "New src/untrusted.ts (quoted, nameText, pathText, issueLine, safeLine). Item, sprint, PI,
     rationale-legacy and milestone loaders quote keys, values and file names at the source; YAML
     parse errors keep their first line only (the rest quotes the file). validate passes every error
