@@ -414,7 +414,7 @@ input[type=range]::-moz-range-thumb{width:10px;height:10px;border-radius:50%;bac
       try {
         res = await fetch((this.getAttribute('api') || '') + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
       } catch {
-        throw new Error('the dashboard server did not answer');
+        throw new Error('the Observatory server did not answer');
       }
       let data = null;
       try { data = await res.json(); } catch { /* not JSON: reported below */ }
