@@ -27,6 +27,7 @@ import { api } from '../github.ts';
 import { git } from '../git.ts';
 import { APPROVE, type Policy, type Verdict } from './policy.ts';
 import { holdHoursFor, type PublishConfig } from '../publish/config.ts';
+import { linesOf, oneLineText, PLAN_LINE } from './routes.ts';
 
 const CONFIG = 'lodestar.yaml';
 
@@ -258,15 +259,7 @@ export async function mergeBase(fetch: Fetcher, slug: string, base: string, head
   return sha;
 }
 
-/** One line, no control or bidi characters, bounded: the only shape GitHub text is shown in. */
-export function oneLineText(s: string, max = 120): string {
-  const flat = s
-    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
-    .replace(/[؜​-‏‪-‮⁦-⁩﻿]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
+export { oneLineText };
 
 export type Access =
   | { state: 'ok'; fetch: Fetcher; slug: string; logins: Set<string>; decisionsIssue?: number }
@@ -318,8 +311,8 @@ export function planDecisions(comments: Comment[], logins: Set<string>, opp: str
   const out: Message[] = [];
   for (const c of comments) {
     if (!logins.has(c.login.toLowerCase())) continue;
-    c.body.split(/\r?\n/).forEach((line, i) => {
-      const m = /^plan (OPP-\d{4,})\s*:(.*)$/i.exec(line);
+    linesOf(c.body).forEach((line, i) => {
+      const m = PLAN_LINE.exec(line);
       if (!m || m[1]!.toUpperCase() !== opp) return;
       const body = oneLineText(m[2]!);
       if (c.edited && APPROVED.test(body)) return; // an edited comment never approves

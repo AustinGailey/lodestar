@@ -1,0 +1,18 @@
+id: OPP-0133
+title: Short post handles for steering by reply
+type: build
+pillar: agility-accessibility
+status: candidate
+summary: Post ids are long (<stamp>-<agent>-<hex>), so a post line in the
+  morning log is hard to type on a phone. Give each queued post a short handle
+  the log prints and a post line can name, unambiguous among queued posts, with
+  the same strict checks as the full id (decision 0050, reviewer answer 5 on
+  OPP-0052).
+source:
+  - OPP-0052
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "The morning log prints a short handle for each queued post, and `post <handle>: hold` holds it as the full id does"
+  - "A handle that matches no queued post, or more than one, is refused and changes nothing"
+  - "Tested with fixtures only; the full id keeps working"

@@ -323,11 +323,22 @@ export function spendStatus(repo: string, view: BusView | null, humans: Set<stri
  * A human `order` does not lift it either: the cap is the human's own brake, and lifting it is one
  * explicit step (`lodestar spend resume`), so an order written before the cap was reached can never
  * spend past it.
+ *
+ * `steer` is the pickup pause a listed login sets on GitHub in verified mode (`pickup: pause`,
+ * decision 0050). It is its own state next to the spend pause, with the same carve-outs: lifting
+ * one never lifts the other.
  */
-export function pickupVerdict(status: SpendStatus, agent: Pick<Agent, 'role'>, { holds = false, forHuman = false }: { holds?: boolean; forHuman?: boolean } = {}): { ok: boolean; reason: string } {
-  if (!status.paused) return { ok: true, reason: status.reason };
-  if (agent.role === 'human') return { ok: true, reason: `${status.reason} (a human may still claim)` };
-  if (holds) return { ok: true, reason: `${status.reason} (work already claimed continues)` };
-  if (forHuman) return { ok: true, reason: `${status.reason} (carrying a human's decision continues)` };
-  return { ok: false, reason: `${status.reason}. No new work is picked up, and a human \`order\` does not change that; claims already held, reviews and merges continue. ${HOW_TO_LIFT}` };
+export function pickupVerdict(
+  status: SpendStatus,
+  agent: Pick<Agent, 'role'>,
+  { holds = false, forHuman = false, steer }: { holds?: boolean; forHuman?: boolean; steer?: { paused: boolean; reason: string; how: string } } = {},
+): { ok: boolean; reason: string } {
+  const steered = steer?.paused ? steer : undefined;
+  if (!status.paused && !steered) return { ok: true, reason: status.reason };
+  const reason = [status.paused ? status.reason : undefined, steered?.reason].filter(Boolean).join('; ');
+  if (agent.role === 'human') return { ok: true, reason: `${reason} (a human may still claim)` };
+  if (holds) return { ok: true, reason: `${reason} (work already claimed continues)` };
+  if (forHuman) return { ok: true, reason: `${reason} (carrying a human's decision continues)` };
+  const how = [status.paused ? HOW_TO_LIFT : undefined, steered?.how].filter(Boolean).join(' ');
+  return { ok: false, reason: `${reason}. No new work is picked up, and a human \`order\` does not change that; claims already held, reviews and merges continue. ${how}` };
 }

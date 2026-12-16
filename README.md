@@ -95,7 +95,10 @@ cost in the period, the cost per shipped item, and whether an optional weekly ca
 ([docs/autonomy.md](docs/autonomy.md#spend-and-the-weekly-cap)). `--days 1` (the default) is the morning log and
 `--days 7` the weekly report. Pass several repo paths to get one report across a portfolio:
 `npx lodestar report ../app ../site --days 7 --out weekly.md`. It only reads; schedule it however
-you like (cron, CI, an agent session) and send the file wherever you read things.
+you like (cron, CI, an agent session) and send the file wherever you read things. In verified mode
+with a decisions issue, the morning log ends with the reply commands that apply that day (hold a
+post, pause pickup, approve a plan, set the heading): a listed login copies one into a comment on
+the issue to steer from a phone ([docs/autonomy.md](docs/autonomy.md#steering-by-reply)).
 
 ### Depending on another project
 
