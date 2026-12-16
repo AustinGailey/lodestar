@@ -11,12 +11,22 @@ import { z } from 'zod';
 /** Lowercase snake_case: valid as an MCP tool name everywhere and never rewritten by a host. */
 const Name = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/, 'use lowercase letters, digits and _ (start with a letter, 48 at most)');
 
+const ConnectorName = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/, 'use lowercase letters, digits, _ and - (start with a letter, 48 at most)');
+
 export const SkillManifestSchema = z
   .object({
     name: Name,
     description: z.string().min(1),
+    /**
+     * For a skill that reaches outside: the connector it uses and the scope it needs there
+     * (docs/vault.md). Both or neither. The audit log records them, and the Buddy needs a grant
+     * for `connector:scope` before the skill runs.
+     */
+    connector: ConnectorName.optional(),
+    scope: ConnectorName.optional(),
   })
-  .strict();
+  .strict()
+  .refine((s) => (s.connector === undefined) === (s.scope === undefined), { message: 'a skill names a connector and a scope, or neither', path: ['scope'] });
 export type SkillManifest = z.infer<typeof SkillManifestSchema>;
 
 export const DEFAULT_MAX_TURNS = 8;

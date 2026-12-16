@@ -62,6 +62,7 @@ import { SIGNALS_HELP, signalCommand } from './signals/cli.ts';
 import { loadSignalsConfig } from './signals/config.ts';
 import { SignalRefused } from './signals/signals.ts';
 import { DB_HELP, dbCommand } from './db/cli.ts';
+import { VAULT_HELP, vaultCommand, withCredentials } from './vault/cli.ts';
 import { DISCOVER_HELP, discoverCommand } from './discovery/cli.ts';
 import { DOCS_HELP, docsCommand } from './docs/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS, DEFAULT_SIGNAL_DAYS, MIN_SIGNAL_DAYS, KEEP_PERIODS } from './bus/reaper.ts';
@@ -225,6 +226,8 @@ Spend (docs/autonomy.md): what the runs cost, and the weekly cap that pauses pic
 ${PRIVACY_HELP}
 
 ${DB_HELP}
+
+${VAULT_HELP}
 
 ${DISCOVER_HELP}
 
@@ -831,6 +834,8 @@ async function main(argv: string[]) {
       'count-only': { type: 'boolean' },
       embedded: { type: 'boolean' },
       'data-dir': { type: 'string' },
+      scope: { type: 'string' },
+      expect: { type: 'string' },
       org: { type: 'string' },
       'list-partial': { type: 'boolean' },
       tool: { type: 'string' },
@@ -2018,7 +2023,8 @@ async function main(argv: string[]) {
         case 'run': {
           const limit = flags.limit === undefined ? undefined : Number(flags.limit);
           if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) fail('--limit must be a positive whole number');
-          const results = await runDue(repo, agent, { config, dryRun: flags['dry-run'], limit, humans: decidingHumans(repo, fetchBus(repo)) });
+          // With LODESTAR_VAULT_DIR set, credentials go through the vault and each use is recorded (docs/vault.md).
+          const results = await withCredentials(process.env, agent.id, (credentials) => runDue(repo, agent, { config, dryRun: flags['dry-run'], limit, humans: decidingHumans(repo, fetchBus(repo)), credentials }));
           if (!results.length) return console.log('Nothing is due.');
           for (const r of results) console.log(describeResult(r));
           const summary = heldSummary(results);
@@ -2074,12 +2080,17 @@ async function main(argv: string[]) {
       process.exitCode = await dbCommand(repo, positionals[0], flags);
       return;
 
+    case 'vault':
+    case 'audit':
+      process.exitCode = await vaultCommand(command, positionals[0], positionals.slice(1), flags, () => requireAgent(repo).id);
+      return;
+
     case 'discover':
       process.exitCode = await discoverCommand(positionals[0], flags);
       return;
 
     case 'docs':
-      process.exitCode = await docsCommand(repo, positionals[0], flags);
+      process.exitCode = await docsCommand(repo, positionals[0], flags, { agentId: () => requireAgent(repo).id });
       return;
 
     case 'issues': {

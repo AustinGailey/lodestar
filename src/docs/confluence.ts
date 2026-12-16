@@ -48,6 +48,7 @@
  */
 import { storageToMarkdown } from './confluence-storage.ts';
 import { isEnvName } from './notion.ts';
+import { VAULT_KEY_REFUSAL, credential, isVaultKeyName, type CredentialSource } from '../vault/credential.ts';
 import { DocsSourceError, type DocsPage, type DocsSource, type SourceDoc, type SourceDocRef } from './types.ts';
 
 /** The variables read when the caller names none. */
@@ -155,7 +156,12 @@ export interface ConfluenceDeps {
   siteEnv?: string;
   emailEnv?: string;
   tokenEnv?: string;
+  /** The audited credential path (docs/vault.md). Absent: the three variables are read from the environment, unaudited. */
+  credentials?: CredentialSource;
 }
+
+/** Fixed text for credentials the vault did not hand over. It names the grant and never a value. */
+export const CONFLUENCE_NOT_RELEASED = 'the vault did not release the Confluence credentials: the agent running the import needs the grant confluence:read (`lodestar vault grant`), and the vault must be readable. Nothing was sent';
 
 const record = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
 
@@ -164,12 +170,26 @@ interface Credentials {
   auth: string;
 }
 
-/** Reads the site and credentials from the environment, now. Every failure is fixed text. */
-function credentials(deps: ConfluenceDeps): Credentials {
+/**
+ * Reads the site and credentials, now, through the one credential helper: with a vault open each of
+ * the three needs the grant confluence:read and is recorded before it is handed over (docs/vault.md).
+ * Every failure is fixed text.
+ */
+async function credentials(deps: ConfluenceDeps): Promise<Credentials> {
   const names = [deps.siteEnv ?? CONFLUENCE_SITE_ENV, deps.emailEnv ?? CONFLUENCE_EMAIL_ENV, deps.tokenEnv ?? CONFLUENCE_TOKEN_ENV];
   if (!names.every((n) => isEnvName(n))) throw new DocsSourceError(ENV_NAME_REFUSED);
-  const env = deps.env ?? process.env;
-  const [siteRaw, email, token] = names.map((n) => ((Object.hasOwn(env, n) ? env[n] : undefined) ?? '').trim());
+  if (names.some((n) => isVaultKeyName(n))) throw new DocsSourceError(VAULT_KEY_REFUSAL);
+  const ctx = { env: (deps.env ?? process.env) as NodeJS.ProcessEnv, credentials: deps.credentials };
+  const values: string[] = [];
+  for (const name of names) {
+    try {
+      values.push(((await credential(ctx, { connector: 'confluence', scope: 'read', name })) ?? '').trim());
+    } catch (e) {
+      // Fixed text either way: the helper's own errors are not passed on.
+      throw new DocsSourceError(e instanceof Error && e.message === VAULT_KEY_REFUSAL ? VAULT_KEY_REFUSAL : CONFLUENCE_NOT_RELEASED);
+    }
+  }
+  const [siteRaw, email, token] = values as [string, string, string];
   if (!siteRaw || !email || !token) throw new DocsSourceError(`one of ${VARS} is not set; the site owner creates an API token for a read-only account and sets them where \`lodestar docs import\` runs`);
   const site = confluenceSite(siteRaw);
   if (!site) throw new DocsSourceError('the Confluence site variable must hold only a host of the form <name>.atlassian.net (no scheme, path or port); set it again');
@@ -183,8 +203,9 @@ function credentials(deps: ConfluenceDeps): Credentials {
  * read from the environment. Every failure is a `DocsSourceError` whose text was written here: never
  * the fetch error's own text and never the response body.
  */
-export async function confluenceRequest(deps: ConfluenceDeps, pathAndQuery: string, scope404: 'run' | 'doc' = 'run'): Promise<Record<string, unknown>> {
-  const { site, auth } = credentials(deps);
+export async function confluenceRequest(deps: ConfluenceDeps, pathAndQuery: string, scope404: 'run' | 'doc' = 'run', onSite?: (site: string) => void): Promise<Record<string, unknown>> {
+  const { site, auth } = await credentials(deps);
+  onSite?.(site);
   const url = `https://${site}${pathAndQuery}`;
   assertAllowedRequest(site, 'GET', url);
   let res: Response;
@@ -263,12 +284,14 @@ export function confluenceSource(deps: ConfluenceDeps): DocsSource {
       if (cursor !== undefined && !CURSOR.test(cursor)) unexpected();
       const id = await space();
       const listingPath = `/wiki/api/v2/spaces/${id}/pages`;
-      const answer = await confluenceRequest(deps, `${listingPath}?limit=${PAGE_LIMIT}&status=current${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      // The site this request went to, kept so the answer's links are checked against it without
+      // reading (and, with a vault, recording) the credentials a second time.
+      let site = '';
+      const answer = await confluenceRequest(deps, `${listingPath}?limit=${PAGE_LIMIT}&status=current${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, 'run', (s) => (site = s));
       if (!Array.isArray(answer.results)) unexpected();
       const docs = (answer.results as unknown[]).map((r) => refOf(record(r) ?? unexpected(), unexpected));
       const links = answer._links === undefined ? {} : (record(answer._links) ?? unexpected());
       if (links.next === undefined) return { docs };
-      const { site } = credentials(deps);
       const next = cursorOf(links.next, site, listingPath);
       // A listing that hands back the cursor it was given would never end.
       if (next === cursor) unexpected();
@@ -277,7 +300,8 @@ export function confluenceSource(deps: ConfluenceDeps): DocsSource {
     async getDoc(id: string): Promise<SourceDoc> {
       const pageId = confluencePageId(id);
       if (!pageId) throw new DocsSourceError('refused: that is not a Confluence page id', 'doc');
-      const page = await confluenceRequest(deps, `/wiki/api/v2/pages/${pageId}?body-format=storage`, 'doc');
+      let site = '';
+      const page = await confluenceRequest(deps, `/wiki/api/v2/pages/${pageId}?body-format=storage`, 'doc', (s) => (site = s));
       // Every field below must be there and of the right type, or the page counts as not read.
       const ref = refOf(page, unexpectedDoc);
       if (ref.id !== pageId) unexpectedDoc();
@@ -286,7 +310,6 @@ export function confluenceSource(deps: ConfluenceDeps): DocsSource {
       const number = Number.isInteger(version.number) && (version.number as number) >= 0 ? String(version.number) : unexpectedDoc();
       const created = typeof version.createdAt === 'string' && !Number.isNaN(Date.parse(version.createdAt)) ? version.createdAt : unexpectedDoc();
       const links = record(page._links) ?? unexpectedDoc();
-      const { site } = credentials(deps);
       if (links.base !== `https://${site}/wiki` || typeof links.webui !== 'string' || !/^\/[\x21-\x7e]*$/.test(links.webui) || links.webui.startsWith('//')) unexpectedDoc();
       const storage = record(record(page.body)?.storage) ?? unexpectedDoc();
       if (typeof storage.value !== 'string') unexpectedDoc();

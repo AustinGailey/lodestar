@@ -4,5 +4,4 @@
 # rationale is a validation error until it is removed, and no id may be added (test/scoring.test.ts
 # holds the original ten). OPP-0077 gets each one a rationale; OPP-0019 is human-led, so its
 # rationale comes from the human.
-ids:
-  - OPP-0016
+ids: []
