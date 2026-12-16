@@ -44,7 +44,7 @@ rationale:
 actuals:
   effort: 2
   completed_at: '2026-12-16'
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/73
   notes: "A post's handle is the first 6 hex of sha256(id), read in any case and never matching
     POST_ID. It is resolved against every post id on the bus (every posts/ file name shaped like a
     post id, malformed records included, plus readable ids, any state), so a handle never moves to
