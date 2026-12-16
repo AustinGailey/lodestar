@@ -2,7 +2,7 @@ id: OPP-0107
 title: Observatory and report show a PR whose review request is unreadable
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: >-
   When a PR's reviews/pr-N/request.json cannot be read, readPrs in
   src/warroom/sources.ts skips the PR (with a "malformed; skipped" warning), so
@@ -15,3 +15,26 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 1
+  risk_reduction: 3
+  feasibility: 7
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "A PR with an unreadable review request vanishes from the Observatory's
+    gate and the report's open PRs instead of showing as pending, as review
+    status does. Confidence medium. Evidence: src/warroom/sources.ts, OPP-0094."
+  time_criticality: "Needs a damaged request.json on the bus; rare, none reported.
+    Confidence medium. Evidence: OPP-0094."
+  risk_reduction: "A missing row hides a PR that is still waiting at the gate from
+    the people who watch it; only a warning line remains. Confidence medium.
+    Evidence: src/warroom/sources.ts, src/report/report.ts."
+  feasibility: "readPrs has the PR number when the request is unreadable, but
+    PrState.request is required and both renderers read its author, branch and
+    item, so the type and two views change. Confidence medium. Evidence:
+    src/warroom/sources.ts, src/warroom/model.ts, src/report/report.ts."
+  effort: "An optional request in PrState, a label and entry without one in the
+    model and report, tests in both; OPP-0094 in the same code ran near this
+    size. Confidence medium. Evidence: src/warroom/sources.ts, OPP-0094."

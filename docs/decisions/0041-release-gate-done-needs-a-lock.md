@@ -31,4 +31,5 @@ and an empty token (`--done ""`) fell through to a plain release that could take
   exit 1. That use was never documented (adding-an-app.md always says to take a `GO` first); the
   backward-compatibility list there has a line for it.
 - `--abort <token>` with no lock and a token never seen still writes an `aborted` row. Whether that should be
-  refused too is filed as a separate candidate (source OPP-0096), not changed here.
+  refused too is filed as a separate candidate (source OPP-0096), not changed here. **Amended by 0051:** with no lock
+  `--abort` now records nothing; an unseen token exits 1, a token that already has a verdict exits 0.

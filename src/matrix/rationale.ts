@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { OPP_ID, type Opportunity } from './schema.ts';
+import { issueLine } from '../untrusted.ts';
 
 /** The five scores every scored item carries, in the order they are written. */
 export const SCORE_KEYS = ['value', 'time_criticality', 'risk_reduction', 'feasibility', 'effort'] as const;
@@ -37,10 +38,10 @@ export function loadLegacy(repo: string): { ids: string[]; errors: string[] } {
   try {
     raw = YAML.parse(readFileSync(file, 'utf8'));
   } catch (e) {
-    return { ids: [], errors: [`${LEGACY_FILE}: invalid YAML: ${(e as Error).message}`] };
+    return { ids: [], errors: [`${LEGACY_FILE}: invalid YAML: ${(e as Error).message.split('\n')[0]}`] };
   }
   const parsed = Legacy.safeParse(raw);
-  if (!parsed.success) return { ids: [], errors: parsed.error.issues.map((i) => `${LEGACY_FILE}: ${i.path.join('.') || '(root)'}: ${i.message}`) };
+  if (!parsed.success) return { ids: [], errors: parsed.error.issues.map((i) => issueLine(LEGACY_FILE, i)) };
   return { ids: parsed.data.ids, errors: [] };
 }
 

@@ -1,0 +1,22 @@
+id: OPP-0132
+title: "Verified mode: a human's veto can't be erased by deleting their comment
+  or dismissing their review"
+type: build
+pillar: governance
+status: candidate
+summary: Found in review of OPP-0049 (PR 48). In verified mode a listed login's
+  objection is a merge comment line or a changes-requested review on the head.
+  Anyone with write access can delete that comment, or dismiss that review (it
+  becomes DISMISSED and counts for nothing), and what the merge and plan checks
+  read then shows no trace of the veto. Read the issue and PR timeline events
+  (comment deleted, review dismissed) and treat a removed or dismissed objection
+  from a listed login as still standing, unless the same login later approved
+  the head. Tests use fixtures only.
+source:
+  - OPP-0049
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "In verified mode, a listed login's objection on the head (merge comment line or changes-requested review) still stops the merge after the comment is deleted or the review dismissed, until that login approves the head again"
+  - "The same holds for a plan 'no' comment that is deleted"
+  - "Timeline evidence that can't be read counts as a possible veto: the check waits and says why; tests use fixtures only"

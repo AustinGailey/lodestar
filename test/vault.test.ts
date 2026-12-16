@@ -573,12 +573,19 @@ test('coverage: every credential read from the environment outside the helper is
     ['src/privacy/privacy.ts', [/env\[NAMES_ENV\]/, /env\[NAMES_FILE_ENV\]/]],
   ]);
 
+  // Reads of an object that is not the environment, though it is named env, each with what it is instead.
+  const notEnvironment = new Map<string, RegExp[]>([
+    // A parameter holding the token its caller already read (the caller's row in src/cli.ts covers it).
+    ['src/autonomy/verified.ts', [/\benv\.token\b/]],
+  ]);
+
   const found: { file: string; name: string; line: string }[] = [];
   for (const file of files) {
     const rel = relOf(file);
     if (rel === 'src/vault/credential.ts') continue; // the helper itself
     for (const read of credentialReads(readFileSync(file, 'utf8'))) {
       if (read.name === '*' && (notCredentials.get(rel) ?? []).some((ok) => ok.test(read.line))) continue;
+      if ((notEnvironment.get(rel) ?? []).some((ok) => ok.test(read.line))) continue;
       found.push({ file: rel, ...read });
     }
   }
@@ -603,7 +610,7 @@ test('coverage: every credential read from the environment outside the helper is
     const mine = rows.filter((r) => r.file === f.file);
     assert.ok(mine.some((r) => (f.name === '*' ? /--token-env|_env`/.test(r.credential) : r.credential.includes(`\`${f.name}\``))), `${f.file}: no row names ${f.name}`);
   }
-  assert.equal(rows.length, 6, 'six today; OPP-0085 brings this to none');
+  assert.equal(rows.length, 10, 'ten today; OPP-0085 brings this to none');
 
   // The follow-up item and the decision cover every one of them, by file and by command.
   const followUp = readFileSync(join(REPO, 'matrix/opportunities/OPP-0085.yaml'), 'utf8').replace(/\s+/g, ' ');

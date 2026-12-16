@@ -25,6 +25,9 @@ import { oneLine } from '../matrix/pi.ts';
 import type { Next } from '../matrix/next.ts';
 import type { Opportunity } from '../matrix/schema.ts';
 import { humansOf } from '../warroom/settings.ts';
+import { decidingHumans } from '../autonomy/verified.ts';
+import { pickupPause, steeredHeading, steeringFor, type Steering } from '../autonomy/steer.ts';
+import { githubSlug } from '../warroom/sources.ts';
 import { loadDispatchConfig, type DispatchConfig } from './config.ts';
 import type { Launcher, LaunchRequest } from './launcher.ts';
 import { LAUNCH_EVENT, MAX_FAILED_STARTS, failedStarts, isStarting, listSlots, planDispatch, sessionPrompt, slotJson, slotPath, type DispatchInput, type DispatchPlan, type Slot } from './plan.ts';
@@ -40,6 +43,8 @@ export interface PassOptions {
   /** What each cross-repo dependency resolved to (`resolveExternal`). Absent, items with one are never launched. */
   external?: ExternalDeps;
   now?: number;
+  /** Steering by reply, read once for the pass (decision 0050). Absent: read here from this repo's settings. */
+  steering?: Steering;
 }
 
 export interface Launched {
@@ -69,10 +74,18 @@ interface Context {
   external?: ExternalDeps;
   limit?: number;
   now: number;
+  steering: Steering;
+}
+
+/** The heading the checks read: from GitHub in verified mode with a decisions issue, unknown when it can't be read. */
+function headingFor(ctx: Context, view: BusView, deciding: Set<string>): Pick<DispatchInput, 'heading' | 'headingUnknown'> {
+  const steered = steeredHeading(ctx.steering, () => currentHeading(ctx.repo, view, deciding));
+  return { heading: steered.current.heading, ...(steered.unknown ? { headingUnknown: steered.unknown } : {}) };
 }
 
 function inputFrom(ctx: Context, view: BusView): DispatchInput {
   const humans = humansOf(view);
+  const deciding = decidingHumans(ctx.repo, view);
   const held = claimsHeld(view, ctx.now);
   return {
     opps: ctx.opps,
@@ -82,10 +95,13 @@ function inputFrom(ctx: Context, view: BusView): DispatchInput {
     slots: listSlots(view),
     events: listEvents(view),
     messages: listMessages(view),
-    policy: currentPolicy(ctx.repo, view, humans),
-    heading: currentHeading(ctx.repo, view, humans).heading,
+    // Checks go by who decides (nobody on the bus in verified mode, decision 0049); staleness by who is a person.
+    policy: currentPolicy(ctx.repo, view, deciding),
+    ...headingFor(ctx, view, deciding),
     humans,
-    spend: spendStatus(ctx.repo, view, humans, ctx.now),
+    deciders: deciding,
+    spend: spendStatus(ctx.repo, view, deciding, ctx.now),
+    steer: pickupPause(ctx.steering),
     config: ctx.config,
     limit: ctx.limit,
     closed: ctx.closed,
@@ -211,6 +227,7 @@ export async function dispatchPass(repo: string, by: Agent, launcher: Launcher, 
     external: opts.external,
     limit: opts.limit,
     now: opts.now ?? Date.now(),
+    steering: opts.steering ?? (await steeringFor(repo, { token: process.env.GITHUB_TOKEN, slug: githubSlug(repo) })),
   };
   const manualFile = join(repo, 'CLAUDE.md');
   const manual = existsSync(manualFile) ? readFileSync(manualFile, 'utf8') : undefined;

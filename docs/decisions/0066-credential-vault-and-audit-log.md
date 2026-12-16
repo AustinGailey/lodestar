@@ -50,11 +50,14 @@ and tells it after. The channel and posting adapters read tokens straight from t
   manifest or the adapter's code (`docs/vault.md` has the table).
 - **Adapters take credentials through one helper.** `credential(ctx, ...)` in
   `src/vault/credential.ts` serves the channel adapters, the posting adapters and the docs
-  connectors (`notion:read`, `confluence:read`). Six calls that use a version-control token still read the
+  connectors (`notion:read`, `confluence:read`). Ten calls that use a version-control token still read the
   environment directly, with no grant and no row: `review gate-all`, `branches prune` and
   `issues sync` (`src/cli.ts`), the dashboard's merge action (`src/warroom/commands.ts`), the
-  dashboard's pull request list (`src/warroom/sources.ts`) and `discover vcs`
-  (`src/discovery/cli.ts`). The first four write. OPP-0085 routes all six through the helper;
+  dashboard's pull request list (`src/warroom/sources.ts`), `discover vcs`
+  (`src/discovery/cli.ts`), `steer pull`, verified-mode evidence (`autonomy check`) and steering
+  by reply (`steer`) in `src/cli.ts`, and the dispatch sweep's steering read
+  (`src/dispatch/dispatch.ts`). The first four and `steer pull` write. OPP-0085 routes all ten
+  through the helper;
   `docs/vault.md` lists them and a test fails when a credential read outside the helper is not in
   that list. The helper holds the one guard that
   refuses the vault key's variable name, in any letter case, and any name with a control

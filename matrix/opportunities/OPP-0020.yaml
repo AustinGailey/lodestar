@@ -10,7 +10,7 @@ source:
   - notes/p37-discovery
 scores:
   value: 8
-  time_criticality: 5
+  time_criticality: 3
   risk_reduction: 5
   feasibility: 4
   effort: 8
@@ -23,6 +23,13 @@ acceptance:
   - inventories a sandbox account read-only
   - maps resources to Terraform state where present
 rationale:
+  time_criticality: "Work on it cannot start this milestone: the human's
+    2026-10-03 decision puts all infrastructure work behind a robust project
+    plan, and the chain OPP-0029, OPP-0030, OPP-0019 is still unbuilt, the
+    first two unscored; the Existing Systems report waits on it, so 3 and not
+    2. The human approved 3 in the project chat on 2026-12-15. Confidence medium. Evidence:
+    docs/decisions/0004-vcs-connector-oracle-and-infrastructure.md, OPP-0029,
+    OPP-0030, OPP-0019, OPP-0022."
   value: "The second Discovery feed after version control and the one that
     reads what the company actually runs; the Existing Systems report waits on
     it; 8 like the version-control connector. Confidence high. Evidence:

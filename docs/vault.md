@@ -132,7 +132,7 @@ Through the helper, so granted and recorded when `LODESTAR_VAULT_DIR` is set:
 | `CONFLUENCE_SITE`, `CONFLUENCE_EMAIL` and `CONFLUENCE_API_TOKEN`, or the variables `--site-env`, `--email-env` and `--token-env` name | `docs import --source confluence` | Reads; three rows (one per variable) per request sent, under the grant `confluence:read` |
 
 **Not through the helper yet: no grant is checked and no row is written, with or without a vault.**
-These six read the environment directly. Four of them write.
+These ten read the environment directly. Five of them write.
 
 <!-- unaudited-credential-reads:start (test/vault.test.ts holds this table equal to what src does) -->
 | Credential | Command | Where | What it does with it |
@@ -142,10 +142,14 @@ These six read the environment directly. Four of them write.
 | `GITHUB_TOKEN` | `issues sync` | `src/cli.ts` | **Writes**: creates, updates and closes issues (`--dry-run` only reads) |
 | `GITHUB_TOKEN` | The dashboard's merge action | `src/warroom/commands.ts` | **Writes**: merges a pull request and deletes its branch |
 | `GITHUB_TOKEN` | The dashboard's pull request list | `src/warroom/sources.ts` | Reads: lists the open pull requests |
+| `GITHUB_TOKEN` | `steer pull` | `src/cli.ts` | **Writes**: posts an answer comment on the decisions issue |
+| `GITHUB_TOKEN` | Verified-mode evidence (`autonomy check`, `autonomy`) | `src/cli.ts` | Reads: the listed logins' reviews and decision comments |
+| `GITHUB_TOKEN` | Steering by reply (`steer`, and the pickup, heading and publish checks) | `src/cli.ts` | Reads: the decisions issue's comments |
+| `GITHUB_TOKEN` | The dispatch sweep's steering read | `src/dispatch/dispatch.ts` | Reads: the decisions issue's comments |
 | `GITHUB_TOKEN`, or the variable `--token-env` names | `discover vcs` | `src/discovery/cli.ts` | Reads: an organisation's repositories and their files |
 <!-- unaudited-credential-reads:end -->
 
-OPP-0085 routes all six through the helper. Until then "every connector call is recorded" is true
+OPP-0085 routes all ten through the helper. Until then "every connector call is recorded" is true
 of the first table only. A test scans `src` for credential reads from the environment outside the
 helper and fails when one is missing from the second table, or when a row there no longer matches
 the code, so a new unaudited read cannot appear without being listed.
@@ -217,5 +221,5 @@ that holds the imported documents.
 ## Not built here
 
 Hosted secret managers, key rotation and an OS keychain provider (OPP-0081), OAuth refresh flows,
-real connectors, posting the head to the bus (OPP-0080), and routing the six unaudited calls
+real connectors, posting the head to the bus (OPP-0080), and routing the ten unaudited calls
 above through the helper (OPP-0085).
