@@ -2,7 +2,7 @@ id: OPP-0141
 title: Planner and config-reader errors print file text on one safe line
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: "Loader errors from item, sprint and PI files now print through
   safeLine in every command (OPP-0113, OPP-0125). Other error lists still join
   raw text: the 'would be invalid' planner checks (sprint.ts:150, pi.ts:438 and
@@ -17,3 +17,28 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 4
+  feasibility: 9
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "Finishes the one-safe-line rule OPP-0113 and OPP-0125 started, so no
+    command prints a config or planner error with file text raw. Confidence
+    high. Evidence: OPP-0113, src/untrusted.ts."
+  time_criticality: "Named as the remainder in OPP-0113's actuals; the helpers
+    have just landed, so the pattern is fresh, but nothing waits on it.
+    Confidence high. Evidence: OPP-0113."
+  risk_reduction: "Planner checks (sprint.ts, pi.ts), the proposal check in score,
+    and the heading, autonomy, spend, channels and manifest readers still join
+    zod and YAML text raw into terminal output. Confidence medium. Evidence:
+    src/matrix/sprint.ts, src/matrix/pi.ts, src/cli.ts."
+  feasibility: "issueLine, yamlErrorText and errorLines exist in src/untrusted.ts
+    and the loaders already use them; each site is a mechanical swap. Confidence
+    high. Evidence: src/untrusted.ts, src/matrix/sprint.ts, src/matrix/pi.ts."
+  effort: "Many small sites across about eight readers and three planner checks,
+    each with its own hostile-key test; the breadth, not any one fix, is the
+    cost. Confidence medium. Evidence: src/cli.ts, src/bus/spend.ts,
+    src/runtime/manifest.ts, OPP-0113."
