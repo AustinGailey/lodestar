@@ -48,7 +48,7 @@ scores:
 actuals:
   effort: 3
   completed_at: 2026-12-15
-  pr: PRNUM
+  pr: https://github.com/AustinGailey/lodestar/pull/70
   notes: "scripts/test.mjs runs the suite with TMPDIR/TMP/TEMP pointed at one
     lodestar-test-run-* folder and removes only that folder; the 60+ direct
     mkdtemp calls needed no edits. The leftover check found one fixed /tmp
