@@ -33,7 +33,7 @@ import { nextReady, pickVerdict } from './matrix/next.ts';
 import { buildDashboard, type DashboardInputs, type Privacy } from './dashboard/model.ts';
 import { renderDashboard } from './dashboard/render.ts';
 import { HistoryError, SPRINT_DIR, SPRINT_ID, buildBurndown, checkSprints, loadSprints, nextSprintId, planAcceptance, planDraft, readHistory, renderBurndown } from './matrix/sprint.ts';
-import { nameText, safeLine } from './untrusted.ts';
+import { errorLines, nameText, safeLine } from './untrusted.ts';
 import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, matrixOnMain, statusOnMain } from './matrix/durable.ts';
@@ -266,7 +266,7 @@ function table(rows: string[][]): string {
 
 function matrixOrDie(repo: string) {
   const { opportunities, errors } = loadMatrix(repo);
-  if (errors.length) fail(`matrix is invalid (run \`lodestar validate\`):\n  ${errors.join('\n  ')}`);
+  if (errors.length) fail(`matrix is invalid (run \`lodestar validate\`):\n  ${errorLines(errors)}`);
   return opportunities;
 }
 
@@ -1087,7 +1087,7 @@ async function main(argv: string[]) {
         const opps = matrixOrDie(repo);
         const dir = join(repo, PI_DIR);
         const existing = loadPis(repo);
-        if (existing.errors.length) fail(`a PI file is invalid (run \`lodestar validate\`):\n  ${existing.errors.join('\n  ')}`);
+        if (existing.errors.length) fail(`a PI file is invalid (run \`lodestar validate\`):\n  ${errorLines(existing.errors)}`);
         const id = nextPiId(existsSync(dir) ? readdirSync(dir) : []);
         const proposal = buildProposal(opps, { id, date, weeks, velocityWeeks });
         const text = renderProposal(proposal);
@@ -1130,7 +1130,7 @@ async function main(argv: string[]) {
         const loaded = loadPis(repo);
         const opps = matrixOrDie(repo);
         const problems = [...loaded.errors, ...checkPis(loaded.pis, opps.map((o) => o.id))];
-        if (problems.length) fail(`a PI file is invalid (run \`lodestar validate\`); nothing was written:\n  ${problems.join('\n  ')}`);
+        if (problems.length) fail(`a PI file is invalid (run \`lodestar validate\`); nothing was written:\n  ${errorLines(problems)}`);
         const note = oneLine(flags.note ?? '');
         // The note goes into a tracked, public file.
         let matcher: RegExp | null;
@@ -1192,7 +1192,7 @@ async function main(argv: string[]) {
       const sprintsOrDie = (opps: Opportunity[]) => {
         const loaded = loadSprints(repo);
         const problems = [...loaded.errors, ...checkSprints(loaded.sprints, opps.map((o) => o.id))];
-        if (problems.length) fail(`a sprint file is invalid (run \`lodestar validate\`); nothing was written:\n  ${problems.join('\n  ')}`);
+        if (problems.length) fail(`a sprint file is invalid (run \`lodestar validate\`); nothing was written:\n  ${errorLines(problems)}`);
         return loaded.sprints;
       };
       if (sub === 'draft') {
@@ -1247,7 +1247,7 @@ async function main(argv: string[]) {
         if (positionals[1] !== undefined && !SPRINT_ID.test(positionals[1])) fail('a sprint id looks like SPRINT-01');
         const asOf = dayFlag();
         const loaded = loadSprints(repo);
-        if (loaded.errors.length) fail(`a sprint file is invalid (run \`lodestar validate\`):\n  ${loaded.errors.join('\n  ')}`);
+        if (loaded.errors.length) fail(`a sprint file is invalid (run \`lodestar validate\`):\n  ${errorLines(loaded.errors)}`);
         if (!loaded.sprints.length) fail(`there is no sprint file in ${SPRINT_DIR}/ on this checkout (\`lodestar sprint draft\`)`);
         const number = (s: { sprint: { id: string } }) => Number(s.sprint.id.slice('SPRINT-'.length));
         const found = positionals[1] === undefined ? [...loaded.sprints].sort((a, b) => number(b) - number(a))[0] : loaded.sprints.find((s) => s.sprint.id === positionals[1]);
@@ -1400,7 +1400,7 @@ async function main(argv: string[]) {
       if (!tokens(`${title} ${flags.summary ?? ''}`).length) usage('the title has no words to compare (only common words or single letters): say the idea in a few plain words');
       const { opportunities, errors } = loadMatrix(repo);
       // An unreadable item cannot be compared, and "no match" from a partial matrix would be a false all-clear.
-      if (errors.length) usage(`matrix is invalid (run \`lodestar validate\`):\n  ${errors.join('\n  ')}`);
+      if (errors.length) usage(`matrix is invalid (run \`lodestar validate\`):\n  ${errorLines(errors)}`);
       const result = findSimilar({ title, summary: flags.summary }, opportunities, { threshold, limit });
       process.stdout.write(flags.json ? JSON.stringify(result, null, 2) + '\n' : renderSimilar(result));
       if (result.matches.length) process.exitCode = 1;

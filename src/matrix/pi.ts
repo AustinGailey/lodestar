@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { EFFORT_POINTS, OPP_ID, Opportunity, PILLARS, day } from './schema.ts';
 import { FEASIBILITY_FLOOR, rank, toilFactor } from './score.ts';
 import { DEFAULT_WEEKS, MIN_SAMPLES, buildVelocity, calibrate } from './velocity.ts';
-import { issueLine, nameText } from '../untrusted.ts';
+import { issueLine, nameText, yamlErrorText } from '../untrusted.ts';
 
 export const PI_DIR = join('matrix', 'pis');
 /** `PI-01` to `PI-99`, then `PI-100` on: one spelling per number, so a number is never taken twice. */
@@ -313,7 +313,7 @@ export function loadPis(repo: string): { pis: LoadedPi[]; errors: string[] } {
     try {
       raw = YAML.parse(readFileSync(join(dir, file), 'utf8'));
     } catch (e) {
-      errors.push(`${where}: invalid YAML: ${(e as Error).message.split('\n')[0]}`);
+      errors.push(`${where}: invalid YAML: ${yamlErrorText(e)}`);
       continue;
     }
     const parsed = Pi.safeParse(raw);

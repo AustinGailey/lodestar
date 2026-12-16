@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { transact, type Change } from '../src/bus/bus.ts';
 import { identityOf } from '../src/bus/agents.ts';
-import { hidden, issueLine, nameText, pathText, quoted, safeLine } from '../src/untrusted.ts';
+import { errorLines, hidden, issueLine, nameText, pathText, quoted, safeLine, yamlErrorText } from '../src/untrusted.ts';
 import { OPP_YAML, makeRemote } from './helpers.ts';
 
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
@@ -108,6 +108,57 @@ test('validate: hostile keys and values in sprint, PI and milestone files are pr
   assert.ok(out.includes('matrix/pis/PI-01.yaml: (root): unknown key "ev\\u001b[31m'), out);
   assert.ok(out.includes('lodestar.yaml: milestones."ev\\u001b[31m'), out);
   assert.ok(out.includes('"2027-13-45\\u001b[31m\\u202e"'), out);
+});
+
+test('yamlErrorText: the first line only, hidden characters escaped, bounded; errorLines guards each line', () => {
+  assert.equal(yamlErrorText(new Error(`Unresolved alias: ${RLO}anc${ESC}[31m\n1 | a: *x\n  ^`)), 'Unresolved alias: \\u202eanc\\u001b[31m');
+  assert.ok(yamlErrorText(new Error(LONG)).endsWith('(cut, 5000 characters)'));
+  assert.equal(errorLines(['a: ok', `b${ESC}\nc`]), 'a: ok\n  b\\u001b\\nc');
+});
+
+/** A YAML error whose first line carries the file's own text: an alias name with an override and an escape. */
+const BAD_ALIAS = `a: *${RLO}anc${ESC}x\u0007\n`;
+
+test('validate: a YAML error in an item, sprint or PI file is one safe line, and validate still fails', () => {
+  const { clones: [repo] } = makeRemote(1);
+  for (const sub of ['sprints', 'pis']) mkdirSync(join(repo!, 'matrix', sub));
+  writeFileSync(join(repo!, 'matrix', 'opportunities', 'OPP-0002.yaml'), BAD_ALIAS);
+  writeFileSync(join(repo!, 'matrix', 'sprints', 'SPRINT-01.yaml'), BAD_ALIAS);
+  writeFileSync(join(repo!, 'matrix', 'pis', 'PI-01.yaml'), `id: [unclosed\n  ${ESC}[2J\n`);
+  const r = run(repo!, 'validate');
+  assert.equal(r.status, 1);
+  const out = r.stdout + r.stderr;
+  assertSafe(out);
+  assert.ok(out.includes('OPP-0002.yaml: invalid YAML: Unresolved alias'), out);
+  assert.ok(out.includes('matrix/sprints/SPRINT-01.yaml: invalid YAML: '), out);
+  assert.ok(out.includes('\\u202eanc\\u001bx\\u0007'), out);
+  assert.ok(out.includes('matrix/pis/PI-01.yaml: invalid YAML: '), out);
+  assert.equal(out.split('\n').filter((l) => l.includes('invalid YAML')).length, 3, out);
+});
+
+test('sprint burndown, pi propose, rank and similar print loader errors as safe lines and still fail', () => {
+  const { clones: [repo] } = makeRemote(1);
+  for (const sub of ['sprints', 'pis']) mkdirSync(join(repo!, 'matrix', sub));
+  writeFileSync(join(repo!, 'matrix', 'sprints', 'SPRINT-01.yaml'), `${JSON.stringify(HOSTILE)}: 1\n`);
+  writeFileSync(join(repo!, 'matrix', 'pis', 'PI-01.yaml'), BAD_ALIAS);
+  const burndown = run(repo!, 'sprint', 'burndown');
+  assert.equal(burndown.status, 1);
+  assertSafe(burndown.stdout + burndown.stderr);
+  assert.ok(burndown.stderr.includes('matrix/sprints/SPRINT-01.yaml: (root): unknown key "ev\\u001b[31m'), burndown.stderr);
+  const propose = run(repo!, 'pi', 'propose', '--weeks', '2', '--dry-run');
+  assert.equal(propose.status, 1);
+  assertSafe(propose.stdout + propose.stderr);
+  assert.ok(propose.stderr.includes('matrix/pis/PI-01.yaml: invalid YAML: Unresolved alias'), propose.stderr);
+  // An item file with a hostile key and a YAML error stops the commands that need the matrix.
+  writeFileSync(join(repo!, 'matrix', 'opportunities', 'OPP-0001.yaml'), `${OPP_YAML}${JSON.stringify(HOSTILE)}: 1\n`);
+  writeFileSync(join(repo!, 'matrix', 'opportunities', 'OPP-0002.yaml'), BAD_ALIAS);
+  for (const args of [['rank'], ['similar', '--title', 'a fresh idea about widgets']]) {
+    const r = run(repo!, ...args);
+    assert.notEqual(r.status, 0, args.join(' '));
+    assertSafe(r.stdout + r.stderr);
+    assert.ok(r.stderr.includes('OPP-0001.yaml: (root): unknown key "ev\\u001b[31m'), r.stderr);
+    assert.ok(r.stderr.includes('OPP-0002.yaml: invalid YAML: Unresolved alias'), r.stderr);
+  }
 });
 
 test('validate --bus: a malformed record under a hostile name and with hostile content is printed safely', () => {
