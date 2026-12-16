@@ -101,6 +101,29 @@ test('RoleSet: has() is exact for known ids and refuses for an unknown one; ever
   assert.deepEqual([...humansOf(null)], ['human'], 'no bus: unchanged');
 });
 
+test('RoleSet.unknown is a copy: changing it, or its file lists, lifts no refusal', () => {
+  const view = new MemView({ ...base(), 'agents/builder-x.json': unknownRole('builder-x') });
+  for (const set of [humansOf(view), reviewersOf(view)]) {
+    const first = set.unknown;
+    assert.notEqual(set.unknown, first, 'a new Map on every read');
+    assert.deepEqual([...first], [['builder-x', ['agents/builder-x.json']]]);
+    const paths = first.get('builder-x')!;
+    assert.ok(Object.isFrozen(paths), 'each file list is frozen');
+    assert.throws(() => (paths as string[]).push('agents/other.json'));
+    (first as Map<string, readonly string[]>).clear();
+    assert.throws(() => set.has('builder-x'), isUnknown('agents/builder-x.json'), 'has still refuses');
+    assert.throws(() => set.size, isUnknown('agents/builder-x.json'), 'size still refuses');
+    assert.deepEqual([...set.unknown.keys()], ['builder-x']);
+    assert.deepEqual(set.unknown.get('builder-x'), ['agents/builder-x.json'], 'the files are unchanged');
+  }
+  // The Map given to RoleSet.of is copied too, file lists included.
+  const given = new Map([['x', ['agents/x.json']]]);
+  const set = RoleSet.of(['hank'], given);
+  given.get('x')!.length = 0;
+  given.clear();
+  assert.throws(() => set.has('x'), isUnknown('agents/x.json'));
+});
+
 test('which records narrow: only a parsed record with a string id under agents/<name>.json whose role alone is unreadable', () => {
   // The role is all that is wrong: that id (and its file name's id) is unknown, nothing else.
   const narrow: Record<string, [string, string, string[]]> = {
