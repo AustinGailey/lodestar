@@ -249,6 +249,8 @@ export function buildReport(
   // other than the author or the claim holder count, and any request-changes blocks.
   const holder = new Map(input.claims.map((c) => [c.opp, c.agent]));
   const openPrs = input.prs.map((p) => {
+    // gateOf keeps such a PR pending; no item and no bus path is shown (decision 0021).
+    if (!p.request) return { pr: p.pr, state: 'waiting for review (review request unreadable)' };
     const authors = [p.request.author, ...(p.request.opp && holder.get(p.request.opp) ? [holder.get(p.request.opp)!] : [])];
     // As `review status` decides (gateOf): an unreadable review record keeps an approval pending.
     // Only a count is shown, never a path (decision 0021: nothing about where a project lives).

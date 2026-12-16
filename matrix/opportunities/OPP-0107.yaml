@@ -2,7 +2,7 @@ id: OPP-0107
 title: Observatory and report show a PR whose review request is unreadable
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: >-
   When a PR's reviews/pr-N/request.json cannot be read, readPrs in
   src/warroom/sources.ts skips the PR (with a "malformed; skipped" warning), so
@@ -14,7 +14,17 @@ source:
   - OPP-0094
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - A PR whose reviews/pr-N/request.json cannot be read appears in the
+    Observatory's review gate as waiting, labelled "review request unreadable",
+    with gateOf's description, and with no action that writes to the bus (no
+    Squash-merge, no Send a reviewer).
+  - It appears in the report's Open PRs as "waiting for review (review request
+    unreadable)", with no item and no bus path (decision 0021).
+  - A PR with no request.json at all is still not shown.
+  - The pending wording is shared with `review status` through one helper
+    (unreadableRequestGate), byte-for-byte, and gateOf's branch order is
+    unchanged. `npm run check` passes.
 scores:
   value: 3
   time_criticality: 1
@@ -38,3 +48,12 @@ rationale:
   effort: "An optional request in PrState, a label and entry without one in the
     model and report, tests in both; OPP-0094 in the same code ran near this
     size. Confidence medium. Evidence: src/warroom/sources.ts, OPP-0094."
+actuals:
+  effort: 3
+  completed_at: 2026-12-15
+  notes: >-
+    PrState carries pr and an optional request; readPrs keeps a PR whose
+    request.json is unreadable (warning "shown as pending"). The Observatory
+    entry has no actions, and the ledger leaves out reviews of such a PR (no
+    known author). Without GITHUB_TOKEN such a PR shows even once closed, until
+    a human repairs or removes the record.

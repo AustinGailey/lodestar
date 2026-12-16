@@ -7,7 +7,7 @@ import { THEATERS, theaterOf, type Theater } from '../matrix/schema.ts';
 import { rank } from '../matrix/score.ts';
 import { DAY_MS, daysUntil, describeDays, dueItems, undatedHumanLed } from '../matrix/due.ts';
 import { CLAIM_TTL_HOURS } from '../bus/claims.ts';
-import { evaluate, withUnreadable } from '../review/review.ts';
+import { evaluate, unreadableRequestGate, withUnreadable } from '../review/review.ts';
 import type { Message } from '../bus/messages.ts';
 import type { Agent } from '../bus/agents.ts';
 import { kindOf, type QueuedPost } from '../bus/posts.ts';
@@ -176,7 +176,7 @@ export function buildSnapshot(input: WarInput): Snapshot {
   const stale = (heartbeatAt: string) => now - Date.parse(heartbeatAt) > CLAIM_TTL_HOURS * HOUR;
 
   const cats = categorize(input.project ?? {}, input.opportunities);
-  const inReview = new Set(input.prs.map((p) => p.request.opp).filter(Boolean));
+  const inReview = new Set(input.prs.map((p) => p.request?.opp).filter(Boolean));
   const stageOf = (status: string, id: string) =>
     status === 'rejected' ? -1 : status === 'done' ? 5 : status === 'in-progress' ? (inReview.has(id) ? 4 : 3) : status === 'selected' ? 2 : status === 'scored' ? 1 : 0;
   const items: ItemPin[] = input.opportunities.map((o) => {
@@ -272,6 +272,12 @@ export function buildSnapshot(input: WarInput): Snapshot {
     }));
 
   const reviewEntries: GateEntry[] = input.prs.map((p) => {
+    if (!p.request) {
+      // The request cannot be read (gateOf: pending until a human repairs it). No author, branch or
+      // item to show, and no action: merge would be refused and there is no item to send a reviewer to.
+      const gate = unreadableRequestGate(p.pr);
+      return { ref: `pr-${p.pr}`, label: `PR #${p.pr} · review request unreadable`, detail: gate.description, theater: 'platform' as const, opp: null, since: null, state: 'waiting' as const, actions: [] };
+    }
     const authors = p.request.opp ? [p.request.author, ...(claimByOpp.get(p.request.opp)?.agent ? [claimByOpp.get(p.request.opp)!.agent] : [])] : [p.request.author];
     // As `review status` decides (gateOf): an unreadable review record keeps an approval pending.
     const gate = p.head ? withUnreadable(evaluate(p.request, p.reviews, p.head, authors), p.request.pr, p.unreadable ?? []) : { state: 'pending' as const, description: 'PR head unknown (is it still open?)' };
@@ -525,20 +531,23 @@ export function buildSnapshot(input: WarInput): Snapshot {
       title: `${p.state} · ${p.channel}`,
       body: p.body,
     })),
-    ...input.prs.flatMap((p) =>
-      p.reviews.map((r) => ({
-        id: `review-${p.request.pr}-${r.at}-${r.reviewer}`,
+    // A PR whose request is unreadable has no known author to address its reviews to: left out.
+    ...input.prs.flatMap((p) => {
+      const q = p.request;
+      if (!q) return [];
+      return p.reviews.map((r) => ({
+        id: `review-${q.pr}-${r.at}-${r.reviewer}`,
         type: 'review' as const,
         at: r.at,
         from: r.reviewer,
-        to: [p.request.author],
+        to: [q.author],
         kind: r.verdict,
-        theater: theaterOfOpp(p.request.opp),
-        opp: p.request.opp ?? null,
-        title: `PR #${p.request.pr} @ ${r.sha.slice(0, 7)}: ${r.verdict}`,
+        theater: theaterOfOpp(q.opp),
+        opp: q.opp ?? null,
+        title: `PR #${q.pr} @ ${r.sha.slice(0, 7)}: ${r.verdict}`,
         body: r.body,
-      })),
-    ),
+      }));
+    }),
   ].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
 
   // ── theaters ─────────────────────────────────────────────────────────────

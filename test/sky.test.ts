@@ -58,7 +58,7 @@ test('model: each category is a planet with its items, stages and weather', () =
         { opp: 'OPP-0001', agent: 'builder-a', branch: 'b', claimedAt: hoursAgo(3), heartbeatAt: hoursAgo(0.2) },
         { opp: 'OPP-0004', agent: 'builder-a', branch: 'b', claimedAt: hoursAgo(3), heartbeatAt: hoursAgo(0.2) },
       ],
-      prs: [{ request: { pr: 7, author: 'builder-a', branch: 'b', opp: 'OPP-0004', at: hoursAgo(1) }, reviews: [], head: 'a'.repeat(40) }],
+      prs: [{ pr: 7, request: { pr: 7, author: 'builder-a', branch: 'b', opp: 'OPP-0004', at: hoursAgo(1) }, reviews: [], head: 'a'.repeat(40) }],
     }),
   );
   assert.deepEqual(s.items.map((i) => [i.id, i.category, i.stage]), [['OPP-0001', 'product', 3], ['OPP-0002', 'product', 5], ['OPP-0003', 'business', 0], ['OPP-0004', 'product', 4]]);

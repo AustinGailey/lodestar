@@ -84,15 +84,14 @@ async function readPrs(repo: string, view: BusView, doneOpps: Set<string>, warni
     try {
       const bad: Skipped[] = [];
       const request = readRequest(view, pr, bad);
-      if (!request) {
-        if (bad.length) warnings.push(`review records for PR #${pr} are malformed; skipped`);
-        continue;
-      }
-      if (open ? !open.has(pr) : request.opp && doneOpps.has(request.opp)) continue;
+      if (!request && !bad.some((b) => b.path.endsWith('/request.json'))) continue; // no request at all: not shown
+      // Without a token and without a readable request there is no item to test, so the PR is shown (fail visible).
+      if (open ? !open.has(pr) : request?.opp && doneOpps.has(request.opp)) continue;
       const reviews = listReviews(view, pr, bad);
-      if (bad.length) warnings.push(`review records for PR #${pr} are malformed; skipped`);
+      if (!request) warnings.push(`review request for PR #${pr} is unreadable; shown as pending`);
+      else if (bad.length) warnings.push(`review records for PR #${pr} are malformed; skipped`);
       const unreadable = bad.filter((b) => !b.path.endsWith('/request.json')).map((b) => b.path);
-      out.push({ request, reviews, head: heads.get(pr) ?? null, ...(unreadable.length ? { unreadable } : {}) });
+      out.push({ pr, ...(request ? { request } : {}), reviews, head: heads.get(pr) ?? null, ...(unreadable.length ? { unreadable } : {}) });
     } catch {
       warnings.push(`review records for PR #${pr} are malformed; skipped`);
     }
