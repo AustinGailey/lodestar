@@ -111,7 +111,9 @@ its row with an old `last_seen_at`.
   redirects. A test hands it a recording transport and asserts that every request, on every path
   including the failures, is a `GET` without a body.
 - The token comes from the environment. It is sent as a header and is not written to the database,
-  the output or an error. Errors never repeat what the tool or the database answered.
+  the output or an error. Errors never repeat what the tool or the database answered. The read is
+  not yet granted or recorded by the credential vault ([vault.md](vault.md) lists it as unaudited;
+  OPP-0085 routes it), and `--token-env` cannot name the vault key.
 - Tests use a synthetic fixture through an injected transport: no network, no token, no real
   organisation. Keep it that way, and keep made-up names in fixtures (`docs/privacy.md`).
 

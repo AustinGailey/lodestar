@@ -98,10 +98,11 @@ so **the lock never expires** and no run sends that post again, however old the 
 minutes the wording changes, and nothing else:
 
 ```
-blocked   <id> to <channel>: held: a run by <agent> took this post at <time> and recorded no result. Check the channel, then record it with `lodestar posts published <id>`, or reject it and queue it again
+blocked   <id> to <channel>: held: a run by "<agent>" took this post at <time> and recorded no result. Check the channel, then record it with `lodestar posts published <id>`, or reject it and queue it again
 ```
 
-`posts due` and `posts list` show the same on the post's line. Two more places point at it
+The holder is quoted, so a name an agent wrote cannot read as part of the sentence. `posts due`
+and `posts list` show the same note on a line of its own (`HELD: ...`) under the post's line. Two more places point at it
 ([decision 0045](decisions/0045-held-post-signals.md)); both only report, and neither frees the
 lock, writes to the post or sends anything:
 

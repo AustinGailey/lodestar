@@ -1,0 +1,22 @@
+id: OPP-0142
+title: "Steering: prove a GitHub post hold is enforced while GitHub is unreadable"
+type: build
+pillar: governance
+status: candidate
+summary: "steeredPublish (src/autonomy/steer.ts) falls back to base() when the
+  steering read of the decisions issue is missing (no token, GitHub down, or a
+  repository mismatch under humans.repository), so a `post ID: hold` on GitHub
+  is not read then. base() there is the verified publish verdict, which refuses
+  any held post in verified mode, so this likely fails closed already; no test
+  proves it. Found while building OPP-0136; see the reviewer note on its plan."
+source:
+  - OPP-0136
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "A fixture test proves steeredPublish refuses a post inside its hold window
+    when the steering read is missing, with verified mode on and the real
+    verified publish verdict as base()"
+  - "If the test shows a held post can publish while the read is missing, fix
+    it to fail closed (decision 0050) and say why in the refusal"
+  - "Tested with fixtures only, no live GitHub calls"

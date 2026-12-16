@@ -3,7 +3,7 @@ title: "Verified mode: a human's veto can't be erased by deleting their comment
   or dismissing their review"
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: Found in review of OPP-0049 (PR 48). In verified mode a listed login's
   objection is a merge comment line or a changes-requested review on the head.
   Anyone with write access can delete that comment, or dismiss that review (it
@@ -17,6 +17,36 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance:
-  - "In verified mode, a listed login's objection on the head (merge comment line or changes-requested review) still stops the merge after the comment is deleted or the review dismissed, until that login approves the head again"
+  - "In verified mode, a listed login's objection on the head (merge comment
+    line or changes-requested review) still stops the merge after the comment is
+    deleted or the review dismissed, until that login approves the head again"
   - "The same holds for a plan 'no' comment that is deleted"
-  - "Timeline evidence that can't be read counts as a possible veto: the check waits and says why; tests use fixtures only"
+  - "Timeline evidence that can't be read counts as a possible veto: the check
+    waits and says why; tests use fixtures only"
+scores:
+  value: 5
+  time_criticality: 2
+  risk_reduction: 6
+  feasibility: 6
+  effort: 5
+rationale:
+  value: "A listed login's veto is the human's last word in verified mode; anyone
+    with write access, including an agent account, can delete the comment or
+    dismiss the review and the merge check stops seeing it. Confidence high.
+    Evidence: src/autonomy/verified.ts."
+  time_criticality: "Verified mode is off here and no incident is recorded; found
+    in review of PR 48. Confidence medium. Evidence: OPP-0049, lodestar.yaml."
+  risk_reduction: "mergeHumans counts only APPROVED and CHANGES_REQUESTED reviews
+    and existing comments, so a dismissed review or deleted comment erases the
+    objection; this closes that erase path. Confidence high. Evidence:
+    src/autonomy/verified.ts."
+  feasibility: "Dismissed reviews are already in the reviews list with state
+    DISMISSED and can be read as objections; deleted comments need the issue
+    timeline, whose deletion event names the author but not the text, so a
+    deleted listed-login comment may have to count as a possible veto, which
+    needs a careful rule to avoid blocking forever. Confidence medium. Evidence:
+    src/autonomy/verified.ts, src/github.ts."
+  effort: "A timeline fetch through the Fetcher, rules for dismissed and deleted
+    objections in mergeHumans and planDecisions, fail-closed handling, fixtures.
+    Confidence medium. Evidence: src/autonomy/verified.ts,
+    src/autonomy/steer.ts."

@@ -1,0 +1,16 @@
+id: OPP-0131
+title: release --force of a malformed claim needs a human
+type: build
+pillar: security-stability
+status: candidate
+summary: From OPP-0104 (decision 0052). release --force of a malformed claim
+  (src/bus/claims.ts release, the MalformedRecord path) removes it for any
+  agent, though its holder cannot be read and may be a person. Decision 0047
+  already lets only a registered human clear one via assign or recall; make
+  release --force of a malformed claim need a registered human too, and say so
+  in the refusal.
+source:
+  - OPP-0104
+depends_on: []
+agent_mode: agent+review
+acceptance: []

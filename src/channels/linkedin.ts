@@ -32,6 +32,7 @@
  *   401, 403 and 429 are assumed.
  * - `publishedAt` and `createdAt` are epoch milliseconds in the sample; their schema text was not read.
  */
+import { credential } from '../vault/credential.ts';
 import type { AdapterConfig, ChannelAdapter, ChannelReading } from './types.ts';
 
 /** The only origin this adapter talks to. */
@@ -96,7 +97,7 @@ export function linkedinAdapter(config: AdapterConfig, deps: { fetch?: typeof fe
       const urn = encodeURIComponent(organizationUrn(config.organization)!);
       const version = versionOf(config.version)!;
       const name = config.token_env!;
-      const token = ((Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined) ?? '').trim();
+      const token = ((await credential(ctx, { connector: 'linkedin', scope: 'read', name })) ?? '').trim();
       if (!token) throw new Error(`environment variable ${name} is not set; a human sets it where \`lodestar channels check\` runs`);
       if (!/^[\x21-\x7e]+$/.test(token)) throw new Error(`the value of ${name} does not look like a LinkedIn access token; create a new one and set ${name} again`);
       const doFetch = deps.fetch ?? fetch;

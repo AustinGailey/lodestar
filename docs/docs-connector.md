@@ -39,6 +39,13 @@ given with `--token-env`. The token is read from the environment each time a req
 is never written to a config file, the database, the bus or any output. An agent does not create
 the account, the integration or the token.
 
+The read goes through the credential helper (`docs/vault.md`). With `LODESTAR_VAULT_DIR` set, the
+agent running the import needs the grant `notion:read`, the token may be kept in the vault
+(connector `notion`, scope `read`, named like the variable), and each request is a row in the audit
+log; a vault that cannot be opened stops the import instead of falling back to the environment.
+Without `LODESTAR_VAULT_DIR` the environment is read and nothing is recorded. The vault key's own
+variable is refused as a token name.
+
 `--token-env` takes the **name** of the variable: upper-case letters, digits and underscores.
 Anything else is refused before a request is sent, with a fixed line. No error or output repeats
 what was passed to `--token-env`, or to any other option: a token pasted where the name belongs
@@ -204,6 +211,13 @@ and `--token-env`. They are read each time a request is sent and sent as HTTP Ba
 authentication. None of them is written to a config file, the database, the bus or any output, and
 there is no `lodestar.yaml` key for them: a site host can name a company, and this repo is public.
 An agent does not create the account or the token.
+
+The three are read through the credential helper (`docs/vault.md`), as the Notion token is. With
+`LODESTAR_VAULT_DIR` set, the agent running the import needs the grant `confluence:read`, each of
+the three may be kept in the vault (connector `confluence`, scope `read`, named like the variable),
+and each read is a row in the audit log; a vault that cannot be opened stops the import instead of
+falling back to the environment. Without `LODESTAR_VAULT_DIR` the environment is read and nothing
+is recorded. The vault key's own variable is refused as any of the three names.
 
 The `--*-env` options take only **names** (upper-case letters, digits and underscores). `--space`
 takes a space key (letters, digits and `_ ~ : -`, at most 128); it is URL-encoded by the code.

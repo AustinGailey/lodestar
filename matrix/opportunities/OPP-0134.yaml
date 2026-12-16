@@ -3,7 +3,7 @@ title: "Steering by reply: hold an approved post before it is sent, and show the
   GitHub heading in the Observatory"
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: OPP-0052 reads a post line only while the post is queued, and the
   Observatory's settings panel still shows the checkout's heading in verified
   mode. Let a listed login's post hold also stop an approved post before the
@@ -14,6 +14,34 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance:
-  - "A listed login's `post <ID>: hold` written after a post was approved stops it at the send check, under decision 0050's rules"
-  - "The Observatory's settings show the heading the checks read in verified mode (from GitHub, or unknown with why)"
+  - "A listed login's `post <ID>: hold` written after a post was approved stops
+    it at the send check, under decision 0050's rules"
+  - "The Observatory's settings show the heading the checks read in verified
+    mode (from GitHub, or unknown with why)"
   - "Tested with fixtures only; verified mode off stays unchanged"
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 4
+  feasibility: 7
+  effort: 5
+rationale:
+  value: "A human's hold arriving after an agent approved the post is ignored
+    today, since postSay is read only while the post is queued; and the
+    Observatory shows a heading the checks do not use in verified mode.
+    Confidence high. Evidence: src/autonomy/steer.ts, src/warroom/settings.ts."
+  time_criticality: "Verified mode is off in this repo; the gap exists only
+    between approval and send. Confidence medium. Evidence: lodestar.yaml,
+    src/publish/run.ts."
+  risk_reduction: "Lets a human stop a post that would otherwise go out after
+    approval, the last moment a public post can be held. Confidence medium.
+    Evidence: src/autonomy/steer.ts, src/publish/rules.ts."
+  feasibility: "steeredPublish and postSay exist, but the send path (sendVerdict
+    in publish/run.ts, under the send lock) is synchronous and must get a
+    steering read without weakening the lock; the Observatory settings panel
+    needs an async GitHub read in its server path. Confidence medium. Evidence:
+    src/publish/run.ts, src/publish/rules.ts, src/autonomy/steer.ts,
+    src/warroom/settings.ts."
+  effort: "Two independent changes (send-time hold and Observatory heading), each
+    with fixture tests. Confidence medium. Evidence: src/publish/run.ts,
+    src/warroom/settings.ts."

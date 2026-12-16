@@ -6,7 +6,7 @@ import { git } from '../src/git.ts';
 import { fetchBus } from '../src/bus/bus.ts';
 import type { Agent } from '../src/bus/agents.ts';
 import { claim } from '../src/bus/claims.ts';
-import { authorsOf, evaluate, listReviews, prHead, readRequest, requestReview, submitReview, withUnreadable, type Review, type ReviewRequest } from '../src/review/review.ts';
+import { authorsOf, evaluate, listReviews, prHead, readRequest, requestReview, submitReview, unreadableRequestGate, withUnreadable, type Review, type ReviewRequest } from '../src/review/review.ts';
 import { makeRemote } from './helpers.ts';
 
 const author: Agent = { id: 'builder-a', role: 'builder' };
@@ -77,5 +77,12 @@ test('withUnreadable: only a success with unreadable review records turns pendin
   assert.deepEqual(withUnreadable(ok, 7, ['reviews/pr-7/a.json', 'reviews/pr-7/b.json']), {
     state: 'pending',
     description: '2 unreadable review record(s) of PR #7: reviews/pr-7/a.json, reviews/pr-7/b.json; a human must repair or remove them on the bus',
+  });
+});
+
+test('unreadableRequestGate: pending, naming request.json, in the wording `review status` prints', () => {
+  assert.deepEqual(unreadableRequestGate(9), {
+    state: 'pending',
+    description: 'The review request is unreadable (reviews/pr-9/request.json); a human must repair or remove it on the bus',
   });
 });

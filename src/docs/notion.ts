@@ -43,6 +43,7 @@
  *    parent of it) shared with the integration by the workspace owner. Assumed.
  * OPP-0075 is the item that checks all of this against a real workspace.
  */
+import { VAULT_KEY_REFUSAL, credential, isVaultKeyName, type CredentialSource } from '../vault/credential.ts';
 import { DocsSourceError, type DocsPage, type DocsSource, type SourceDoc, type SourceDocRef } from './types.ts';
 
 /** The only origin this source talks to. */
@@ -101,7 +102,12 @@ export interface NotionDeps {
   env?: Record<string, string | undefined>;
   /** The name of the environment variable that holds the integration token. */
   tokenEnv?: string;
+  /** The audited credential path (docs/vault.md). Absent: the token is read from the environment, unaudited. */
+  credentials?: CredentialSource;
 }
+
+/** Fixed text for a token the vault did not hand over. It names the grant and never a value. */
+export const TOKEN_NOT_RELEASED = 'the vault did not release the docs token: the agent running the import needs the grant notion:read (`lodestar vault grant`), and the vault must be readable. Nothing was sent';
 
 const record = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
 
@@ -114,8 +120,16 @@ export async function notionRequest(deps: NotionDeps, method: string, url: strin
   assertAllowedRequest(method, url);
   const name = deps.tokenEnv ?? NOTION_TOKEN_ENV;
   if (!isEnvName(name)) throw new DocsSourceError(TOKEN_ENV_REFUSED);
-  const env = deps.env ?? process.env;
-  const token = ((Object.hasOwn(env, name) ? env[name] : undefined) ?? '').trim();
+  if (isVaultKeyName(name)) throw new DocsSourceError(VAULT_KEY_REFUSAL);
+  let held: string | undefined;
+  try {
+    // The one helper every connector uses: it refuses the vault key's name, and with a vault open it checks the grant and writes the audit row first.
+    held = await credential({ env: deps.env ?? process.env, credentials: deps.credentials }, { connector: 'notion', scope: 'read', name });
+  } catch (e) {
+    // Fixed text either way: the helper's own errors are not passed on.
+    throw new DocsSourceError(e instanceof Error && e.message === VAULT_KEY_REFUSAL ? VAULT_KEY_REFUSAL : TOKEN_NOT_RELEASED);
+  }
+  const token = (held ?? '').trim();
   if (!token) throw new DocsSourceError(`${TOKEN_VAR} is not set; the workspace owner creates a read-only integration token and sets it where \`lodestar docs import\` runs`);
   if (!/^[\x21-\x7e]+$/.test(token)) throw new DocsSourceError(`the value of ${TOKEN_VAR} does not look like a Notion integration token; set it again`);
   let res: Response;

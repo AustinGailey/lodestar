@@ -2,7 +2,7 @@ id: OPP-0133
 title: Short post handles for steering by reply
 type: build
 pillar: agility-accessibility
-status: candidate
+status: scored
 summary: Post ids are long (<stamp>-<agent>-<hex>), so a post line in the
   morning log is hard to type on a phone. Give each queued post a short handle
   the log prints and a post line can name, unambiguous among queued posts, with
@@ -13,6 +13,31 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance:
-  - "The morning log prints a short handle for each queued post, and `post <handle>: hold` holds it as the full id does"
-  - "A handle that matches no queued post, or more than one, is refused and changes nothing"
+  - "The morning log prints a short handle for each queued post, and `post
+    <handle>: hold` holds it as the full id does"
+  - "A handle that matches no queued post, or more than one, is refused and
+    changes nothing"
   - "Tested with fixtures only; the full id keeps working"
+scores:
+  value: 3
+  time_criticality: 2
+  risk_reduction: 1
+  feasibility: 8
+  effort: 2
+rationale:
+  value: "Makes steering by reply practical from a phone: a post id is a stamp, an
+    agent id and hex, which the footer prints but nobody types. Confidence
+    medium. Evidence: src/autonomy/routes.ts, src/autonomy/steer.ts."
+  time_criticality: "Only used once a project has verified mode and a decisions
+    issue; copying the full line works meanwhile. Confidence medium. Evidence:
+    lodestar.yaml, src/autonomy/steer.ts."
+  risk_reduction: "Convenience; a short handle adds ambiguity risk that the
+    acceptance list already constrains. Confidence high. Evidence:
+    src/autonomy/routes.ts."
+  feasibility: "POST_ID and the post route are in routes.ts, the footer builds
+    post lines in steerFooter and judgeComment checks ids against queued posts,
+    so a handle resolved against the queued list fits in those three places.
+    Confidence high. Evidence: src/autonomy/routes.ts, src/autonomy/steer.ts."
+  effort: "A handle function, grammar extension, resolution against queued posts
+    with refusal for none or many, and fixture tests. Confidence high. Evidence:
+    src/autonomy/routes.ts, src/autonomy/steer.ts."

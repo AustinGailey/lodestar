@@ -2,7 +2,7 @@ id: OPP-0119
 title: "Verified mode: GitHub comment routes for the remaining human decisions"
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: "OPP-0049 shipped verified mode with GitHub evidence for the plan and
   merge checks only. OPP-0052 took the first slice (decision 0050): the post
   stop and approval (post ID: Approved / any other text holds, which also lets a
@@ -20,6 +20,43 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance:
-  - "Each human decision listed in the summary has a listed-login GitHub comment route in verified mode, matched at the start of a line, after the thing it answers, newest line winning"
-  - "The post stop, post approval and heading routes (and the publish hold window passing again) are done in OPP-0052 (decision 0050); this item covers the rest"
-  - "Every route is tested with fixtures only, and verified mode off stays unchanged"
+  - "Each human decision listed in the summary has a listed-login GitHub comment
+    route in verified mode, matched at the start of a line, after the thing it
+    answers, newest line winning"
+  - "The post stop, post approval and heading routes (and the publish hold
+    window passing again) are done in OPP-0052 (decision 0050); this item covers
+    the rest"
+  - "Every route is tested with fixtures only, and verified mode off stays
+    unchanged"
+scores:
+  value: 6
+  time_criticality: 3
+  risk_reduction: 4
+  feasibility: 6
+  effort: 13
+rationale:
+  value: "With verified mode on, every human decision without a GitHub route
+    refuses outright: work orders, release, legal pass, post rejection, PI and
+    sprint decisions, the spend cap and Observatory commands all point at
+    OPP-0119, so verified mode is only usable for repos that need none of them.
+    Confidence high. Evidence: src/cli.ts, src/autonomy/verified.ts,
+    src/warroom/commands.ts."
+  time_criticality: "Verified mode is opt-in and off in this repo (lodestar.yaml
+    has no humans key); the gap bites only when a project turns it on.
+    Confidence medium. Evidence: lodestar.yaml, docs/autonomy.md."
+  risk_reduction: "Lets a project keep verified mode on instead of switching it
+    off to decide on the bus, which is the unsafe fallback noGithubRouteYet
+    tells the human to take; the routes themselves add new attack surface that
+    the shared grammar bounds. Confidence medium. Evidence:
+    src/autonomy/verified.ts, src/autonomy/routes.ts."
+  feasibility: "The line grammar, newest-wins rule and edit rule exist in
+    routes.ts and steer.ts and extend by pattern, but about nine decisions live
+    in separate code paths (cli.ts work, release, legal, posts reject, pi,
+    sprint, spend; warroom commands), each needing its own anchor time and
+    fixtures; doable but wide, and better split per decision group. Confidence
+    medium. Evidence: src/autonomy/routes.ts, src/autonomy/steer.ts, src/cli.ts,
+    src/warroom/commands.ts."
+  effort: "Nine routes, each wired into its check with fixture tests and docs, at
+    roughly the size of OPP-0052's three-route slice each pair. Confidence
+    medium. Evidence: src/autonomy/steer.ts, src/cli.ts,
+    docs/decisions/0050-reply-to-steer.md."
