@@ -2,7 +2,7 @@ id: OPP-0105
 title: "Observatory: a human's quiet claim is not a stale claim"
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: From OPP-0090 (decision 0043). The Observatory model
   (src/warroom/model.ts) computes its own stale for claims, raising a
   stale-claim Oracle item and a stale crew state for a human's quiet claim,
@@ -13,7 +13,14 @@ source:
   - OPP-0090
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "The Observatory never marks a claim held by a human identity stale: no
+    stale ring, no stale-claim card, no stale crew state, no burning, no score
+    penalty, no \"will go stale\" prophecy."
+  - An agent's quiet claim is still stale everywhere it was.
+  - The human set is humansOf (input.humans), with the model's role-based set
+    only when that is unavailable, for display only.
+  - docs/observatory.md and decision 0043 say so. npm run check passes.
 scores:
   value: 3
   time_criticality: 2
@@ -39,3 +46,13 @@ rationale:
   effort: "Swap the local stale for isStaleFor with the human set, check each of
     its uses, model tests for a human's and an agent's quiet claim. Confidence
     medium. Evidence: src/warroom/model.ts, OPP-0090."
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/61
+  notes: buildSnapshot uses isStaleFor with input.humans (role-based fallback
+    when unreadable) for item pins, crew state, the stale-claim card, burning,
+    the star score and the prophecy; a never-registered holder in the human set
+    shows as a person. Decision 0043's readers bullet rewritten for OPP-0105 and
+    OPP-0106. Austin approved on 2026-12-15 ("I approve everything that's
+    waiting.").

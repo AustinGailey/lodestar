@@ -45,6 +45,14 @@ dispatch slot and let dispatch launch a session on the item, and showed as stale
 - Bus identities are declared, not authenticated (decision 0002): an agent that registers itself
   as a human makes its claims unstealable. That is no worse than before, when such an agent already
   escaped the reaper.
-- Not changed here: the Observatory model (`src/warroom/model.ts`, its stale-claim Oracle item and
-  stale crew state) and the static Matrix dashboard (`src/dashboard/model.ts`) still mark a human's
-  quiet claim stale. Filed as OPP-0105 and OPP-0106; the Observatory change is for Austin to decide.
+- Readers outside the CLI, amended 2026-12-15:
+  - **The Observatory follows the rule** since OPP-0105 (`buildSnapshot` in `src/warroom/model.ts`
+    uses `isStaleFor` with `humansOf`, read as `input.humans`). A person's quiet claim gets no stale
+    ring, stale crew state, stale-claim Oracle card, burning area, "will go stale" prophecy or score
+    penalty. When the human set can't be read, the page falls back to the identities it can see
+    with the role `human`, for display only; no action is decided by that set, and the item
+    detail's release and recall actions are unchanged. The item asked Austin to decide; he wrote in
+    the project chat on 2026-12-15 that Observatory display changes no longer wait for him and
+    "I approve everything that's waiting." (2026-12-15 22:59 UTC), and the plan went to him as well.
+  - **The static Matrix dashboard** (`src/dashboard/model.ts`) still marks a human's quiet claim
+    stale; following the rule there is OPP-0106, in progress.

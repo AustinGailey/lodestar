@@ -76,9 +76,14 @@ Without a portfolio file the sky holds one star: this project. See
   | in progress / in review | gold, pulsing |
   | blocked by a dependency | red |
 
-  Size is WSJF. A flashing red ring marks a stale claim. Thin lines between moons are dependencies.
+  Size is WSJF. A flashing red ring marks a stale claim (an agent's claim with no heartbeat for
+  longer than the claim TTL; a person's claim never goes stale, decision 0043). Thin lines between
+  moons are dependencies.
 - **Agents are satellites** orbiting the moon they hold (B builder, R reviewer, O buddy). Agents
-  with no claim circle the star. A stale agent blinks red; an offline one is faint.
+  with no claim circle the star. A stale agent blinks red; an offline one is faint. A person who
+  holds a claim is never stale: no red ring, no stale-claim card, no "will go stale" line and no
+  points off the star for it, however long since they were last seen (decision 0043). The item's
+  detail still shows its holder, and a human can still release or recall it there.
 - **You are the guiding light** above the system, towards the centre of the sky. **Comets** are
   messages: each new bus message flies from its sender to its recipient, coloured by kind, and
   ripples where it lands. **An ask addressed to you keeps circling your light until someone answers
