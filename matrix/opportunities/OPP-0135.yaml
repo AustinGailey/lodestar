@@ -29,7 +29,7 @@ acceptance:
 actuals:
   effort: 1
   completed_at: '2026-12-16'
-  pr: PR_URL
+  pr: https://github.com/AustinGailey/lodestar/pull/65
   notes: "Filed the two PR 64 follow-ups as candidates with acceptance: OPP-0136 (pin the
     GitHub repository verified mode reads) and OPP-0137 (evidence that works with App and
     Actions tokens, plus the docs' Off line). Scoring OPP-0119, 0120, 0132, 0133, 0134, 0136 and
