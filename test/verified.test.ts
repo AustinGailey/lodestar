@@ -195,6 +195,61 @@ test('evidence access: no token, no repo or an unreachable GitHub is missing; a 
   assert.equal(ok.state, 'ok');
 });
 
+test('evidence access: a ghs_ App installation token is proven by GET /installation/repositories and never calls /user', async () => {
+  const PROBE = '/installation/repositories?per_page=1';
+  const listed = { login: 'octocat' };
+  const repos = { total_count: 1, repositories: [{ full_name: 'o/r' }] };
+  const open = async (token: string, routes: Record<string, unknown>) => {
+    const calls: string[] = [];
+    const got = await openEvidence(CFG, { token, slug: 'o/r', fetcher: () => fixtures(routes, calls) });
+    return { got, calls };
+  };
+
+  // A real App token: ok, from the same base as the user path, and /user never asked even though it would answer a listed login.
+  const app = await open('ghs_abc', { [PROBE]: repos, '/user': listed });
+  assert.equal(app.got.state, 'ok');
+  assert.deepEqual(app.calls, [PROBE]);
+  const ok = app.got as Extract<Access, { state: 'ok' }>;
+  assert.equal(ok.slug, 'o/r');
+  assert.equal(ok.logins, CFG.logins);
+  assert.equal(ok.decisionsIssue, 7);
+  assert.equal(typeof ok.fetch, 'function');
+
+  // Forged: a user token with ghs_ pasted in front fails the probe (401/403) and never falls back to /user.
+  for (const status of ['401 Bad credentials', '403 Forbidden', '404 Not Found', '503 Service Unavailable']) {
+    const forged = await open('ghs_ghp_usertoken', { [PROBE]: new Error(`GitHub GET /installation/repositories: ${status}`), '/user': listed });
+    assert.equal(forged.got.state, 'missing', status);
+    assert.match((forged.got as { reason: string }).reason, /looks like a GitHub App installation token \(ghs_\), but GET \/installation\/repositories failed/);
+    assert.deepEqual(forged.calls, [PROBE], `${status}: /user is never called`);
+  }
+  // Wrong shape: missing, no fallback.
+  for (const body of [{}, { total_count: '1', repositories: [] }, { total_count: 1 }, { total_count: 1, repositories: {} }, null]) {
+    const odd = await open('ghs_abc', { [PROBE]: body, '/user': { login: 'lodestar-bot' } });
+    assert.equal(odd.got.state, 'missing', JSON.stringify(body));
+    assert.match((odd.got as { reason: string }).reason, /GET \/installation\/repositories failed \(the answer has no total_count and repositories list\)/);
+    assert.deepEqual(odd.calls, [PROBE]);
+  }
+
+  // The prefix is exact and case-sensitive: everything else takes the /user path and is never sent to the probe.
+  for (const token of ['ghp_abc', 'github_pat_abc', 'gho_abc', 'ghu_abc', 'GHS_abc', '0123456789abcdef0123456789abcdef01234567']) {
+    const user = await open(token, { [PROBE]: repos, '/user': listed });
+    assert.equal(user.got.state, 'shared', token);
+    assert.deepEqual(user.calls, ['/user'], `${token} is not sent to /installation/repositories`);
+    const bot = await open(token, { [PROBE]: repos, '/user': { login: 'lodestar-bot' } });
+    assert.equal(bot.got.state, 'ok', token);
+    assert.deepEqual(bot.calls, ['/user']);
+  }
+
+  // The repository is settled before any token is sent anywhere.
+  const noRepo = await (async () => {
+    const calls: string[] = [];
+    const got = await openEvidence(CFG, { token: 'ghs_abc', slug: null, fetcher: () => fixtures({ [PROBE]: repos }, calls) });
+    return { got, calls };
+  })();
+  assert.equal(noRepo.got.state, 'missing');
+  assert.deepEqual(noRepo.calls, []);
+});
+
 test('plan: a listed login\'s comment line after the plan settles it; others, earlier ones and mid-line text do not', () => {
   const ask: Message = { id: 'ask', from: 'builder-a', to: ['human'], kind: 'decision-request', opp: 'OPP-0001', at: hoursAgo(5), body: 'plan' };
   const manual = resolve({ level: 'manual' }, 'file');

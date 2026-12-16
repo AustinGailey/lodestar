@@ -267,19 +267,41 @@ export type Access =
   | { state: 'shared'; fetch: Fetcher; slug: string; logins: Set<string>; decisionsIssue?: number; reason: string }
   | { state: 'missing'; reason: string };
 
+/** GitHub App installation tokens (Actions' GITHUB_TOKEN among them) start with this, case-sensitively. */
+const APP_TOKEN_PREFIX = 'ghs_';
+/** The call that proves an installation token: only an App installation can list its repositories here. */
+const APP_PROBE = '/installation/repositories?per_page=1';
+
 export function sharedCredentialReason(login: string): string {
   return `agents use the GitHub account ${oneLineText(login, 39)}, which is listed under humans.github, so anything they write on GitHub looks like the human's and verified evidence is refused. Give agents their own account (a bot user or a GitHub App token), or set humans.verified: false in ${CONFIG}`;
 }
 
 /**
- * Open GitHub for verified evidence: a token, the repo, and the token's own login (`GET /user`).
- * A token whose login is listed is shared with the human (decision 0002 shares credentials): its
- * evidence is `shared`, and nothing it could have written counts as the human's.
+ * Open GitHub for verified evidence: a token, the repo, and who the token acts as. The repository
+ * is settled before any token is sent to GitHub.
+ *  - A token starting `ghs_` is a GitHub App installation token (Actions' GITHUB_TOKEN is one). It
+ *    is confirmed with `GET /installation/repositories`, never `GET /user`, which it can't call. An
+ *    App writes as `<app>[bot]`, which `Login` rejects, so it is never a listed login: `ok`. A probe
+ *    that fails or answers in the wrong shape is `missing`, with no fallback, so a user token with
+ *    `ghs_` pasted in front can't pass.
+ *  - Every other token (classic and fine-grained PATs, OAuth and user-to-server tokens) is read with
+ *    `GET /user`. A token whose login is listed is shared with the human (decision 0002 shares
+ *    credentials): its evidence is `shared`, and nothing it could have written counts as the human's.
  */
 export async function openEvidence(cfg: VerifiedConfig, env: { token?: string; slug?: string | null; fetcher?: (token: string) => Fetcher }): Promise<Access> {
   if (!env.token) return { state: 'missing', reason: 'no GITHUB_TOKEN is set, so GitHub evidence of a human decision cannot be read and counts as missing' };
   if (!env.slug) return { state: 'missing', reason: 'the GitHub repository is unknown (no GitHub origin, no GITHUB_REPOSITORY), so GitHub evidence counts as missing' };
   const fetch = (env.fetcher ?? liveFetcher)(env.token);
+  const base = { fetch, slug: env.slug, logins: cfg.logins, ...(cfg.decisionsIssue ? { decisionsIssue: cfg.decisionsIssue } : {}) };
+  if (env.token.startsWith(APP_TOKEN_PREFIX)) {
+    try {
+      const got = (await fetch(APP_PROBE)) as { total_count?: unknown; repositories?: unknown };
+      if (typeof got?.total_count !== 'number' || !Array.isArray(got.repositories)) throw new Error('the answer has no total_count and repositories list');
+    } catch (e) {
+      return { state: 'missing', reason: `the token looks like a GitHub App installation token (${APP_TOKEN_PREFIX}), but GET /installation/repositories failed (${oneLineText((e as Error).message)}), so evidence of a human decision counts as missing` };
+    }
+    return { state: 'ok', ...base };
+  }
   let login: string;
   try {
     const me = (await fetch('/user')) as { login?: unknown };
@@ -288,7 +310,6 @@ export async function openEvidence(cfg: VerifiedConfig, env: { token?: string; s
   } catch (e) {
     return { state: 'missing', reason: `GitHub could not be read (${oneLineText((e as Error).message)}), so evidence of a human decision counts as missing` };
   }
-  const base = { fetch, slug: env.slug, logins: cfg.logins, ...(cfg.decisionsIssue ? { decisionsIssue: cfg.decisionsIssue } : {}) };
   if (cfg.logins.has(login.toLowerCase())) return { state: 'shared', ...base, reason: sharedCredentialReason(login) };
   return { state: 'ok', ...base };
 }

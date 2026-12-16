@@ -332,8 +332,12 @@ While it is on:
 - **Shared credentials protect nothing.** If agents push with the human's own GitHub account,
   everything they write looks like the human's. Verified mode checks the token's own login
   (`GET /user`); when it is a listed login, no approval counts, no hold window passes, and
-  `lodestar autonomy` prints a warning. Give agents their own account (a bot user or a GitHub App
-  token) before relying on it.
+  `lodestar autonomy` prints a warning. A GitHub App installation token, including the Actions
+  `GITHUB_TOKEN`, is told apart by its `ghs_` prefix and confirmed by `GET
+  /installation/repositories`, which needs no extra permission; if that call fails the evidence is
+  missing. An App writes as `<app>[bot]`, which can never be a listed login, so its evidence is never
+  shared. Every other token, fine-grained ones included, is checked with `GET /user`. Give agents
+  their own account (a bot user or a GitHub App token) before relying on it.
 - **Not yet on GitHub (OPP-0119).** Work orders, releases, rejecting a post on the bus, PI and
   sprint decisions, the spend cap and its lift, and Observatory commands have no GitHub route yet.
   While verified mode is on they refuse their bus path and say so, and a weekly cap set on the bus
@@ -377,7 +381,8 @@ pause` (or `resume` while paused) and the current heading. Post ids are long; co
   logins, project names or log text), at most ten a run and one per outside account. The receipt is
   written before the reply, so a rerun never answers twice. Receipts are never evidence: nothing
   that decides reads them. The next log confirms what was steered, from GitHub, with links.
-- **Off, nothing changes.** With verified mode off (on main) nothing is read and the log prints no
+- **Off, nothing changes.** With verified mode off (on main) nothing is read from GitHub (each check
+  still runs a git fetch of main to learn whether verified mode is on) and the log prints no
   commands; without a decisions issue the log says why in one line and pickup and the heading
   behave as before. `steer pull` refuses and writes nothing.
 - **Limits.** This repo can't use it yet: agents push with the human's account, so evidence is

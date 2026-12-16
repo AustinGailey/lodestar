@@ -2,7 +2,7 @@ id: OPP-0137
 title: "Verified mode: evidence that works with GitHub App and Actions tokens"
 type: build
 pillar: governance
-status: scored
+status: done
 summary: "openEvidence (src/autonomy/verified.ts) calls GET /user to learn the
   token's own login and spot shared credentials. GitHub App installation tokens,
   including the Actions GITHUB_TOKEN, cannot call GET /user, so the read fails,
@@ -50,3 +50,14 @@ rationale:
   effort: "One branch in openEvidence, fixture tests for user and App tokens, two
     doc edits. Confidence high. Evidence: src/autonomy/verified.ts,
     docs/autonomy.md."
+actuals:
+  effort: 2
+  completed_at: '2026-12-16'
+  pr: PRNUM
+  notes: "openEvidence routes a token on an exact, case-sensitive `ghs_` prefix: an App
+    installation token (Actions' GITHUB_TOKEN among them) is proven with GET
+    /installation/repositories and never calls GET /user; a failed or wrongly shaped probe is
+    missing with no fallback, so a forged prefix can't pass. Every other token keeps the GET
+    /user path and the shared-credentials check. The repository check stays ahead of any token
+    call. Docs: the Shared credentials bullet and the Off line (git fetch of main). Fixture
+    tests only, including the forged-prefix case and the call lists."
