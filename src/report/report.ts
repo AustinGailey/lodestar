@@ -15,7 +15,7 @@ import { openAsks } from '../warroom/model.ts';
 import type { WarInput } from '../warroom/types.ts';
 import type { ChannelView } from '../channels/types.ts';
 import { kitPath } from '../channels/kit.ts';
-import { pickupPause, steerFooter, type SteerFooter, type Steering } from '../autonomy/steer.ts';
+import { pickupPause, postName, steerFooter, type SteerFooter, type Steering } from '../autonomy/steer.ts';
 import { flagTitle, quietTitle, signalLine, type SignalView } from '../signals/signals.ts';
 
 export interface RepoReport {
@@ -118,7 +118,16 @@ export function buildReport(
     spend: spendNow,
     steering,
     headingUnknown,
-  }: { days?: number; heading?: CurrentHeading; spend?: SpendStatus; steering?: Steering; headingUnknown?: string } = {},
+    postIds,
+  }: {
+    days?: number;
+    heading?: CurrentHeading;
+    spend?: SpendStatus;
+    steering?: Steering;
+    headingUnknown?: string;
+    /** Every post id on the bus (`busPostIds`), malformed records included: a post's handle is shown only when it is unique there (decision 0067). */
+    postIds?: readonly string[];
+  } = {},
 ): RepoReport {
   const now = input.now;
   const since = now - days * 24 * 3600_000;
@@ -185,7 +194,9 @@ export function buildReport(
   for (const p of input.posts.filter((p) => p.state === 'queued')) {
     if (policy.checks.publish === 'auto') continue;
     const mode = policy.checks.publish === 'hold' ? `goes out after the ${policy.hold.publish}h hold unless you stop it` : 'waiting for your approval';
-    needsYou.push({ what: `post ${p.id} to ${p.channel}`, detail: mode });
+    // With steering on, the short handle a `post <handle>: hold` line can name (decision 0067), when it is unique.
+    const name = steering?.setup.state === 'on' ? postName(p.id, postIds) : p.id;
+    needsYou.push({ what: `post ${p.id}${name !== p.id ? ` (handle ${name})` : ''} to ${p.channel}`, detail: mode });
   }
   for (const o of input.opportunities.filter((o) => o.agent_mode === 'human-led' && o.status === 'selected')) {
     const when = o.due ? `due ${o.due} (${describeDays(daysUntil(o.due, now))})` : 'no due date';
@@ -342,7 +353,7 @@ export function buildReport(
     ...(steering
       ? (() => {
           const plans = [...new Set(openAsks(input.messages, closed, humans).filter((m) => m.kind === 'decision-request' && m.opp && /^OPP-\d{4,}$/.test(m.opp)).map((m) => m.opp!))];
-          const footer = steerFooter(steering, { posts: input.posts, plans, heading: heading.heading, paused: !!steerPause?.paused, since, until: now });
+          const footer = steerFooter(steering, { posts: input.posts, ...(postIds ? { postIds } : {}), plans, heading: heading.heading, paused: !!steerPause?.paused, since, until: now });
           return footer ? { steer: footer } : {};
         })()
       : {}),

@@ -69,7 +69,7 @@ import { DOCS_HELP, docsCommand } from './docs/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS, DEFAULT_SIGNAL_DAYS, MIN_SIGNAL_DAYS, KEEP_PERIODS } from './bus/reaper.ts';
 import { dispatchState, effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
 import { dispatchPass, passLine, resetSlot } from './dispatch/dispatch.ts';
-import { headingUnknownLine, pickupPause, steerSetup, steeredHeading, steeredPublish, steeringFor, type Steering } from './autonomy/steer.ts';
+import { busPostIds, headingUnknownLine, pickupPause, steerSetup, steeredHeading, steeredPublish, steeringFor, type Steering } from './autonomy/steer.ts';
 import { describePull, plansWaiting, pullRefusal, steerPull } from './autonomy/steer-pull.ts';
 import { DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher } from './dispatch/launcher.ts';
 import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, planVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
@@ -587,7 +587,7 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
           const id = (flags.post as string) ?? fail('autonomy check publish needs --post ID');
           const p = listPosts(view).find((x) => x.id === id) ?? fail(`no post ${id}`);
           const config = publishConfigOrDie(repo);
-          v = steeredPublish(await steering(repo), { policy, config, agent, post: p, humans }, () => publishInVerified(repo, policy, config, p, approveVerdict(policy, config, agent, p, Date.now(), humans)));
+          v = steeredPublish(await steering(repo), { policy, config, agent, post: p, postIds: busPostIds(view), humans }, () => publishInVerified(repo, policy, config, p, approveVerdict(policy, config, agent, p, Date.now(), humans)));
           break;
         }
       }
@@ -1772,6 +1772,7 @@ async function main(argv: string[]) {
           heading,
           spend: spendStatus(path, view, deciding, input.now),
           steering: steer,
+          ...(view ? { postIds: busPostIds(view) } : {}),
           ...(steered.unknown ? { headingUnknown: steered.unknown } : {}),
         });
       };
@@ -2001,7 +2002,7 @@ async function main(argv: string[]) {
           const steer = sub === 'approve' ? await steering(repo) : undefined;
           const decided = decidePost(repo, actor, id, sub, flags.reason, (p) => {
             const base = () => publishInVerified(repo, policy, config, p, approveVerdict(policy, config, deciderOf(repo, agent), p, Date.now(), humans));
-            return steer ? steeredPublish(steer, { policy, config, agent: deciderOf(repo, agent), post: p, humans }, base) : base();
+            return steer ? steeredPublish(steer, { policy, config, agent: deciderOf(repo, agent), post: p, postIds: busPostIds(view), humans }, base) : base();
           });
           show(decided);
           // A run had taken this post: rejecting it stops every later run, but that one send may be out.

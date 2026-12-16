@@ -2,7 +2,7 @@ id: OPP-0133
 title: Short post handles for steering by reply
 type: build
 pillar: agility-accessibility
-status: scored
+status: done
 summary: Post ids are long (<stamp>-<agent>-<hex>), so a post line in the
   morning log is hard to type on a phone. Give each queued post a short handle
   the log prints and a post line can name, unambiguous among queued posts, with
@@ -41,3 +41,14 @@ rationale:
   effort: "A handle function, grammar extension, resolution against queued posts
     with refusal for none or many, and fixture tests. Confidence high. Evidence:
     src/autonomy/routes.ts, src/autonomy/steer.ts."
+actuals:
+  effort: 2
+  completed_at: '2026-12-16'
+  pr: https://github.com/AustinGailey/lodestar/pull/73
+  notes: "A post's handle is the first 6 hex of sha256(id), read in any case and never matching
+    POST_ID. It is resolved against every post id on the bus (every posts/ file name shaped like a
+    post id, malformed records included, plus readable ids, any state), so a handle never moves to
+    a newer post. One queued match counts as the full id under every 0050 rule; none or a
+    non-queued match is refused; an ambiguous Approved approves nothing and an ambiguous hold holds
+    every queued match (a later collision can't release a hold). The footer and needs-you line
+    print the handle only when it is unique. Decision 0067."
