@@ -1,0 +1,24 @@
+id: OPP-0137
+title: "Verified mode: evidence that works with GitHub App and Actions tokens"
+type: build
+pillar: governance
+status: candidate
+summary: "openEvidence (src/autonomy/verified.ts) calls GET /user to learn the
+  token's own login and spot shared credentials. GitHub App installation tokens,
+  including the Actions GITHUB_TOKEN, cannot call GET /user, so the read fails,
+  evidence counts as missing, and pickup pauses for good, while the docs advise
+  exactly such a token ('a bot user or an App token'). Either detect an App
+  token (e.g. GET /installation/repositories succeeds, or the token prefix) and
+  treat it as not shared, since an App cannot act as a listed login, or change
+  the advice. Also: the docs' 'Off, nothing changes ... nothing is read' line
+  should say that a git fetch of main still runs to learn whether verified mode
+  is on."
+source:
+  - OPP-0052
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "With a GitHub App installation token (including the Actions GITHUB_TOKEN), verified evidence and steering read GitHub without calling GET /user, and such a token is never treated as a listed login"
+  - "A user token is still checked with GET /user, and a listed login still makes the evidence shared"
+  - "The docs' advice on agent credentials matches what works, and the 'Off, nothing changes' line says a git fetch of main still runs"
+  - "Tested with fixtures only"

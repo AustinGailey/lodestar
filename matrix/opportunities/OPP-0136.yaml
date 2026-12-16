@@ -1,0 +1,23 @@
+id: OPP-0136
+title: "Verified mode: pin the GitHub repository in lodestar.yaml on main"
+type: build
+pillar: governance
+status: candidate
+summary: "Verified mode and steering by reply (decision 0050) read GitHub
+  evidence from the repository githubSlug returns, and GITHUB_REPOSITORY wins
+  over the origin remote. An env var pointing at another repository (a fork, a
+  stale runner setting, a copied workflow) makes the checks read that
+  repository's decisions issue and reviews, so a real pickup pause, post hold or
+  merge objection on this repository is never seen. Pin the repository
+  (owner/name) under humans: in lodestar.yaml on main, read it from main like
+  the rest of verified mode, and refuse (fail closed, saying why) when the env
+  or origin names a different one."
+source:
+  - OPP-0052
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "lodestar.yaml can name the GitHub repository (owner/name) under humans:, read from main like the rest of verified mode"
+  - "With verified mode on and a pinned repository, every GitHub evidence read (plan, merge, steering) uses the pinned repository; a GITHUB_REPOSITORY or origin that names another one makes the check wait and say why"
+  - "With verified mode on and no pinned repository, `lodestar autonomy` warns; verified mode off stays unchanged"
+  - "Tested with fixtures only"

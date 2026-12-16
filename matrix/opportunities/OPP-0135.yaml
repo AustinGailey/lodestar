@@ -1,0 +1,39 @@
+id: OPP-0135
+title: Score agent-workable candidates and file PR 64 follow-ups
+type: build
+pillar: golden-path
+status: done
+summary: "One-off ask, registered with `lodestar quick`: Score agent-workable
+  candidates and file PR 64 follow-ups"
+source:
+  - quick:builder-e1f3
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - Score agent-workable candidates and file PR 64 follow-ups
+actuals:
+  effort: 1
+  completed_at: '2026-12-16'
+  pr: PR_URL
+  notes: "Filed the two PR 64 follow-ups as candidates with acceptance: OPP-0136 (pin the
+    GitHub repository verified mode reads) and OPP-0137 (evidence that works with App and
+    Actions tokens, plus the docs' Off line). Scoring OPP-0119, 0120, 0132, 0133, 0134, 0136 and
+    0137 was refused by `lodestar score`'s own-draft guard: this agent id reserved all of them,
+    so another agent or a human scores them. Proposals that pass `decide` were handed to the
+    coordinator, not committed. OPP-0092 and OPP-0095 are human-led with open human questions,
+    so no agent scores them."
