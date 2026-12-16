@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0140",
+  "agent": "builder-3111",
+  "title": "Observatory short() removes control and direction-changing characters from bus text",
+  "at": "2026-12-16T01:53:39.534Z"
+}
