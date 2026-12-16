@@ -451,7 +451,14 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
       if (!(CHECKS as readonly string[]).includes(check)) fail(`autonomy check needs one of: ${CHECKS.join(', ')}`);
       // The plan and merge checks read verified mode from main, so a branch can't switch it off for
       // itself (decision 0049); the other checks still read this checkout (OPP-0120).
-      const verified = check === 'plan' || check === 'merge' ? verifiedAtMain(repo) : verifiedConfig(repo);
+      // When main can't be read at all, the check refuses rather than let the checkout decide.
+      let verified: ReturnType<typeof verifiedConfig>;
+      try {
+        verified = check === 'plan' || check === 'merge' ? verifiedAtMain(repo) : verifiedConfig(repo);
+      } catch (e) {
+        console.log(`WAIT (${check}): ${(e as Error).message.split('\n')[0]}`);
+        process.exit(1);
+      }
       // In verified mode a bus identity with the human role is judged as an agent (decision 0049).
       const agent = deciderOf(repo, requireAgent(repo), verified);
       const view = fetchBus(repo);

@@ -25,7 +25,7 @@ import type { BusView } from '../bus/bus.ts';
 import type { Message } from '../bus/messages.ts';
 import { api } from '../github.ts';
 import { git } from '../git.ts';
-import type { Policy, Verdict } from './policy.ts';
+import { APPROVE, type Policy, type Verdict } from './policy.ts';
 import { holdHoursFor, type PublishConfig } from '../publish/config.ts';
 
 const CONFIG = 'lodestar.yaml';
@@ -76,17 +76,35 @@ export function verifiedConfig(repo: string): VerifiedConfig | null {
   return toVerified(humansSettings(repo));
 }
 
-/** lodestar.yaml on main as fetched: its text, null when main has none, or why it could not be read. */
-export type MainConfig = { text: string | null } | { error: string };
+/**
+ * lodestar.yaml on main: its text, null when main has none, or why main could not be read.
+ * `stale` says why main was read from an earlier fetch instead of a fresh one.
+ */
+export type MainConfig = { text: string | null; stale?: string } | { error: string };
 
-/** Fetch main and read its lodestar.yaml. Never throws: a failure is returned as `error`. */
+/**
+ * Fetch main and read its lodestar.yaml. When the fetch fails (offline, or a sibling worktree's
+ * fetch holds the ref lock), read the last fetched `refs/remotes/<remote>/main` instead: a stale
+ * main is still main. Only when no such ref exists is main unknown. Never reads the checkout, and
+ * never throws: a failure is returned as `error`.
+ */
 export function readMainConfig(repo: string): MainConfig {
   const remote = process.env.LODESTAR_REMOTE ?? 'origin';
   const ref = `refs/remotes/${remote}/main`;
+  let stale: string | undefined;
   try {
     git(repo, ['fetch', '--quiet', remote, `+refs/heads/main:${ref}`]);
+  } catch (e) {
+    stale = oneLineText((e as Error).message);
+  }
+  try {
+    git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  } catch {
+    return { error: stale ? `main could not be fetched (${stale}) and it was never fetched before (no ${ref})` : `${ref} does not resolve` };
+  }
+  try {
     const listed = git(repo, ['ls-tree', '--name-only', ref, '--', CONFIG]);
-    return { text: listed ? git(repo, ['show', `${ref}:${CONFIG}`], { raw: true }) : null };
+    return { text: listed ? git(repo, ['show', `${ref}:${CONFIG}`], { raw: true }) : null, ...(stale ? { stale } : {}) };
   } catch (e) {
     return { error: oneLineText((e as Error).message) };
   }
@@ -97,11 +115,16 @@ export function readMainConfig(repo: string): MainConfig {
  * branch can't switch it off for itself, and the stricter of main and the checkout otherwise.
  *  - main on: main's settings (its logins and decisions issue), whatever the checkout says.
  *  - main off or without the key: the checkout's, so turning it on locally only makes checks stricter.
- *  - main unreadable: the checkout's (on stays on; fail closed).
+ *  - main unknown (never fetched, and the fetch fails): throws, saying why. The checkout never
+ *    decides in main's place, since a branch could turn verified mode off for itself that way.
+ * Main as last fetched counts as main (`readMainConfig`), so a failed fetch alone doesn't refuse.
  * An invalid `humans:` on main throws: no check is decided from a config nobody can read.
  */
 export function effectiveVerified(local: () => VerifiedConfig | null, main: MainConfig): VerifiedConfig | null {
-  if ('text' in main && main.text !== null) {
+  if ('error' in main) {
+    throw new Error(`${CONFIG} on main can't be read (${oneLineText(main.error, 400)}), so whether verified mode is on is unknown and the check refuses. Fetch main from the remote (git fetch) and run it again`);
+  }
+  if (main.text !== null) {
     let doc: { humans?: unknown } | null;
     try {
       doc = YAML.parse(main.text) as { humans?: unknown } | null;
@@ -114,7 +137,7 @@ export function effectiveVerified(local: () => VerifiedConfig | null, main: Main
   return local();
 }
 
-/** `effectiveVerified` for this repo: main fetched from the remote, the checkout as the fallback. */
+/** `effectiveVerified` for this repo: main fetched from the remote (or as last fetched); throws when main is unknown. */
 export function verifiedAtMain(repo: string): VerifiedConfig | null {
   return effectiveVerified(() => verifiedConfig(repo), readMainConfig(repo));
 }
@@ -280,7 +303,8 @@ export async function openEvidence(cfg: VerifiedConfig, env: { token?: string; s
 // ---------------------------------------------------------------------------------------------
 // Evidence: pure functions over fetched data
 
-const APPROVED = /^\s*approved\b/i;
+/** `APPROVE`, tested after `oneLineText` strips hidden characters, in both the plan and the merge line. */
+const APPROVED = APPROVE;
 /** The id a GitHub login decides under: never a bus id, which has no colon. */
 export const githubId = (login: string) => `github:${login.toLowerCase()}`;
 
@@ -331,8 +355,9 @@ export function mergeHumans(input: { pr: number; head: string; reviews: PrReview
     for (const line of c.body.split(/\r?\n/)) {
       const m = /^merge #(\d+) ([0-9a-f]{7,40})\s*:(.*)$/i.exec(line);
       if (!m || Number(m[1]) !== input.pr || !head.startsWith(m[2]!.toLowerCase())) continue;
-      if (c.edited && APPROVED.test(m[3]!)) continue; // an edited comment never approves
-      events.push({ login: c.login.toLowerCase(), at: c.createdAt, ok: APPROVED.test(m[3]!) });
+      const say = oneLineText(m[3]!);
+      if (c.edited && APPROVED.test(say)) continue; // an edited comment never approves
+      events.push({ login: c.login.toLowerCase(), at: c.createdAt, ok: APPROVED.test(say) });
     }
   }
   const latest = new Map<string, boolean>();

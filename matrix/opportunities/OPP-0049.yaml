@@ -50,4 +50,6 @@ actuals:
     9 and 10 are met. Condition 5 (lodestar.yaml provenance) is OPP-0120; condition 6 (GitHub
     routes for work orders, release, posts, PI/sprint, heading, spend and Observatory commands) is
     OPP-0119, and until then those refuse their bus path in verified mode and say so. After review:
-    edited comments never approve, and the plan and merge checks read verified-ness from main."
+    edited comments never approve, and the plan and merge checks read verified-ness from main
+    (as last fetched when the fetch fails; refusing when main was never fetched, never the checkout),
+    and 'Approved' must stand as a word in bus decisions and GitHub lines alike."

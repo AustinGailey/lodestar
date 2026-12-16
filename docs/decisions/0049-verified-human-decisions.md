@@ -29,7 +29,9 @@ the only thing between an agent and a merge or a public post, it is the weakest 
   after the colon is a no; the newest line settles it, exactly as a bus decision did. Merge: a
   review on the current head by a listed login, or a comment line `merge #N <sha>: Approved` naming
   the head (GitHub won't let an account review its own PR). Lines match at their start; GitHub
-  text shown to a person is one line, stripped of control and bidi characters, and bounded.
+  text shown to a person is one line, stripped of control and bidi characters, and bounded. Both
+  lines are stripped the same way before "Approved" is tested, and "Approved" must stand as a word
+  (end of line, a space, `.`, `,`, `:` or `!`), so "Approved? not yet" is a no, as on the bus.
 - **An edited comment never approves.** GitHub lets anyone with write access edit any comment
   while it keeps its author's login, so a comment whose `updated_at` differs from its `created_at`
   (or that lacks one) approves nothing; the human posts a fresh one. A "no" in it still stops, since
@@ -37,7 +39,9 @@ the only thing between an agent and a merge or a public post, it is the weakest 
 - **Verified-ness comes from main.** The plan and merge checks read `humans:` from `lodestar.yaml`
   on main (fetched), not the checkout, so a PR that sets `verified: false` can't switch the check
   off for itself. Main on: main's settings win. Main off: the checkout may only make it stricter.
-  Main unreadable: the checkout decides (on stays on). An invalid `humans:` on main refuses.
+  Fetch of main fails: main as last fetched decides (a stale main is still main). Never fetched:
+  the check refuses and says why. The checkout never decides in main's place, since a branch
+  could switch verified mode off for itself that way. An invalid `humans:` on main refuses.
 - **Missing evidence is never consent.** No token, no repo, or a failed fetch: the evidence is
   missing, the check waits and names the failure, it never falls back to bus identities, and no hold
   window passes. The merge check reads GitHub at every mode.

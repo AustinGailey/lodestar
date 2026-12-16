@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +24,8 @@ import {
   planEvidence,
   publishInVerified,
   effectiveVerified,
+  readMainConfig,
+  verifiedAtMain,
   issueComments,
   verifiedConfig,
   withVerifiedNote,
@@ -207,6 +209,12 @@ test('plan: a listed login\'s comment line after the plan settles it; others, ea
   assert.equal(verdict([comment('octocat', 'I said plan OPP-0001: Approved', hoursAgo(1))]).ok, false, 'not at the start of a line');
   assert.equal(verdict([comment('octocat', 'plan OPP-0002: Approved', hoursAgo(1))]).ok, false, 'another item');
   assert.match(verdict([comment('octocat', 'plan OPP-0001: Not yet', hoursAgo(1))]).reason, /did not approve/);
+  for (const say of ['Approved? not yet', 'Approvedish', 'Approved?']) {
+    assert.match(verdict([comment('octocat', `plan OPP-0001: ${say}`, hoursAgo(1))]).reason, /did not approve/, `"${say}" is not an approval`);
+  }
+  for (const say of ['Approved.', 'Approved!', 'Approved - go', 'Approved: go', '\u200bApproved']) {
+    assert.equal(verdict([comment('octocat', `plan OPP-0001: ${say}`, hoursAgo(1))]).ok, true, `"${say}" approves`);
+  }
   assert.equal(verdict([comment('octocat', 'plan OPP-0001: Approved', hoursAgo(2)), comment('octocat', 'plan OPP-0001: hold off', hoursAgo(1))]).ok, false, 'the newest line wins');
   assert.equal(verdict([comment('octocat', 'plan OPP-0001: hold off', hoursAgo(2)), comment('octocat', 'plan OPP-0001: Approved', hoursAgo(1))]).ok, true);
   const shown = planDecisions([comment('octocat', `plan OPP-0001: no \u0007because ${'x'.repeat(300)}`, hoursAgo(1))], CFG.logins, 'OPP-0001')[0]!.body;
@@ -242,6 +250,13 @@ test('merge: a listed login\'s review or `merge #N <sha>: Approved` comment on t
   assert.deepEqual(m([], [comment('octocat', `merge #12 1234567: Approved`, hoursAgo(1))]), {}, 'another head');
   assert.deepEqual(m([], [comment('octocat', `ok merge #12 ${HEAD.slice(0, 7)}: Approved`, hoursAgo(1))]), {}, 'start of line only');
   assert.deepEqual(m([], [comment('octocat', `merge #12 ${HEAD.slice(0, 7)}: wait for the docs`, hoursAgo(1))]), { objectedBy: 'octocat' });
+  for (const say of ['Approved? not yet', 'Approvedish', 'Approved?']) {
+    assert.deepEqual(m([], [comment('octocat', `merge #12 ${HEAD.slice(0, 7)}: ${say}`, hoursAgo(1))]), { objectedBy: 'octocat' }, `"${say}" is not an approval`);
+  }
+  for (const say of ['Approved.', 'Approved!', 'Approved - go', 'Approved, ship it', '\u200bApproved']) {
+    assert.deepEqual(m([], [comment('octocat', `merge #12 ${HEAD.slice(0, 7)}: ${say}`, hoursAgo(1))]), { approvedBy: 'octocat' }, `"${say}" approves, as in a plan line`);
+  }
+  assert.deepEqual(m([], [comment('octocat', `merge #12 ${HEAD.slice(0, 7)}: \u200bApproved`, hoursAgo(1), true)]), {}, 'an edited one never approves, hidden character or not');
   assert.deepEqual(m([review('octocat', 'CHANGES_REQUESTED', HEAD, hoursAgo(3))], [comment('octocat', `merge #12 ${HEAD}: Approved`, hoursAgo(1))]), { approvedBy: 'octocat' }, 'a later approval lifts the same login\'s veto');
 });
 
@@ -349,10 +364,64 @@ test('verified mode for a check comes from main: a branch can\'t switch it off, 
   assert.equal(effectiveVerified(local(null), { text: on.replace('true', 'false') }), null);
   assert.equal(effectiveVerified(local(CFG), { text: 'autonomy: { level: full }\n' }), CFG, 'main off: on in the checkout only makes it stricter');
   assert.equal(effectiveVerified(local(CFG), { text: null }), CFG);
-  assert.equal(effectiveVerified(local(CFG), { error: 'git fetch failed' }), CFG, 'main unreadable: on stays on');
-  assert.equal(effectiveVerified(local(null), { error: 'git fetch failed' }), null);
+  assert.deepEqual(effectiveVerified(boom, { text: on, stale: 'git fetch failed' }), { logins: new Set(['octocat']), decisionsIssue: 9 }, 'main as last fetched still decides');
+  assert.throws(() => effectiveVerified(local(null), { error: 'git fetch failed' }), /on main can't be read \(git fetch failed\), so whether verified mode is on is unknown and the check refuses/, 'main unknown: refuses, never off');
+  assert.throws(() => effectiveVerified(boom, { error: 'git fetch failed' }), /check refuses/, 'main unknown: the checkout is not read');
   assert.throws(() => effectiveVerified(local(null), { text: 'humans:\n  verified: true\n' }), /lists no login/);
   assert.throws(() => effectiveVerified(local(null), { text: 'humans: [\n' }), /on main can't be parsed/);
+});
+
+test('verified mode when the fetch of main fails: main as last fetched decides, and no fetched main refuses', () => {
+  const ident = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid'];
+  const run = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const on = 'humans:\n  github: [octocat]\n  verified: true\n';
+  const { clones: [a, b] } = makeRemote(2);
+  writeFileSync(join(a!, 'lodestar.yaml'), on);
+  run(a!, ['add', 'lodestar.yaml']);
+  run(a!, [...ident, 'commit', '--quiet', '-m', 'verified on']);
+  run(a!, ['push', '--quiet', 'origin', 'HEAD:main']);
+  run(a!, ['fetch', '--quiet', 'origin']);
+  // The PR's branch switches it off for itself.
+  run(a!, ['checkout', '--quiet', '-b', 'opp/OPP-0001-x']);
+  writeFileSync(join(a!, 'lodestar.yaml'), on.replace('true', 'false'));
+  run(a!, [...ident, 'commit', '--quiet', '-am', 'switch it off']);
+  // Main moves on elsewhere, so a.'s fetch of main has something to update.
+  run(b!, ['pull', '--quiet', 'origin', 'main']);
+  writeFileSync(join(b!, 'NOTES'), 'moved\n');
+  run(b!, ['add', 'NOTES']);
+  run(b!, [...ident, 'commit', '--quiet', '-m', 'move main']);
+  run(b!, ['push', '--quiet', 'origin', 'HEAD:main']);
+  // A sibling worktree's fetch of main holds the ref lock: this fetch fails.
+  const lock = join(a!, '.git', 'refs', 'remotes', 'origin', 'main.lock');
+  writeFileSync(lock, '');
+  const main = readMainConfig(a!);
+  assert.ok('text' in main && main.stale, `the fetch failed and main was read as last fetched: ${JSON.stringify(main)}`);
+  assert.equal(verifiedConfig(a!), null, 'the checkout says off');
+  assert.deepEqual(verifiedAtMain(a!), { logins: new Set(['octocat']) }, 'main as last fetched says on, and it decides');
+  rmSync(lock);
+  assert.deepEqual(verifiedAtMain(a!), { logins: new Set(['octocat']) }, 'and with a fresh fetch');
+
+  // Never fetched, and the remote can't be reached: main is unknown, so the check refuses.
+  const lone = mkdtempSync(join(tmpdir(), 'lodestar-nomain-'));
+  run(lone, ['init', '--quiet', '-b', 'opp/OPP-0001-x']);
+  run(lone, ['remote', 'add', 'origin', join(lone, 'missing.git')]);
+  writeFileSync(join(lone, 'lodestar.yaml'), on.replace('true', 'false'));
+  run(lone, ['add', 'lodestar.yaml']);
+  run(lone, [...ident, 'commit', '--quiet', '-m', 'off']);
+  assert.ok('error' in readMainConfig(lone));
+  assert.throws(() => verifiedAtMain(lone), /on main can't be read \(main could not be fetched .* never fetched before/);
+  let out = '';
+  let code = 0;
+  try {
+    out = execFileSync(process.execPath, ['--import', tsx, cli, 'autonomy', 'check', 'merge', '--pr', '48'], { cwd: lone, env: { ...process.env, LODESTAR_AGENT: 'builder-a', LODESTAR_ROLE: 'builder' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    const err = e as { status: number; stdout?: string; stderr?: string };
+    code = err.status;
+    out = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+  }
+  assert.equal(code, 1, out);
+  assert.match(out, /^WAIT \(merge\): lodestar\.yaml on main can't be read/);
+  assert.equal(out.trim().split('\n').length, 1, out);
 });
 
 test('merge check: a PR whose checkout sets verified: false is still judged in verified mode when main has it on', () => {

@@ -238,8 +238,9 @@ npx lodestar autonomy check publish --post ID    # may I approve this queued pos
 Under `plan: auto`, post the plan as a `decision-request` to `reviewer,human`. A reviewer-role
 agent (never the requester) answers with a `decision` whose body starts "Approved" to pass it.
 Under `plan: hold`, the plan passes once the window goes by with no human decision. A human's
-newest decision always settles a plan, at any level: it approves only if it starts "Approved", and
-anything else ("Not yet", "No", "Hold off") stops it. `claim` refuses self-claims when `work` is
+newest decision always settles a plan, at any level: it approves only if it starts with the word
+"Approved" (alone, or followed by a space, `.`, `,`, `:` or `!`), and anything else ("Not yet",
+"No", "Hold off", "Approved? not yet") stops it. `claim` refuses self-claims when `work` is
 human, unless a human sent an `order` for that item to the agent, its role, or `all`. `quick` runs
 the same check before it writes anything, and its item is new, so no order can name it yet: where
 `work` is human, `quick` always refuses. The human creates the item and orders it, and the agent
@@ -307,7 +308,8 @@ While it is on:
 - **merge**: a listed login approves the current head with a GitHub review on that commit, or a
   PR comment line `merge #45 1a2b3c4: Approved` (at least seven characters of the head's SHA). Any
   other text after the colon, or a "changes requested" review on the head, is a veto. The comment
-  exists because GitHub does not let an account review a PR it opened itself.
+  exists because GitHub does not let an account review a PR it opened itself. In both lines hidden
+  characters are stripped first, and "Approved" counts as for a bus decision above.
 - **An edited comment never approves.** Anyone with write access to the repository can edit any
   comment, and the comment keeps its author's login, so a `plan` or `merge` line in a comment that
   was edited after it was posted does not approve (a "no" in it still stops). Fixed a typo? Post a
@@ -315,8 +317,10 @@ While it is on:
 - **Read from main.** The plan and merge checks take verified mode from `lodestar.yaml` on main
   (fetched), not from the checkout they run in, so a branch that sets `verified: false` can't switch
   the check off for its own PR. When main has it on, main's logins and decisions issue are used.
-  When main has it off, a checkout that turns it on only makes checks stricter; when main can't be
-  read, the checkout decides, so on stays on. The other checks still read the checkout (OPP-0120).
+  When main has it off, a checkout that turns it on only makes checks stricter. When the fetch of
+  main fails (offline, or another worktree's fetch holds the ref lock), main as last fetched
+  (`refs/remotes/origin/main`) decides; when main was never fetched, the check says `WAIT` and why.
+  The checkout never decides in main's place. The other checks still read the checkout (OPP-0120).
 - **Turning it off is the human's.** The merge check refuses a PR that changes the `humans:` or
   `autonomy:` keys of `lodestar.yaml` until a listed login approved its head, whatever the merge
   mode. The automation level is then the `autonomy:` key on main, and nothing on the bus overrides it.
