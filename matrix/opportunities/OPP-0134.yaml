@@ -48,7 +48,7 @@ rationale:
 actuals:
   effort: 5
   completed_at: '2026-12-16'
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/77
   notes: "sendHold (steer.ts) is AND-ed with sendVerdict in posts run at the early check, the dry-run
     re-read and inside the send-lock take, only for approved posts and never on the sent-marker
     path. Anchor is queuedAt, so a hold that raced the approval counts; an unedited ok Approved
