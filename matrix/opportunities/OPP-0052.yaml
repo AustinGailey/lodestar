@@ -37,6 +37,7 @@ acceptance:
 actuals:
   effort: 8
   completed_at: 2026-12-16
+  pr: https://github.com/AustinGailey/lodestar/pull/64
   notes: "Built as OPP-0119's first slice (decision 0050), under the plan reviewer's 14 binding
     conditions. In verified mode with humans.decisions_issue, a listed login's comment lines on the
     issue hold or approve a queued post, pause or resume agent pickup, and set or clear the heading;
