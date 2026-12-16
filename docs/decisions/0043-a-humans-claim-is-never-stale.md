@@ -34,6 +34,14 @@ dispatch slot and let dispatch launch a session on the item, and showed as stale
   the report still show how long the claim has had no heartbeat.
 - **Known gap:** `lodestar release OPP-X --force` by an agent can still drop a human's claim. It is
   left unchanged here and filed as OPP-0104 ("release --force of a human's claim needs a human").
+- **The dispatch sweep fails closed on an unreadable presence record.** Its plan and its slot sweep
+  (`src/dispatch/dispatch.ts`) now call `humansOf`, so a presence record whose role cannot be read
+  makes the sweep throw `RoleUnknown`, naming the file, where before it ran without reading
+  presence records at all: always for a record that does not parse or names no id, and for a
+  record with an unreadable role when it may be about a claim holder the sweep asks about
+  (decision 0048). This is intended: the sweep cannot tell a person's quiet claim from a stale
+  agent's, so it frees no slot and launches nothing until a human repairs or removes the record.
+  It is not a bug to work around.
 - Bus identities are declared, not authenticated (decision 0002): an agent that registers itself
   as a human makes its claims unstealable. That is no worse than before, when such an agent already
   escaped the reaper.
