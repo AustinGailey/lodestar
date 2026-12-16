@@ -41,11 +41,16 @@ acceptance:
     headers, forged header lines, wrapping, and both commands end to end
 actuals:
   effort: 1
-  completed_at: '2026-12-15'
+  completed_at: '2026-12-16'
   pr: https://github.com/AustinGailey/lodestar/pull/52
   notes: "New src/bus/render.ts: `visible()` shows C0 (but LF and tab in a body), DEL and C1
     controls as control pictures or <U+XXXX>, and invisible format characters (bidi, zero-width,
     U+2028/2029, BOM) as <U+XXXX>; `renderMessage()` frames the body with a start line, a gutter on
     every line and an end line naming the message, cuts header fields at 80 characters, and wraps
     body lines behind the gutter when stdout is a terminal. inbox and thread both use it. Follow-up
-    OPP-0128 for the other commands that print bus text (posts, status, report, warnings)."
+    OPP-0128 for the other commands that print bus text (posts, status, report, warnings).
+    After review: the hidden-character test is one shared predicate, `hidden()` in src/untrusted.ts
+    (also used by validate), extended with every Cf character, tag characters, variation selectors,
+    Mongolian selectors, Hangul fillers, U+034F and lone surrogates; the from line names the first 3
+    recipients and counts the rest, and every tool line is cut to the terminal width (160 columns
+    without one), so the terminal never wraps sender text to column 0."
