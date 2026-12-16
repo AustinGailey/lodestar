@@ -42,5 +42,6 @@ scores:
 actuals:
   effort: 1
   completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/62
   notes: One Consequences bullet in decision 0043, checked against src/dispatch/dispatch.ts
     (humansOf in inputFrom and the slot sweep) and decision 0048's narrow refusal.
