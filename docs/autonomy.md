@@ -334,12 +334,56 @@ While it is on:
   (`GET /user`); when it is a listed login, no approval counts, no hold window passes, and
   `lodestar autonomy` prints a warning. Give agents their own account (a bot user or a GitHub App
   token) before relying on it.
-- **Not yet on GitHub (OPP-0119).** Work orders, releases, post decisions and the post stop, PI and
-  sprint decisions, the heading, the spend cap and its lift, and Observatory commands have no
-  GitHub route yet. While verified mode is on they refuse their bus path and say so, a publish
-  hold window cannot pass, and a weekly cap set on the bus stops counting (the `spend:` key of
-  `lodestar.yaml` still applies). Checks in `auto` are unaffected. Checking who last changed
-  `lodestar.yaml` itself is OPP-0120.
+- **Not yet on GitHub (OPP-0119).** Work orders, releases, rejecting a post on the bus, PI and
+  sprint decisions, the spend cap and its lift, and Observatory commands have no GitHub route yet.
+  While verified mode is on they refuse their bus path and say so, and a weekly cap set on the bus
+  stops counting (the `spend:` key of `lodestar.yaml` still applies). Without a decisions issue a
+  publish hold window cannot pass either. Checks in `auto` are unaffected. Checking who last
+  changed `lodestar.yaml` itself is OPP-0120. Holding or approving a post, pausing pickup and the
+  heading have a route: steering by reply, below.
+
+### Steering by reply
+
+In verified mode with a `decisions_issue`, a listed login steers the project from that issue, from
+any device, with one-line comments (decision 0050). Each command is its own line and starts the
+line; the keyword ignores case, and anything else in the comment is ignored:
+
+| Line | What it does |
+| --- | --- |
+| `post <ID>: hold` | Stops a queued post. Any text after the colon other than `Approved` holds it. |
+| `post <ID>: Approved` | Passes the post's hold window and the publish check (the author and legal rules still apply). |
+| `pickup: pause` | Agents pick up no new work in this project, like the spend pause, with the same carve-outs. |
+| `pickup: resume` | Ends a pause set this way. It never lifts the spend pause, and `spend resume` never lifts this one. |
+| `heading: pillar=a,b type=x theater=y milestone=m max-effort=N` | Sets the heading (any of the keys). `heading: clear` goes back to `lodestar.yaml`. |
+| `plan OPP-XXXX: Approved` | The plan check, as above. |
+
+The morning log (`lodestar report`) ends with the lines that apply that day, filled in and ready to
+copy: one `post <ID>: hold` per queued post, one `plan ...: Approved` per plan waiting, `pickup:
+pause` (or `resume` while paused) and the current heading. Post ids are long; copy them from the log.
+
+- **The checks read GitHub, every time.** `next`, `claim`, `quick`, the `work`, `select` and
+  `publish` checks, `posts approve`, `heading`, `dispatch` and `report` read the issue themselves.
+  Only a listed login's lines count. A line that widens what agents may do (`Approved`, `resume`, a
+  heading) counts only from an unedited comment while agents have their own GitHub account; a hold
+  or a pause counts from an edited comment and under shared credentials too. The newest line that
+  counts wins. A post line counts only after the post was queued and only while it is still queued.
+- **Unreadable means stopped.** If the issue can't be read (no token, GitHub down), pickup is paused
+  and says why, no hold window passes, and the heading is *unknown*: it selects nothing (items a
+  human selected still come first) and never falls back to a wider heading. Under shared
+  credentials a `pickup: pause` stands until verified mode is turned off, since no `resume` can count.
+- **Answers.** `lodestar steer pull` (run it on a timer or before `report`) answers each new
+  comment that holds a command-shaped line once: a receipt on the bus under `steer/`, and, when
+  agents have their own account, one reply on the issue in fixed words starting `lodestar:` (no
+  logins, project names or log text), at most ten a run and one per outside account. The receipt is
+  written before the reply, so a rerun never answers twice. Receipts are never evidence: nothing
+  that decides reads them. The next log confirms what was steered, from GitHub, with links.
+- **Off, nothing changes.** With verified mode off (on main) nothing is read and the log prints no
+  commands; without a decisions issue the log says why in one line and pickup and the heading
+  behave as before. `steer pull` refuses and writes nothing.
+- **Limits.** This repo can't use it yet: agents push with the human's account, so evidence is
+  `shared`. Give agents their own GitHub account (a bot user or an App token) first. Deleting a
+  human's hold or pause comment widens again, the gap OPP-0132 tracks. Lock the decisions issue to
+  collaborators to keep outside noise off it.
 
 **The way out is always GitHub.** If verified mode locks you out (a lost token, GitHub down, a
 login you no longer use), edit `lodestar.yaml` on main and set `verified: false`, through a PR you

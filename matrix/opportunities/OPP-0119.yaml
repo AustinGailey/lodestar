@@ -4,20 +4,22 @@ type: build
 pillar: governance
 status: candidate
 summary: "OPP-0049 shipped verified mode with GitHub evidence for the plan and
-  merge checks only. In verified mode every other human decision refuses its bus
-  path and has no GitHub route yet: work orders (order OPP-XXXX), release
-  (release OPP-XXXX: Approved), the publish check and the post stop (post ID:
-  Approved / any other text objects, which also lets a publish hold window pass
-  again), PI and sprint decisions (pi PI-NN: Approved, sprint SPRINT-NN:
-  Approved), the heading, the spend cap and its lift, and Observatory commands.
-  Add a listed-login comment route for each (reviewer condition 6 on OPP-0049),
-  with the same matching rules: created after the thing answered, start of line,
-  newest line wins."
+  merge checks only. OPP-0052 took the first slice (decision 0050): the post
+  stop and approval (post ID: Approved / any other text holds, which also lets a
+  publish hold window pass again), the heading, and a pickup pause, with the
+  shared line grammar in src/autonomy/routes.ts. In verified mode every other
+  human decision still refuses its bus path and has no GitHub route yet: work
+  orders (order OPP-XXXX), release (release OPP-XXXX: Approved), rejecting a
+  post on the bus, the legal gate, PI and sprint decisions (pi PI-NN: Approved,
+  sprint SPRINT-NN: Approved), the spend cap and its lift, and Observatory
+  commands. Add a listed-login comment route for each (reviewer condition 6 on
+  OPP-0049), reusing src/autonomy/routes.ts and the same matching rules: created
+  after the thing answered, start of line, newest line wins."
 source:
   - OPP-0049
 depends_on: []
 agent_mode: agent+review
 acceptance:
   - "Each human decision listed in the summary has a listed-login GitHub comment route in verified mode, matched at the start of a line, after the thing it answers, newest line winning"
-  - "A publish hold window can pass again in verified mode once objections to posts are read from GitHub"
+  - "The post stop, post approval and heading routes (and the publish hold window passing again) are done in OPP-0052 (decision 0050); this item covers the rest"
   - "Every route is tested with fixtures only, and verified mode off stays unchanged"

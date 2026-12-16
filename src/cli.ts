@@ -39,6 +39,7 @@ import { gateOf, prHead, requestReview, submitReview, VERDICTS, type Verdict } f
 import { MalformedRecord, skippedRecords, type Skipped } from './bus/malformed.ts';
 import { checkBus } from './bus/check.ts';
 import { openPulls, setStatus } from './review/github.ts';
+import { api } from './github.ts';
 import { githubIssues } from './sync/github-issues.ts';
 import { applySync, duplicates, planSync } from './sync/tracker.ts';
 import { AGENT_MODES, PILLARS, THEATERS, TYPES, day, type Theater } from './matrix/schema.ts';
@@ -65,6 +66,8 @@ import { DOCS_HELP, docsCommand } from './docs/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS, DEFAULT_SIGNAL_DAYS, MIN_SIGNAL_DAYS, KEEP_PERIODS } from './bus/reaper.ts';
 import { dispatchState, effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
 import { dispatchPass, passLine, resetSlot } from './dispatch/dispatch.ts';
+import { headingUnknownLine, pickupPause, steerSetup, steeredHeading, steeredPublish, steeringFor, type Steering } from './autonomy/steer.ts';
+import { describePull, plansWaiting, pullRefusal, steerPull } from './autonomy/steer-pull.ts';
 import { DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher } from './dispatch/launcher.ts';
 import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, planVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
 
@@ -205,6 +208,10 @@ Heading (docs/autonomy.md): the direction a human sets; where select is auto, ag
   heading set [--note TEXT] [--pillar A,B] [--theater A,B] [--type A,B] [--milestone A,B]
               [--include OPP,OPP] [--exclude OPP,OPP] [--max-effort N]   Human only. Replaces the heading
   heading clear                    Human only. Back to lodestar.yaml's heading (or none)
+
+Steering by reply (docs/autonomy.md, verified mode with humans.decisions_issue): a listed login's comment lines on the
+decisions issue: \`post ID: hold\`, \`post ID: Approved\`, \`pickup: pause\`, \`pickup: resume\`, \`heading: pillar=A type=T ...\`, \`heading: clear\`
+  steer pull [--dry-run]           Answer new steering comments once: a receipt on the bus each (never evidence; the checks read GitHub)
 
 Spend (docs/autonomy.md): what the runs cost, and the weekly cap that pauses pickup
   spend [show]                     This week's spend, the cap, and whether pickup is paused
@@ -406,6 +413,11 @@ function githubAccess(repo: string, cfg: NonNullable<ReturnType<typeof verifiedC
   return openEvidence(cfg, { token: process.env.GITHUB_TOKEN, slug: githubSlug(repo) });
 }
 
+/** Steering by reply (decision 0050): reads the decisions issue only when verified mode on main has one. */
+function steering(repo: string): Promise<Steering> {
+  return steeringFor(repo, { token: process.env.GITHUB_TOKEN, slug: githubSlug(repo) });
+}
+
 /** `lodestar autonomy` in verified mode: what counts, and whether agents share a listed account. */
 async function describeVerified(repo: string): Promise<string | null> {
   const cfg = verifiedConfig(repo);
@@ -414,6 +426,9 @@ async function describeVerified(repo: string): Promise<string | null> {
   const lines = [
     `verified mode: on. Human decisions count only from GitHub logins ${[...cfg.logins].join(', ')}; bus identities with the human role pass no check.`,
     `  plan decisions: comment lines \`plan OPP-XXXX: Approved\` ${cfg.decisionsIssue ? `on issue #${cfg.decisionsIssue}` : '(set humans.decisions_issue, or pass --issue N)'}; merges: a review on the head or \`merge #N <head sha>: Approved\`.`,
+    cfg.decisionsIssue
+      ? `  steering by reply: comment lines \`post ID: hold\`, \`pickup: pause\`, \`pickup: resume\`, \`heading: ...\` on issue #${cfg.decisionsIssue} (docs/autonomy.md "Steering by reply").`
+      : `  steering by reply: off until humans.decisions_issue is set.`,
     `  everything else a human decides has no GitHub route yet (OPP-0119). The way out is always humans.verified: false in ${CONFIG_FILE} on main.`,
   ];
   if (access.state !== 'ok') lines.push(`  WARNING: ${access.reason}`);
@@ -471,7 +486,7 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
           // The spend cap pauses pickup whatever the level says, and an order does not lift it.
           if (v.ok) {
             const holds = flags.opp ? listClaims(view).some((c) => c.opp === flags.opp && c.agent === agent.id) : false;
-            const pickup = pickupVerdict(spendStatus(repo, view, humans), agent, { holds });
+            const pickup = pickupVerdict(spendStatus(repo, view, humans), agent, { holds, steer: pickupPause(await steering(repo)) });
             if (!pickup.ok) v = pickup;
           }
           break;
@@ -483,7 +498,9 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
             const incidents = openIncidents(listIncidents(view));
             // An open incident's fix item lives on the bus until its claimant's PR adds it to the matrix.
             const opp = opps.find((o) => o.id === id) ?? incidents.find((i) => i.item.id === id)?.item ?? fail(`${id} is not in the matrix on this checkout`);
-            v = pickVerdict(opp, opps, { selectAuto: v.ok, heading: currentHeading(repo, view, humans).heading, incidents, external: externalOf(repo, opps, flags.index as string | undefined) });
+            const steered = steeredHeading(await steering(repo), () => currentHeading(repo, view, humans));
+            v = pickVerdict(opp, opps, { selectAuto: v.ok && !steered.unknown, heading: steered.current.heading, incidents, external: externalOf(repo, opps, flags.index as string | undefined) });
+            if (steered.unknown) v = { ...v, reason: `${v.reason} (${headingUnknownLine(steered.unknown)})` };
           }
           break;
         }
@@ -557,7 +574,7 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
           const id = (flags.post as string) ?? fail('autonomy check publish needs --post ID');
           const p = listPosts(view).find((x) => x.id === id) ?? fail(`no post ${id}`);
           const config = publishConfigOrDie(repo);
-          v = publishInVerified(repo, policy, config, p, approveVerdict(policy, config, agent, p, Date.now(), humans));
+          v = steeredPublish(await steering(repo), { policy, config, agent, post: p, humans }, () => publishInVerified(repo, policy, config, p, approveVerdict(policy, config, agent, p, Date.now(), humans)));
           break;
         }
       }
@@ -572,12 +589,20 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
 
 const csv = (v: string | boolean | undefined) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : []);
 
+/** In verified mode with a decisions issue, where the heading is set instead of the bus. */
+function headingOnGithub(repo: string): string | null {
+  const setup = steerSetup(repo);
+  if (setup.state !== 'on') return null;
+  return `${VERIFIED_NOTE}. The heading is set on GitHub: a listed login writes a comment line \`heading: pillar=A,B type=T theater=T milestone=M max-effort=N\` (any of them) or \`heading: clear\` on issue #${setup.issue} (docs/autonomy.md "Steering by reply")`;
+}
+
 async function heading(repo: string, sub: string | undefined, flags: Record<string, string | boolean | undefined>) {
-  const show = (view: BusView | null) => {
+  const show = async (view: BusView | null) => {
     const humans = decidingHumans(repo, view);
-    const current = currentHeading(repo, view, humans);
+    const steered = steeredHeading(await steering(repo), () => currentHeading(repo, view, humans));
+    const current = steered.current;
     const policy = currentPolicy(repo, view, humans);
-    console.log(describeHeading(current));
+    console.log(steered.unknown ? headingUnknownLine(steered.unknown) : describeHeading(current));
     console.log(
       policy.checks.select === 'auto'
         ? `  select is auto (level ${policy.level}): agents pick selected items first, then scored items that fit this heading`
@@ -600,7 +625,7 @@ async function heading(repo: string, sub: string | undefined, flags: Record<stri
         ...(flags.exclude ? { exclude: csv(flags.exclude) } : {}),
         ...(flags['max-effort'] !== undefined ? { max_effort: Number(flags['max-effort']) } : {}),
       };
-      if (verifiedConfig(repo)) fail(noGithubRouteYet('Setting the heading on the bus'));
+      if (verifiedConfig(repo)) fail(headingOnGithub(repo) ?? noGithubRouteYet('Setting the heading on the bus'));
       if (!Object.keys(raw).length) fail('heading set needs at least one of --note, --pillar, --theater, --type, --milestone, --include, --exclude, --max-effort');
       const parsed = Heading.safeParse(raw);
       if (!parsed.success) fail(`heading is invalid: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}`);
@@ -608,7 +633,7 @@ async function heading(repo: string, sub: string | undefined, flags: Record<stri
       return show(fetchBus(repo));
     }
     case 'clear':
-      if (verifiedConfig(repo)) fail(noGithubRouteYet('Clearing the heading on the bus'));
+      if (verifiedConfig(repo)) fail(headingOnGithub(repo) ?? noGithubRouteYet('Clearing the heading on the bus'));
       setHeading(repo, requireAgent(repo), null);
       return show(fetchBus(repo));
     default:
@@ -984,19 +1009,24 @@ async function main(argv: string[]) {
       const deciding = decidingHumans(repo, view);
       const policy = currentPolicy(repo, view, deciding);
       const selectAuto = policy.checks.select === 'auto';
-      const current = currentHeading(repo, view, deciding);
+      // In verified mode with a decisions issue, the heading and a pickup pause come from GitHub (decision 0050).
+      const steer = await steering(repo);
+      const steered = steeredHeading(steer, () => currentHeading(repo, view, deciding));
+      const current = steered.current;
       // The weekly spend cap pauses pickup: an agent is offered nothing while it is reached.
       const me = currentAgent(repo);
       const spend = spendStatus(repo, view, deciding);
-      const pickup = pickupVerdict(spend, deciderOf(repo, me ?? { role: 'builder' as const }));
+      const pause = pickupPause(steer);
+      const pickup = pickupVerdict(spend, deciderOf(repo, me ?? { role: 'builder' as const }), { steer: pause });
       if (!pickup.ok) return console.log(`PAUSED: ${pickup.reason}`);
       if (spend.paused) console.log(`PAUSED for agents: ${spend.reason}`);
+      if (pause?.paused) console.log(`PAUSED for agents: ${pause.reason}`);
       const opps = matrixOrDie(repo);
       const held = claimsHeld(view);
       const unnamed = unnamedClaimRefusal(held.unnamed);
       if (unnamed) return console.log(`HELD: nothing is offered. ${unnamed}.`);
-      const ready = nextReady(opps, held.claims, { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index), humans });
-      if (selectAuto) console.log(describeHeading(current));
+      const ready = nextReady(opps, held.claims, { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto: selectAuto && !steered.unknown, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index), humans });
+      if (selectAuto) console.log(steered.unknown ? headingUnknownLine(steered.unknown) : describeHeading(current));
       if (!ready.length) {
         if (flags.any) return console.log('Nothing ready and unclaimed.');
         return console.log(
@@ -1367,7 +1397,7 @@ async function main(argv: string[]) {
       const work = withVerifiedNote(repo, workVerdict(currentPolicy(repo, view, humans), who, { humans }));
       if (!work.ok) fail(`${work.reason} \`quick\` cannot take work on its own here: ask the human to create the item and send you an \`order\` for it, then \`lodestar claim\` it.`);
       // A quick item is a pickup like any other, so the spend pause stops it too.
-      const pickup = pickupVerdict(spendStatus(repo, view, humans), who);
+      const pickup = pickupVerdict(spendStatus(repo, view, humans), who, { steer: pickupPause(await steering(repo)) });
       if (!pickup.ok) fail(pickup.reason);
       const { agent, registered } = ensureRegistered(repo, view);
       if (registered) console.log(`registered ${agent.id} (${agent.role})`);
@@ -1449,7 +1479,7 @@ async function main(argv: string[]) {
       // The weekly spend cap: no new self-claim while pickup is paused, `--steal` included. A claim
       // this agent already holds is a heartbeat, and stays allowed.
       const holds = view ? listClaims(view).some((c) => c.opp === oppId && c.agent === agent.id) : false;
-      const pickup = pickupVerdict(spendStatus(repo, view, humans), decider, { holds, forHuman });
+      const pickup = pickupVerdict(spendStatus(repo, view, humans), decider, { holds, forHuman, steer: pickupPause(await steering(repo)) });
       if (!pickup.ok) fail(pickup.reason);
       const planMode = policy.checks.plan;
       const c = claim(repo, agent, oppId, branchFor(oppId, opp.title), { steal: flags.steal, note: flags.note, forHuman });
@@ -1644,6 +1674,18 @@ async function main(argv: string[]) {
       return;
     }
 
+    case 'steer': {
+      if (positionals[0] !== 'pull' || positionals.length > 1) fail('usage: lodestar steer pull [--dry-run]');
+      const s = await steering(repo);
+      const refusal = pullRefusal(s);
+      if (refusal) fail(refusal);
+      const agent = requireAgent(repo);
+      const token = process.env.GITHUB_TOKEN;
+      const poster = token ? (path: string, body: unknown) => api(token, path, { method: 'POST', body: JSON.stringify(body) }) : undefined;
+      const r = await steerPull(repo, agent, s, { dryRun: !!flags['dry-run'], poster, plans: plansWaiting(repo, closedOnMain(repo)) });
+      return console.log(describePull(r));
+    }
+
     case 'report': {
       const days = flags.days === undefined ? 1 : Number(flags.days);
       if (!(Number.isInteger(days) && days >= 1 && days <= 90)) fail('--days takes a whole number of days between 1 and 90');
@@ -1688,7 +1730,10 @@ async function main(argv: string[]) {
           input.source = id;
           input.warnings = indexSafeWarnings(input.warnings);
         }
-        const heading = currentHeading(path, view, deciding);
+        // Steering by reply (decision 0050): the heading and a pickup pause from the decisions issue, and the footer.
+        const steer = await steering(path);
+        const steered = steeredHeading(steer, () => currentHeading(path, view, deciding));
+        const heading = steered.current;
         // A file heading carries no date of its own: the last commit to lodestar.yaml is the nearest thing.
         if (heading.source === 'file') {
           try {
@@ -1698,7 +1743,13 @@ async function main(argv: string[]) {
             // not a git checkout, or the file is not committed yet: the report says where, not when
           }
         }
-        return buildReport(input, currentPolicy(path, view, deciding), humans, { days, heading, spend: spendStatus(path, view, deciding, input.now) });
+        return buildReport(input, currentPolicy(path, view, deciding), humans, {
+          days,
+          heading,
+          spend: spendStatus(path, view, deciding, input.now),
+          steering: steer,
+          ...(steered.unknown ? { headingUnknown: steered.unknown } : {}),
+        });
       };
       const reports = [];
       for (const path of paths) {
@@ -1923,7 +1974,11 @@ async function main(argv: string[]) {
             if (verifiedConfig(repo)) fail(noGithubRouteYet('Rejecting a post'));
             fail(`${agent.id} declares the human role but is not registered as a human on the bus (\`lodestar hello --role human\`); only a human rejects a post`);
           }
-          const decided = decidePost(repo, actor, id, sub, flags.reason, (p) => publishInVerified(repo, policy, config, p, approveVerdict(policy, config, deciderOf(repo, agent), p, Date.now(), humans)));
+          const steer = sub === 'approve' ? await steering(repo) : undefined;
+          const decided = decidePost(repo, actor, id, sub, flags.reason, (p) => {
+            const base = () => publishInVerified(repo, policy, config, p, approveVerdict(policy, config, deciderOf(repo, agent), p, Date.now(), humans));
+            return steer ? steeredPublish(steer, { policy, config, agent: deciderOf(repo, agent), post: p, humans }, base) : base();
+          });
           show(decided);
           // A run had taken this post: rejecting it stops every later run, but that one send may be out.
           const taken = decided.state === 'rejected' ? rejectedLockNote(decided) : undefined;
