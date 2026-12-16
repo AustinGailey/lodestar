@@ -46,7 +46,7 @@ scores:
 actuals:
   effort: 1
   completed_at: '2026-12-15'
-  pr: https://github.com/AustinGailey/lodestar/pull/PRNUM
+  pr: https://github.com/AustinGailey/lodestar/pull/71
   notes: "The race itself was closed by PR 53 (OPP-0121, decision 0064: mark_go, release_lock and unlock read, check
     and write under one flock on the locks folder), which merged while this plan waited. So the approved GO-file
     design was dropped rather than layered on top, and no new decision was written (0064 already covers it). This PR
