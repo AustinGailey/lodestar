@@ -48,5 +48,5 @@ rationale:
 actuals:
   effort: 1
   completed_at: '2026-12-15'
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/55
   notes: "runDue's dry-run branch now asks the same hold question as a real run, after the gate re-check and before the lock note, on the re-read record: a post with `sendHeld` or this machine's held marker is blocked with heldNote and `held: true`, the dry-run adapter is not called (no outbox file), and `posts run --dry-run` exits 3. The real-run check and the dry run share a small local helper named heldAtOf (not heldSince, so open PR #49, which adds an exported heldSince in src/bus/posts.ts, rebases cleanly). docs/publishing.md says so in the send-lock section and under the dry-run adapter. No decision record (the behaviour follows the existing real-run rule, OPP-0091)."
