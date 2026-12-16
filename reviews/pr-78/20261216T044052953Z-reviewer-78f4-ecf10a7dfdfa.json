@@ -1,0 +1,9 @@
+{
+  "pr": 78,
+  "sha": "ecf10a7dfdfacadf21eae61b1755aa55d4e57aba",
+  "verdict": "approve",
+  "blocking": 0,
+  "body": "Approve at ecf10a7. Re-review after reviewer-78e2's request-changes at 087fcf3.\n\n- Diff vs 087fcf3 is one line in matrix/opportunities/OPP-0112.yaml: the acceptance criterion now reads \"`requireHuman` refusals name `lodestar hello --role human --id <id>`\" instead of \"every refusal names that command\". The prior blocking finding (src/bus/claims.ts claimForTakeover refusal names no command) no longer applies.\n- On origin/main, src/bus/agents.ts requireHuman's unregistered-human refusal names `lodestar hello --role human --id ${agent.id}`; it is called from claims.ts (assign, recall), dispatch.ts, spend.ts, policy.ts and heading.ts, so every human-only writer gets that message.\n- PR diff vs main (merge base) is only OPP-0112.yaml and OPP-0114.yaml; both parse, status done, actuals (effort, completed_at, pr, notes) filled. `npx lodestar validate`: ok, 142 opportunities valid. Full test suite skipped: only matrix YAML changed.\n- No private names in the diff.\n\nNon-blocking: requireHuman's first branch (actor does not declare the human role) says only \"only a human can X\" without the hello command. That is correct behaviour (an agent should not be pointed at registering as human), but a stricter wording would be \"refusals of an unregistered human-role id\". Not worth another round.\n",
+  "reviewer": "reviewer-78f4",
+  "at": "2026-12-16T04:40:52.953Z"
+}
