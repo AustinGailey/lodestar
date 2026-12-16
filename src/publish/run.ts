@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BusConflict, fetchBus } from '../bus/bus.ts';
 import { RoleUnknown, type Agent } from '../bus/agents.ts';
+import type { CredentialSource } from '../vault/credential.ts';
 import { listPosts, markPublished, newSendRun, publishedCommand, recordAttempt, SendLocked, takeSendLock, type QueuedPost } from '../bus/posts.ts';
 import { oneLine } from '../matrix/pi.ts';
 import { adapterFor, type PublishConfig } from './config.ts';
@@ -49,6 +50,8 @@ export interface RunOptions {
   limit?: number;
   now?: number;
   env?: NodeJS.ProcessEnv;
+  /** The audited credential path (docs/vault.md). Absent: adapters read the environment, unaudited. */
+  credentials?: CredentialSource;
   humans?: Set<string>;
   /** Tests: stand in for the configured adapters. */
   adapterOf?: (post: QueuedPost) => Promise<PostingAdapter> | PostingAdapter;
@@ -122,7 +125,7 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
             out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: taken, ...(heldLock(post, now) ? { held: true as const } : {}) });
             continue;
           }
-          await adapter.publish(post, { env, repo });
+          await adapter.publish(post, { env, repo, credentials: opts.credentials });
           out.push({ ...base, outcome: 'dry-run', adapter: adapter.name });
           continue;
         }
@@ -184,7 +187,7 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
     // The send. Only a throw from this one call can free the lock for another try.
     let sent: { url?: string } | undefined;
     try {
-      sent = await adapter.publish(post, { env, repo });
+      sent = await adapter.publish(post, { env, repo, credentials: opts.credentials });
     } catch (e) {
       const uncertain = isUncertain(e);
       let detail = firstLine(e);

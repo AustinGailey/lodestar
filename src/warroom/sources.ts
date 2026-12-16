@@ -39,6 +39,25 @@ export function githubSlug(repo: string): string | null {
 }
 
 /**
+ * Where verified mode sees the repository (OPP-0136): GITHUB_REPOSITORY (null when unset or empty)
+ * and the remote main is read from (`LODESTAR_REMOTE`, default origin) parsed as `githubSlug` does
+ * (null when absent or not on GitHub). Kept apart so a pinned `humans.repository` can be compared
+ * with each; `githubSlug` and its callers are unchanged.
+ */
+export function githubSlugSources(repo: string): { env: string | null; origin: string | null; remote: string } {
+  const remote = process.env.LODESTAR_REMOTE ?? 'origin';
+  let origin: string | null = null;
+  try {
+    const url = git(repo, ['remote', 'get-url', remote]);
+    const m = /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url);
+    origin = m ? m[1]! : null;
+  } catch {
+    origin = null;
+  }
+  return { env: process.env.GITHUB_REPOSITORY || null, origin, remote };
+}
+
+/**
  * Read a bus directory with its list function (the one shape check per record kind, in
  * src/bus/malformed.ts). A file that doesn't parse or has the wrong shape is skipped with a
  * warning: one hand-edited bus file must not blind the Observatory.
@@ -84,15 +103,14 @@ async function readPrs(repo: string, view: BusView, doneOpps: Set<string>, warni
     try {
       const bad: Skipped[] = [];
       const request = readRequest(view, pr, bad);
-      if (!request) {
-        if (bad.length) warnings.push(`review records for PR #${pr} are malformed; skipped`);
-        continue;
-      }
-      if (open ? !open.has(pr) : request.opp && doneOpps.has(request.opp)) continue;
+      if (!request && !bad.some((b) => b.path.endsWith('/request.json'))) continue; // no request at all: not shown
+      // Without a token and without a readable request there is no item to test, so the PR is shown (fail visible).
+      if (open ? !open.has(pr) : request?.opp && doneOpps.has(request.opp)) continue;
       const reviews = listReviews(view, pr, bad);
-      if (bad.length) warnings.push(`review records for PR #${pr} are malformed; skipped`);
+      if (!request) warnings.push(`review request for PR #${pr} is unreadable; shown as pending`);
+      else if (bad.length) warnings.push(`review records for PR #${pr} are malformed; skipped`);
       const unreadable = bad.filter((b) => !b.path.endsWith('/request.json')).map((b) => b.path);
-      out.push({ request, reviews, head: heads.get(pr) ?? null, ...(unreadable.length ? { unreadable } : {}) });
+      out.push({ pr, ...(request ? { request } : {}), reviews, head: heads.get(pr) ?? null, ...(unreadable.length ? { unreadable } : {}) });
     } catch {
       warnings.push(`review records for PR #${pr} are malformed; skipped`);
     }

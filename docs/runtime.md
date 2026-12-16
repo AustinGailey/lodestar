@@ -31,6 +31,9 @@ dispatcher only; a driver passes each attempt in once. `before` and `after` fire
 once per call, denied calls included, so `AuditRecorder` records every attempt. The model gets a denial as a tool result with the reason. A run that does not finish within
 `max_turns` stops with a `TurnLimitError`.
 
+`AuditRecorder` keeps its record in memory. The record that outlives the process, with an agent id and
+the connector scope on every row, is `PersistentAudit`: see [the vault and audit log](vault.md).
+
 ## Run the example offline
 
 ```ts

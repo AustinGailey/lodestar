@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { transact, type BusView, type Change } from '../bus/bus.ts';
 import { identityOf, type Agent } from '../bus/agents.ts';
 import { newEvent, stampOf, type OpsEvent } from '../bus/events.ts';
+import type { CredentialSource } from '../vault/credential.ts';
 import { adapterConfigOf, loadChannelAdapter, sanitizeReading } from './adapters.ts';
 import { CHANNEL_ID, PLATFORMS, type AdapterConfig, type Channel, type ChannelAdapter, type ChannelHealth, type ChannelReading, type ChannelSnapshot, type ChannelView, type HealthLevel } from './types.ts';
 
@@ -16,6 +17,8 @@ const DAY = 24 * HOUR;
 
 export interface ReadOptions {
   env?: NodeJS.ProcessEnv;
+  /** The audited credential path (docs/vault.md). Absent: adapters read the environment, unaudited. */
+  credentials?: CredentialSource;
   /** The time of the check, in ms. Defaults to now. */
   now?: number;
   /** How long one adapter read may take. Defaults to 30s. */
@@ -78,7 +81,7 @@ export async function readChannel(repo: string, channel: Channel, by: string, op
   try {
     const read = adapter.read.bind(adapter);
     const raw = await Promise.race([
-      (async () => read(channel, { env, repo }))(),
+      (async () => read(channel, { env, repo, credentials: opts.credentials }))(),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)}s` : `${timeoutMs}ms`}`)), timeoutMs);
       }),

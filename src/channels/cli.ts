@@ -6,6 +6,7 @@
 import { fetchBus, type BusView } from '../bus/bus.ts';
 import { requireAgent } from '../bus/agents.ts';
 import { buildKit, writeKit } from './kit.ts';
+import { withCredentials } from '../vault/cli.ts';
 import { channelViews, checkChannels, listSnapshots } from './monitor.ts';
 import { addChannel, CHANNELS_FILE, findChannel, loadChannels, setChannel } from './registry.ts';
 import { CHANNEL_STATUSES, PLATFORMS, type Channel, type ChannelStatus, type ChannelView, type KitBrief, type Platform } from './types.ts';
@@ -184,7 +185,8 @@ export async function channelsCommand(repo: string, sub: string | undefined, pos
         ? positionals.map((ref) => findChannel(all, ref) ?? (() => { throw new Error(`no channel "${ref}" in ${CHANNELS_FILE}`); })())
         : all;
       const dryRun = !!flags['dry-run'];
-      const { snapshots, skipped, warnings } = await checkChannels(repo, agent, picked, { dryRun });
+      // With LODESTAR_VAULT_DIR set, credentials go through the vault and each use is recorded (docs/vault.md).
+      const { snapshots, skipped, warnings } = await withCredentials(process.env, agent.id, (credentials) => checkChannels(repo, agent, picked, { dryRun, credentials }));
       for (const s of snapshots) console.log(`${s.channel}: ${s.ok ? `read through ${s.adapter}` : `could not be read (${s.error})`}`);
       for (const s of skipped.filter((s) => positionals.length || !/^status is (planned|paused|retired)$/.test(s.why))) console.log(`${s.id}: skipped, ${s.why}`);
       for (const w of warnings) console.log(`warning logged: ${w.title}`);

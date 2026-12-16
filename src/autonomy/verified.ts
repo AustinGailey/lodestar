@@ -6,6 +6,7 @@
  *     github: [octocat]        # the logins that count as the human
  *     verified: true           # opt-in; default false
  *     decisions_issue: 12      # where plan decisions are written as comments
+ *     repository: owner/name   # the only GitHub repository evidence is read from (OPP-0136)
  *
  * Off (no `humans:` key, or `verified: false`), nothing here runs and no GitHub call is made: every
  * check behaves as before. On, a bus identity with the human role passes no check (`decidingHumans`
@@ -32,13 +33,28 @@ import { linesOf, oneLineText, PLAN_LINE } from './routes.ts';
 const CONFIG = 'lodestar.yaml';
 
 /** A GitHub login: letters, digits and single dashes, at most 39 characters. */
-const Login = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/, 'is not a GitHub login');
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+const Login = z.string().regex(LOGIN, 'is not a GitHub login');
+
+/** A GitHub repository name: letters, digits, `.`, `_` and `-`, at most 100 characters, never `.` or `..`. */
+const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/;
+
+/** `owner/name`, strictly: the owner a GitHub login, exactly one slash, the name a repository name. */
+export function isRepositorySlug(s: string): boolean {
+  const parts = s.split('/');
+  if (parts.length !== 2) return false;
+  const [owner, name] = parts as [string, string];
+  return LOGIN.test(owner) && REPO_NAME.test(name) && name !== '.' && name !== '..';
+}
+
+const Repository = z.string().refine(isRepositorySlug, 'is not a GitHub repository (owner/name)');
 
 export const HumansSettings = z
   .object({
     github: z.array(Login).default([]),
     verified: z.boolean().default(false),
     decisions_issue: z.number().int().positive().optional(),
+    repository: Repository.optional(),
   })
   .strict();
 export type HumansSettings = z.infer<typeof HumansSettings>;
@@ -47,6 +63,8 @@ export type HumansSettings = z.infer<typeof HumansSettings>;
 export interface VerifiedConfig {
   logins: Set<string>;
   decisionsIssue?: number;
+  /** `humans.repository`: the pinned `owner/name`, as written. */
+  repository?: string;
 }
 
 /** The `humans:` key of lodestar.yaml, or null without one. Throws, saying why, when it is invalid. */
@@ -69,7 +87,11 @@ export function parseHumans(raw: unknown): HumansSettings {
 
 function toVerified(s: HumansSettings | null): VerifiedConfig | null {
   if (!s?.verified) return null;
-  return { logins: new Set(s.github.map((l) => l.toLowerCase())), ...(s.decisions_issue ? { decisionsIssue: s.decisions_issue } : {}) };
+  return {
+    logins: new Set(s.github.map((l) => l.toLowerCase())),
+    ...(s.decisions_issue ? { decisionsIssue: s.decisions_issue } : {}),
+    ...(s.repository ? { repository: s.repository } : {}),
+  };
 }
 
 /** Verified mode's settings when it is on in this checkout, else null. */
@@ -267,19 +289,99 @@ export type Access =
   | { state: 'shared'; fetch: Fetcher; slug: string; logins: Set<string>; decisionsIssue?: number; reason: string }
   | { state: 'missing'; reason: string };
 
+/** GitHub App installation tokens (Actions' GITHUB_TOKEN among them) start with this, case-sensitively. */
+const APP_TOKEN_PREFIX = 'ghs_';
+/** The call that proves an installation token: only an App installation can list its repositories here. */
+const APP_PROBE = '/installation/repositories?per_page=1';
+
 export function sharedCredentialReason(login: string): string {
   return `agents use the GitHub account ${oneLineText(login, 39)}, which is listed under humans.github, so anything they write on GitHub looks like the human's and verified evidence is refused. Give agents their own account (a bot user or a GitHub App token), or set humans.verified: false in ${CONFIG}`;
 }
 
 /**
- * Open GitHub for verified evidence: a token, the repo, and the token's own login (`GET /user`).
- * A token whose login is listed is shared with the human (decision 0002 shares credentials): its
- * evidence is `shared`, and nothing it could have written counts as the human's.
+ * Where the GitHub repository was seen (`githubSlugSources`): GITHUB_REPOSITORY (null when unset or
+ * empty) and the remote lodestar reads main from (`LODESTAR_REMOTE`, default origin), parsed as a
+ * GitHub `owner/name` (null when it is missing or not on GitHub).
  */
-export async function openEvidence(cfg: VerifiedConfig, env: { token?: string; slug?: string | null; fetcher?: (token: string) => Fetcher }): Promise<Access> {
+export interface SlugSources {
+  env?: string | null;
+  origin?: string | null;
+  remote?: string;
+}
+
+export interface EvidenceEnv {
+  token?: string;
+  /** The repository as `githubSlug` gives it. Ignored when `seen` is given; otherwise read as GITHUB_REPOSITORY. */
+  slug?: string | null;
+  seen?: SlugSources;
+  fetcher?: (token: string) => Fetcher;
+}
+
+/**
+ * The repository GitHub evidence is read from (OPP-0136).
+ *  - `humans.repository` pinned: the pin, for every read. GITHUB_REPOSITORY or the remote naming
+ *    any other repository (compared ignoring case, nothing else normalised) is `missing`, saying
+ *    which disagreed. A remote that is absent or not on GitHub names no repository.
+ *  - no pin: GITHUB_REPOSITORY, then the remote, as `githubSlug` does; neither is `unknown`.
+ * Pure: makes no call. `openEvidence` runs it before the token check and any GitHub read; an
+ * `unknown` repository is reported after the token check, as before a pin existed.
+ */
+export function evidenceRepo(
+  cfg: Pick<VerifiedConfig, 'repository'>,
+  seen: SlugSources,
+): { state: 'ok'; slug: string } | { state: 'unknown'; reason: string } | { state: 'missing'; reason: string } {
+  const env = seen.env || null;
+  const origin = seen.origin || null;
+  const pin = cfg.repository;
+  if (!pin) {
+    const slug = env ?? origin;
+    return slug ? { state: 'ok', slug } : { state: 'unknown', reason: 'the GitHub repository is unknown (no GitHub origin, no GITHUB_REPOSITORY), so GitHub evidence counts as missing' };
+  }
+  const differs = (v: string | null) => v !== null && v.toLowerCase() !== pin.toLowerCase();
+  const remote = oneLineText(seen.remote ?? 'origin', 100);
+  const say = (source: string, value: string, fix: string) => ({
+    state: 'missing' as const,
+    reason: `humans.repository pins ${pin} in ${CONFIG}, but ${source} names ${oneLineText(value, 200)}, so GitHub evidence is not read and counts as missing. ${fix}`,
+  });
+  if (differs(env)) return say('GITHUB_REPOSITORY', env!, `Correct GITHUB_REPOSITORY to ${pin} (or unset it)`);
+  if (differs(origin)) return say(`the remote ${remote}`, origin!, `Point LODESTAR_REMOTE at a remote for ${pin} (a fork clone whose origin is the fork needs this), or correct the remote ${remote}`);
+  return { state: 'ok', slug: pin };
+}
+
+/** The `lodestar autonomy` warning when verified mode is on without a pinned repository, else null. */
+export function repositoryPinWarning(cfg: VerifiedConfig | null): string | null {
+  if (!cfg || cfg.repository) return null;
+  return `WARNING: humans.repository is not set in ${CONFIG}, so GitHub evidence is read from whichever repository GITHUB_REPOSITORY or the origin remote names. Pin it (humans.repository: owner/name) on main`;
+}
+
+/**
+ * Open GitHub for verified evidence: a token, the repo, and who the token acts as. The repository
+ * is settled before any token is sent to GitHub.
+ *  - A token starting `ghs_` is a GitHub App installation token (Actions' GITHUB_TOKEN is one). It
+ *    is confirmed with `GET /installation/repositories`, never `GET /user`, which it can't call. An
+ *    App writes as `<app>[bot]`, which `Login` rejects, so it is never a listed login: `ok`. A probe
+ *    that fails or answers in the wrong shape is `missing`, with no fallback, so a user token with
+ *    `ghs_` pasted in front can't pass.
+ *  - Every other token (classic and fine-grained PATs, OAuth and user-to-server tokens) is read with
+ *    `GET /user`. A token whose login is listed is shared with the human (decision 0002 shares
+ *    credentials): its evidence is `shared`, and nothing it could have written counts as the human's.
+ */
+export async function openEvidence(cfg: VerifiedConfig, env: EvidenceEnv): Promise<Access> {
+  const repo = evidenceRepo(cfg, env.seen ?? { env: env.slug ?? null });
+  if (repo.state === 'missing') return repo;
   if (!env.token) return { state: 'missing', reason: 'no GITHUB_TOKEN is set, so GitHub evidence of a human decision cannot be read and counts as missing' };
-  if (!env.slug) return { state: 'missing', reason: 'the GitHub repository is unknown (no GitHub origin, no GITHUB_REPOSITORY), so GitHub evidence counts as missing' };
+  if (repo.state === 'unknown') return { state: 'missing', reason: repo.reason };
   const fetch = (env.fetcher ?? liveFetcher)(env.token);
+  const base = { fetch, slug: repo.slug, logins: cfg.logins, ...(cfg.decisionsIssue ? { decisionsIssue: cfg.decisionsIssue } : {}) };
+  if (env.token.startsWith(APP_TOKEN_PREFIX)) {
+    try {
+      const got = (await fetch(APP_PROBE)) as { total_count?: unknown; repositories?: unknown };
+      if (typeof got?.total_count !== 'number' || !Array.isArray(got.repositories)) throw new Error('the answer has no total_count and repositories list');
+    } catch (e) {
+      return { state: 'missing', reason: `the token looks like a GitHub App installation token (${APP_TOKEN_PREFIX}), but GET /installation/repositories failed (${oneLineText((e as Error).message)}), so evidence of a human decision counts as missing` };
+    }
+    return { state: 'ok', ...base };
+  }
   let login: string;
   try {
     const me = (await fetch('/user')) as { login?: unknown };
@@ -288,7 +390,6 @@ export async function openEvidence(cfg: VerifiedConfig, env: { token?: string; s
   } catch (e) {
     return { state: 'missing', reason: `GitHub could not be read (${oneLineText((e as Error).message)}), so evidence of a human decision counts as missing` };
   }
-  const base = { fetch, slug: env.slug, logins: cfg.logins, ...(cfg.decisionsIssue ? { decisionsIssue: cfg.decisionsIssue } : {}) };
   if (cfg.logins.has(login.toLowerCase())) return { state: 'shared', ...base, reason: sharedCredentialReason(login) };
   return { state: 'ok', ...base };
 }

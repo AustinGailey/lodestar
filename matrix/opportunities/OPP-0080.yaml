@@ -1,0 +1,14 @@
+id: OPP-0080
+title: Anchor the audit log head on the bus
+type: build
+pillar: governance
+status: candidate
+summary: The audit chain has no key, so a rewrite or a cut tail is caught only
+  against a head recorded elsewhere. Today a human records it by hand (lodestar
+  audit verify). Post the head to the bus on a schedule and have verify check
+  the latest posted head, so the check does not depend on someone remembering.
+source:
+  - OPP-0016
+depends_on: []
+agent_mode: agent+review
+acceptance: []

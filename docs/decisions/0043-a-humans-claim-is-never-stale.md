@@ -34,6 +34,7 @@ dispatch slot and let dispatch launch a session on the item, and showed as stale
   the report still show how long the claim has had no heartbeat.
 - **Known gap:** `lodestar release OPP-X --force` by an agent can still drop a human's claim. It is
   left unchanged here and filed as OPP-0104 ("release --force of a human's claim needs a human").
+  Closed by decision 0052.
 - **The dispatch sweep fails closed on an unreadable presence record.** Its plan and its slot sweep
   (`src/dispatch/dispatch.ts`) now call `humansOf`, so a presence record whose role cannot be read
   makes the sweep throw `RoleUnknown`, naming the file, where before it ran without reading

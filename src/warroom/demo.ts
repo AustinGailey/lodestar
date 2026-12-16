@@ -13,7 +13,7 @@ import type { OpsEvent, Severity as EventSeverity } from '../bus/events.ts';
 import type { ChannelView } from '../channels/types.ts';
 import { decideTransition, publishTransition, type QueuedPost } from '../bus/posts.ts';
 import { branchFor } from '../bus/claims.ts';
-import { evaluate, type Review } from '../review/review.ts';
+import { evaluate, type Review, type ReviewRequest } from '../review/review.ts';
 import type { Opportunity, Theater } from '../matrix/schema.ts';
 import { CommandError, decisionBody, need, optional, orderBody, recipients, type Commander, type CommandResult } from './commands.ts';
 import type { Portfolio, StarState } from './project.ts';
@@ -155,7 +155,7 @@ export class DemoWorld implements Commander {
   messages: Message[] = [];
   events: OpsEvent[] = [];
   posts: QueuedPost[] = [];
-  prs: (PrState & { merged?: boolean })[] = [];
+  prs: (PrState & { request: ReviewRequest; merged?: boolean })[] = [];
   apps: AppStatus[];
   /** Reactions the simulated agents owe the human, run on the next ticks. */
   private pending: (() => void)[] = [];
@@ -204,11 +204,13 @@ export class DemoWorld implements Commander {
 
     const head41 = '9f3c2a1e5b7d4c3a2b1f0e9d8c7b6a5f4e3d2c1b';
     this.prs.push({
+      pr: 41,
       request: { pr: 41, author: 'builder-a1f0', branch: 'opp/OPP-0111-agent-runtime-harness', opp: 'OPP-0111', at: iso(1) },
       reviews: [{ pr: 41, sha: head41, reviewer: 'reviewer-0a7e', verdict: 'approve', blocking: 0, at: iso(0.6), body: 'Looks good.' }],
       head: head41,
     });
     this.prs.push({
+      pr: 43,
       request: { pr: 43, author: 'builder-c3d9', branch: 'opp/OPP-0121-discord-onboarding-flow', opp: 'OPP-0121', at: iso(0.4) },
       reviews: [],
       head: 'c0ffee1234567890abcdef1234567890abcdef12',

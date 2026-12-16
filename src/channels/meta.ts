@@ -90,6 +90,7 @@
  * Not provided: mentions, repliesWaiting, oldestWaitingHours and failedPosts. The Page fields
  * `unread_message_count` and `unread_notif_count` exist, but unread is not the same as unanswered.
  */
+import { credential } from '../vault/credential.ts';
 import type { AdapterConfig, ChannelAdapter, ChannelReading } from './types.ts';
 
 /** The only origin these adapters talk to. */
@@ -270,9 +271,7 @@ function adapter(f: Flavour, config: AdapterConfig, deps: { fetch?: typeof fetch
       const id = metaId(config[f.field])!;
       const version = versionOf(config.version)!;
       const name = config.token_env!;
-      // hasOwn: a name like __proto__ must read as unset, not as an inherited object.
-      const raw = Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined;
-      const token = (typeof raw === 'string' ? raw : '').trim();
+      const token = ((await credential(ctx, { connector: f.name, scope: 'read', name })) ?? '').trim();
       if (!token) throw new Error(`environment variable ${name} is not set; a human sets it where \`lodestar channels check\` runs`);
       if (!/^[\x21-\x7e]+$/.test(token)) throw new Error(`the value of ${name} does not look like a Meta access token; create a new one and set ${name} again`);
       const doFetch = deps.fetch ?? fetch;
