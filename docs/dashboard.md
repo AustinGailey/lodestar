@@ -45,9 +45,10 @@ In this order:
   on A); it is thick and colored while A is not done. Arrows are drawn with right angles in the
   gutters between the boxes and never behind a box; arrows out of one item leave as one trunk.
   Finished items are muted boxes. A claimed item has the accent border and a "claimed" tag ("stale"
-  once the claim has gone stale), and still shows its status, its WSJF and "blocked". A title takes
-  up to two lines. The map is laid out left to right, or top to bottom when that is what fits the
-  card on a 1280px screen; one that fits neither way keeps its size and scrolls inside its frame.
+  once an agent's claim has gone stale; a person's claim never does), and still shows its status,
+  its WSJF and "blocked". A title takes up to two lines. The map is laid out left to right, or top
+  to bottom when that is what fits the card on a 1280px screen; one that fits neither way keeps its
+  size and scrolls inside its frame.
 - **Sprint burndown**: points remaining at the end of each day against the ideal line, read from git
   history exactly as `lodestar sprint burndown` reads it. The sprint's goal is shown. With no sprint
   to chart there is one line saying why instead of an empty chart.
@@ -66,7 +67,10 @@ legends sit with the table and the map they explain. Each chart has a table with
 
 - **Live** means seen within the claim TTL: the agent's last sign of life on the bus is no older than
   the time after which a claim goes stale (24 hours unless `LODESTAR_CLAIM_TTL_HOURS` says otherwise).
-- **Stale** is a claim whose last heartbeat is older than that.
+- **Stale** is an agent's claim whose last heartbeat is older than that. A claim held by a person
+  (a human identity, as `humansOf` reads them) is never stale: people do not heartbeat, so their
+  claim holds until they release it (decision 0043). When a holder's role cannot be read, its claim
+  is not marked stale either, since it may be a person's; the page still builds.
 - **Ages** are coarse on purpose: "under 1 hour", then whole hours up to two days, then whole days.
 - One instant drives all of them. With `--date` it is the end of that day (UTC) and nothing else, so
   running the command twice on the same checkout and bus gives a byte-identical file. Without

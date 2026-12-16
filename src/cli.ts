@@ -988,8 +988,16 @@ async function main(argv: string[]) {
         console.error('warning: the private name list could not be read, so titles, goals and agent ids are left out of the page (`lodestar privacy check`)');
         privacy = 'unreadable';
       }
+      // A person's claim is never stale (decision 0043). Presence records too damaged to tell who is a
+      // person must not break the page: then no claim is marked stale.
+      let humans: ReadonlySet<string> | 'unreadable' = new Set<string>();
+      try {
+        if (view) humans = humansOf(view);
+      } catch {
+        humans = 'unreadable';
+      }
       const html = renderDashboard(
-        buildDashboard({ opps, bus: view ? { claims: listClaims(view), agents: listAgents(view) } : null, sprint: sprintForDashboard(repo, flags.sprint, new Date(now).toISOString().slice(0, 10)), weeks, privacy }, now),
+        buildDashboard({ opps, bus: view ? { claims: listClaims(view), agents: listAgents(view), humans } : null, sprint: sprintForDashboard(repo, flags.sprint, new Date(now).toISOString().slice(0, 10)), weeks, privacy }, now),
       );
       try {
         writeFileSync(flags.out, html);
