@@ -306,6 +306,36 @@ export function steeredPublish(
   return waits ? { ok: false, reason: `${v.reason}. ${VERIFIED_NOTE}; a listed login can pass it with a comment line \`post ${post.id}: Approved\` on issue #${s.read.issue}` } : v;
 }
 
+/**
+ * A hold at the send step (OPP-0134, decision 0069): the send check for an approved post, next to
+ * `sendVerdict`. Undefined means steering has nothing to say (off, inert, silence, not approved).
+ *  - unreadable (`missing`: no token, a failed read, or setup `unknown`): refused, fail closed. Not a
+ *    send hold (exit 3 is for locks a human settles): nothing is written and the next run tries again.
+ *  - the newest counted `post` line naming this post since it was queued is a hold: refused. The
+ *    anchor is queuedAt, not the approval, so a hold that raced the agent's approval counts too.
+ *  - an unedited `post ID: Approved` newer than the hold releases it, only in `ok` (`counted` and
+ *    `namesPost` drop an edited or shared approval and an ambiguous handle's, so the hold stands).
+ * Pure over the read already made: it runs inside the send-lock transaction and calls nothing.
+ */
+export function sendHold(s: Steering, post: Pick<QueuedPost, 'id' | 'queuedAt' | 'state'>, ids: readonly string[] | undefined): Verdict | undefined {
+  if (!s.read || post.state !== 'approved') return undefined;
+  const r = s.read;
+  const where = r.issue ? `issue #${r.issue}` : 'the decisions issue';
+  if (r.state === 'missing') {
+    return {
+      ok: false,
+      reason: `not sent: ${r.reason ?? 'the decisions issue could not be read'}. ${VERIFIED_NOTE}; a listed login can hold an approved post on ${where}, and while that can't be read it is not sent. The next run tries again`,
+    };
+  }
+  const say = postSay(s, post, ids);
+  if (say?.route.kind !== 'post' || say.route.approve) return undefined;
+  const how =
+    r.state === 'ok'
+      ? `A listed login's unedited comment line \`post ${post.id}: Approved\` on ${where} releases it`
+      : `${r.reason ?? 'agents share a listed account'}. While agents share a listed account an approval can't count and rejecting on the bus is refused in verified mode: the hold stands until verified mode is turned off (humans.verified: false in ${CONFIG} on main)`;
+  return { ok: false, reason: `held on GitHub: \`post ${post.id}: ...\` by ${say.login} (${say.url}), so it is not sent. ${how}` };
+}
+
 // ---------------------------------------------------------------------------------------------
 // The log's footer
 

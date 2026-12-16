@@ -1,0 +1,21 @@
+id: OPP-0147
+title: Course panel wording for a GitHub or unknown heading
+type: build
+pillar: governance
+status: candidate
+summary: "Since OPP-0134 the Observatory's GET /api/settings returns the heading the
+  checks read in verified mode: source `github`, or source `none` with
+  `heading.headingUnknown`. The panel already shows the server's `heading.line`,
+  but its header subtitle and the section meta only know `bus` and `file`, so
+  for `github` or unknown they fall back to their open-water words, and the
+  clear button's tooltip says nothing about GitHub. The look and wording of the
+  Observatory are the human's call: decide what these three should say."
+source:
+  - OPP-0134
+depends_on: []
+agent_mode: human-led
+acceptance:
+  - "A human decides the words the course panel's subtitle, section meta and
+    clear-button tooltip show when the heading's source is `github` and when it
+    is unknown"
+  - "The panel shows those words, with no other change to its layout"
