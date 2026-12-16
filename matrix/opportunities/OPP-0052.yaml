@@ -2,7 +2,7 @@ id: OPP-0052
 title: "Reply-to-steer: a short reply to the morning log becomes the human's decision on the bus"
 type: automation
 pillar: agility-accessibility
-status: scored
+status: done
 summary: "The human can steer from a workstation with the CLI or the dashboard, and from anywhere
   else only by asking a session to act for them. Let a short reply to the morning log do it: the log
   ends with the few commands that apply today (hold a post, pause a project, approve or stop a plan,
@@ -34,3 +34,18 @@ acceptance:
     saying so
   - Hold a post, pause pickup for a project, approve or stop a plan and set the heading are covered
   - Every carried decision records the reply it came from
+actuals:
+  effort: 8
+  completed_at: 2026-12-16
+  pr: https://github.com/AustinGailey/lodestar/pull/64
+  notes: "Built as OPP-0119's first slice (decision 0050), under the plan reviewer's 14 binding
+    conditions. In verified mode with humans.decisions_issue, a listed login's comment lines on the
+    issue hold or approve a queued post, pause or resume agent pickup, and set or clear the heading;
+    plan lines are unchanged from 0049. The checks read GitHub themselves every time (pickup, the
+    heading, the publish check); `lodestar steer pull` writes a receipt per comment (never evidence)
+    before any bounded `lodestar:` reply, and the morning log ends with the reply commands that apply
+    and what was steered, from GitHub. The acceptance's 'bus decision' is read from GitHub at each
+    check instead of copied to the bus, so a forged bus record can never steer; the bus keeps the
+    receipt that records which reply was carried. Fail closed when the issue can't be read. This repo
+    can't use it until agents have their own GitHub account. Scoped out to follow-ups: short post
+    handles (OPP-0133), holding an approved post and the Observatory's heading display (OPP-0134)."

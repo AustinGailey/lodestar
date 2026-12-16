@@ -1,0 +1,39 @@
+id: OPP-0121
+title: "release gate: abort cannot race mark_go"
+type: build
+pillar: golden-path
+status: done
+summary: "The release gate's mark_go read the lock and renamed a GO copy over it; an `--abort <token>` landing
+  between the read and the rename recorded `aborted` and then saw the lock come back. Every lock mutator now
+  reads, checks and writes under one exclusive flock on the locks folder (decision 0064)."
+source:
+  - quick:builder-e5a5
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "mark_go, release_lock (--abort, no-verify --done) and unlock read, check and write the lock under one
+    exclusive flock, so they never interleave."
+  - "An --abort that lands inside mark_go's read-to-rename window waits, then removes the GO lock: no lock is
+    left and only the aborted row exists (deterministic test with a hook in that window)."
+  - "An --abort that wins means mark_go exits 1 with a clear message, prints no GO, and leaves no lock or temp file."
+  - "The reliability suite passes."
+actuals:
+  effort: 2
+  completed_at: '2026-12-16'
+  pr: https://github.com/AustinGailey/lodestar/pull/53
+  notes: "lane(app) in reliability/lodestar/gate.py: an exclusive flock on the locks folder held across read-check-write in mark_go, release_lock and unlock; mark_go drops its temp file on error; a no-op _in_lane hook for tests. Two deterministic tests in test_external.py (abort inside the mark_go window waits and leaves no lock; abort that wins means no GO, exit via SystemExit, no lock). Decision 0064. Filed OPP-0127 (no-verify --done hit by SIGTERM exits 0). OPP-0103 untouched."

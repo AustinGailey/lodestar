@@ -142,44 +142,170 @@ export function readAgent(view: BusView, id: string): AgentRecord | null {
 }
 
 /**
- * Who holds which role: id and role of every presence record. Every check that asks "is this a
- * human?" or "is this a reviewer?" reads this one list, so a skipped presence record must never
- * change it. A skipped record that still shows a string `id` and a known `role` keeps them; one
- * that does not (it does not parse, or the role is unreadable) could be a human whose settings
- * would stop counting, a reviewer whose "no" on a plan would vanish, or another role sitting on the
- * id "human": this refuses, naming the file, instead of answering without it.
+ * A role question nobody can answer: the presence record(s) of `ids` cannot say which role they
+ * hold (decision 0048). It is a `BusConflict`, so a command refuses with it and a transaction writes
+ * nothing. Code that catches errors around a role check rethrows it, never treats it as "no".
  */
-export function rolesOf(view: BusView | null): Agent[] {
-  const skipped: Skipped[] = [];
-  const agents: Agent[] = view ? listAgents(view, skipped).map(({ id, role }) => ({ id, role })) : [];
-  const unknown: string[] = [];
-  for (const { path, value } of skipped) {
-    const { id, role } = (value !== null && typeof value === 'object' ? value : {}) as Partial<Agent>;
-    if (typeof id === 'string' && ROLES.includes(role as Role)) agents.push({ id, role: role as Role });
-    else unknown.push(path);
-  }
-  if (unknown.length) {
-    throw new BusConflict(
-      `cannot tell who is a human or a reviewer: unreadable presence record(s) on the bus: ${unknown.join(', ')}. ` +
+export class RoleUnknown extends BusConflict {
+  constructor(
+    readonly paths: string[],
+    readonly ids: string[],
+  ) {
+    super(
+      `cannot tell who is a human or a reviewer: unreadable presence record(s) on the bus: ${paths.join(', ')}. ` +
         'Nothing that depends on a role or on the automation level is answered until a human repairs or removes them (`lodestar validate --bus` lists every malformed record).',
     );
+    this.name = 'RoleUnknown';
   }
+}
+
+/** The id a presence record's file name gives: `agents/<id>.json`, nothing nested; else null. */
+const fileId = (path: string): string | null => /^agents\/([^/]+)\.json$/.exec(path)?.[1] ?? null;
+
+/**
+ * What the presence records say about roles. `agents`: the id and role of every record that shows
+ * both. `unknown`: ids whose role nobody can tell, each with the files that make it so. Only a
+ * record that parses into an object with a string `id`, under a file name of the form
+ * `agents/<name>.json`, and whose role alone cannot be read, makes ids unknown: its `id` and the
+ * `<name>` of its file (one id when they agree, both when they differ). Anything else that cannot
+ * be read (it does not parse, is not an object, has no string `id`, sits in a sub-folder) could be
+ * about any id, so this throws `RoleUnknown` as before: decision 0048 keeps the full refusal there.
+ */
+function readRoles(view: BusView | null): { agents: Agent[]; unknown: Map<string, string[]> } {
+  const skipped: Skipped[] = [];
+  const agents: Agent[] = view ? listAgents(view, skipped).map(({ id, role }) => ({ id, role })) : [];
+  const unknown = new Map<string, string[]>();
+  const anyId: string[] = [];
+  for (const { path, value } of skipped) {
+    const record = value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Partial<Agent>) : null;
+    const { id, role } = record ?? {};
+    if (typeof id === 'string' && ROLES.includes(role as Role)) {
+      agents.push({ id, role: role as Role });
+      continue;
+    }
+    const named = fileId(path);
+    if (!record || typeof id !== 'string' || named === null) {
+      anyId.push(path);
+      continue;
+    }
+    for (const who of new Set([id, named])) unknown.set(who, [...(unknown.get(who) ?? []), path]);
+  }
+  if (anyId.length) throw new RoleUnknown(anyId, []);
+  return { agents, unknown };
+}
+
+/**
+ * Who holds which role: id and role of every presence record. Every check that asks "is this a
+ * human?" or "is this a reviewer?" reads the same records, so a skipped presence record must never
+ * change the answer. A skipped record that still shows a string `id` and a known `role` keeps them;
+ * one that does not could be a human whose settings would stop counting, a reviewer whose "no" on a
+ * plan would vanish, or another role sitting on the id "human". This whole list refuses on any such
+ * record, naming the file (`RoleUnknown`). `humansOf` and `reviewersOf` refuse only a question about
+ * an id such a record may be about (decision 0048).
+ */
+export function rolesOf(view: BusView | null): Agent[] {
+  const { agents, unknown } = readRoles(view);
+  if (unknown.size) throw new RoleUnknown([...new Set([...unknown.values()].flat())].sort(), [...unknown.keys()].sort());
   return agents;
+}
+
+/**
+ * The ids that hold a role, read as a `Set`. While no presence record is unreadable it is a plain
+ * set. While some are (`unknown`), it answers `has(id)` exactly for every id no such record may be
+ * about, and throws `RoleUnknown` naming the file for an id one may be about. Every way of reading
+ * the whole set (iterating, spreading, `size`, `forEach`, `keys`/`values`/`entries`, `Array.from`,
+ * `new Set(x)`, the set operations, `JSON.stringify`) throws while any id is unknown: a member
+ * might be missing, or one present might not belong. So an answer about known ids is the answer a
+ * repaired bus gives whatever role the damaged record held, and anything else refuses.
+ */
+export class RoleSet extends Set<string> {
+  #unknown = new Map<string, string[]>();
+
+  static of(members: Iterable<string>, unknown: Map<string, string[]>): RoleSet {
+    const out = new RoleSet(members);
+    out.#unknown = new Map(unknown);
+    return out;
+  }
+
+  /** The ids whose role cannot be read, with their files. Empty when every presence record is readable. */
+  get unknown(): ReadonlyMap<string, readonly string[]> {
+    return this.#unknown;
+  }
+
+  #whole(): void {
+    if (this.#unknown.size) throw new RoleUnknown([...new Set([...this.#unknown.values()].flat())].sort(), [...this.#unknown.keys()].sort());
+  }
+
+  override has(id: string): boolean {
+    const paths = this.#unknown.get(id);
+    if (paths) throw new RoleUnknown(paths, [id]);
+    return super.has(id);
+  }
+  override get size(): number {
+    this.#whole();
+    return super.size;
+  }
+  override forEach(fn: (value: string, key: string, set: Set<string>) => void, thisArg?: unknown): void {
+    this.#whole();
+    super.forEach(fn, thisArg);
+  }
+  override keys(): SetIterator<string> {
+    this.#whole();
+    return super.keys();
+  }
+  override values(): SetIterator<string> {
+    this.#whole();
+    return super.values();
+  }
+  override entries(): SetIterator<[string, string]> {
+    this.#whole();
+    return super.entries();
+  }
+  override [Symbol.iterator](): SetIterator<string> {
+    this.#whole();
+    return super[Symbol.iterator]();
+  }
+  /** A Set stringifies to `{}` without being iterated: never let that pass for "no one". */
+  toJSON(): string[] {
+    this.#whole();
+    return [...super.values()];
+  }
+}
+
+// The set operations (Node 22+) read the receiver's members directly, not through the methods
+// above: each refuses while any id is unknown. `this.size` is the check (it throws then).
+for (const op of ['union', 'intersection', 'difference', 'symmetricDifference', 'isSubsetOf', 'isSupersetOf', 'isDisjointFrom'] as const) {
+  const original = (Set.prototype as unknown as Record<string, unknown>)[op];
+  if (typeof original !== 'function') continue;
+  Object.defineProperty(RoleSet.prototype, op, {
+    configurable: true,
+    writable: true,
+    value: function (this: RoleSet, ...args: unknown[]) {
+      void this.size;
+      return (original as (...a: unknown[]) => unknown).apply(this, args);
+    },
+  });
 }
 
 /**
  * Who counts as a human: every identity registered with the role, plus the bare id "human" unless
  * something registered under it with another role. The automation level, the spend cap, the
- * heading, plan approvals, orders and the publish and legal checks all read this set.
+ * heading, plan approvals, orders and the publish and legal checks all read this set. An id whose
+ * presence record has an unreadable role is unknown (`RoleSet`); while `agents/human.json` is one,
+ * so is the bare id "human".
  */
-export function humansOf(view: BusView | null): Set<string> {
-  const agents = rolesOf(view);
-  const out = new Set(agents.filter((a) => a.role === 'human').map((a) => a.id));
-  if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.add('human');
-  return out;
+export function humansOf(view: BusView | null): RoleSet {
+  const { agents, unknown } = readRoles(view);
+  const out = agents.filter((a) => a.role === 'human').map((a) => a.id);
+  if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.push('human');
+  return RoleSet.of(out, unknown);
 }
 
 /** Who counts as a reviewer (their newest decision settles a plan where the plan check is auto). */
-export function reviewersOf(view: BusView | null): Set<string> {
-  return new Set(rolesOf(view).filter((a) => a.role === 'reviewer').map((a) => a.id));
+export function reviewersOf(view: BusView | null): RoleSet {
+  const { agents, unknown } = readRoles(view);
+  return RoleSet.of(
+    agents.filter((a) => a.role === 'reviewer').map((a) => a.id),
+    unknown,
+  );
 }

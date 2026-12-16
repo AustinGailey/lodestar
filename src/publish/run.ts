@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BusConflict, fetchBus } from '../bus/bus.ts';
-import type { Agent } from '../bus/agents.ts';
+import { RoleUnknown, type Agent } from '../bus/agents.ts';
 import { heldSince, listPosts, markPublished, newSendRun, publishedCommand, recordAttempt, SendLocked, takeSendLock, type QueuedPost } from '../bus/posts.ts';
 import { oneLine } from '../matrix/pi.ts';
 import { adapterFor, type PublishConfig } from './config.ts';
@@ -58,6 +58,12 @@ export interface RunOptions {
 const sentMarker = (repo: string, id: string) => join(repo, '.lodestar', 'sent', `${id}.json`);
 /** A local note that a send may have gone out: the post is not sent again from here until a human settles it. */
 const heldMarker = (repo: string, id: string) => join(repo, '.lodestar', 'held', `${id}.json`);
+/**
+ * Since when a post is held, if it is: the hold on its bus record, else this machine's held marker.
+ * A real run and a dry run ask the same question, so they say the same thing.
+ */
+const heldAtOf = (repo: string, post: QueuedPost): string | undefined =>
+  post.sendHeld ? heldSince(post.sendHeld) : (existsSync(heldMarker(repo, post.id)) ? 'recorded on this machine only' : undefined);
 
 
 export async function runDue(repo: string, agent: Agent, opts: RunOptions): Promise<RunResult[]> {
@@ -76,7 +82,14 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
       out.push({ ...base, outcome: 'blocked', detail: 'the post id is not safe to use as a file name' });
       continue;
     }
-    const early = sendVerdict(opts.config, listed, now, opts.humans);
+    let early: { ok: boolean; reason: string };
+    try {
+      early = sendVerdict(opts.config, listed, now, opts.humans);
+    } catch (e) {
+      // A role nobody can read (decision 0048): this post is blocked; the others are judged as usual.
+      if (!(e instanceof RoleUnknown)) throw e;
+      early = { ok: false, reason: firstLine(e) };
+    }
     if (!early.ok) {
       out.push({ ...base, outcome: 'blocked', detail: early.reason });
       continue;
@@ -97,7 +110,13 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
           continue;
         }
         if (adapter.dryRun) {
-          // A dry run writes nothing to the bus, but it says what a real run would: a taken post is blocked.
+          // A dry run writes nothing to the bus, but it says what a real run would: a held post and a
+          // taken post are blocked, in the order a real run checks them. The re-read record decides.
+          const heldAt = heldAtOf(repo, post);
+          if (heldAt) {
+            out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: heldNote(post.id, heldAt), held: true });
+            continue;
+          }
           const taken = lockNote(post, now);
           if (taken) {
             out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: taken, ...(heldLock(post, now) ? { held: true as const } : {}) });
@@ -114,12 +133,17 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
       }
       // An earlier send that may have gone out: sending again could put the post up twice. The
       // hold is on the bus record and in a local marker, in case the bus could not be reached then.
-      const heldAt = listed.sendHeld ? heldSince(listed.sendHeld) : (existsSync(heldMarker(repo, listed.id)) ? 'recorded on this machine only' : undefined);
+      const heldAt = heldAtOf(repo, listed);
       if (heldAt) {
         out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: heldNote(listed.id, heldAt), held: true });
         continue;
       }
     } catch (e) {
+      // A role nobody can read (decision 0048): this post is not sent, and nothing is recorded.
+      if (e instanceof RoleUnknown) {
+        out.push({ ...base, outcome: 'blocked', adapter: adapter?.name, detail: firstLine(e) });
+        continue;
+      }
       // Nothing was sent and this run holds no lock: the attempt is recorded without a run id, so
       // it can never remove a lock another run holds.
       const detail = firstLine(e);

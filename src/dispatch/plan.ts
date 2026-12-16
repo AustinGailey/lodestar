@@ -14,6 +14,7 @@ import { isStaleFor, unnamedClaimRefusal, UNREADABLE_HOLDER, type Claim } from '
 import type { OpsEvent } from '../bus/events.ts';
 import type { Message } from '../bus/messages.ts';
 import { pickupVerdict, type SpendStatus } from '../bus/spend.ts';
+import type { SteerPause } from '../autonomy/steer.ts';
 import { workVerdict, type Policy } from '../autonomy/policy.ts';
 import type { Heading } from '../matrix/heading.ts';
 import type { ExternalDeps } from '../matrix/ids.ts';
@@ -90,8 +91,14 @@ export interface DispatchInput {
   policy: Policy;
   heading: Heading;
   humans: Set<string>;
+  /** Who decides checks, when that differs from `humans` (verified mode, decision 0049: nobody on the bus). */
+  deciders?: Set<string>;
   /** The week's spend and cap (`spendStatus`). While it pauses pickup, nothing is launched. */
   spend: SpendStatus;
+  /** A pickup pause a listed login set on GitHub (verified mode, decision 0050). While it pauses pickup, nothing is launched. */
+  steer?: SteerPause;
+  /** Set when the heading can't be read from GitHub (decision 0050): it then selects nothing. */
+  headingUnknown?: string;
   config: DispatchConfig;
   /** A lower limit for this pass (`--limit`). It never raises the one in lodestar.yaml. */
   limit?: number;
@@ -136,7 +143,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   }
   // The weekly spend cap pauses pickup, and a launched session is a pickup: it could not claim
   // anyway, so starting it would only spend more. A human order does not lift it.
-  const pickup = pickupVerdict(input.spend, SESSION);
+  const pickup = pickupVerdict(input.spend, SESSION, { steer: input.steer });
   if (!pickup.ok) {
     plan.room = 0;
     plan.blocked = pickup.reason.replace(/\.$/, '');
@@ -151,7 +158,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
     return plan;
   }
 
-  const offered = nextReady(opps, claims, { limit: Infinity, now, selectAuto: policy.checks.select === 'auto', heading, external: input.external, humans });
+  const offered = nextReady(opps, claims, { limit: Infinity, now, selectAuto: policy.checks.select === 'auto' && !input.headingUnknown, heading, external: input.external, humans });
   for (const next of offered) {
     const id = next.opp.id;
     const slot = slotOf.get(id);
@@ -160,7 +167,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
     else if (slot && isStarting(slot, config, now)) wait(`a session (${slot.launch!.agent}) is already starting on it`);
     else if (slot && failedStarts(slot, config, now) >= MAX_FAILED_STARTS) wait(`${MAX_FAILED_STARTS} sessions did not claim it: a human looks at it, then \`lodestar dispatch reset ${id}\``);
     else {
-      const work = workVerdict(policy, SESSION, { opp: id, messages, humans });
+      const work = workVerdict(policy, SESSION, { opp: id, messages, humans: input.deciders ?? humans });
       if (!work.ok) wait(work.reason);
       else if (plan.launches.length < room) plan.launches.push(next);
       else if (launchedToday >= config.maxPerDay) wait(`the daily ceiling is reached (${launchedToday} of ${config.maxPerDay} launches in the last 24h)`);

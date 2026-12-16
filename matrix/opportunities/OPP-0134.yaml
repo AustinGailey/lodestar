@@ -1,0 +1,19 @@
+id: OPP-0134
+title: "Steering by reply: hold an approved post before it is sent, and show the
+  GitHub heading in the Observatory"
+type: build
+pillar: governance
+status: candidate
+summary: OPP-0052 reads a post line only while the post is queued, and the
+  Observatory's settings panel still shows the checkout's heading in verified
+  mode. Let a listed login's post hold also stop an approved post before the
+  send check, and let the Observatory show the heading the checks read (from
+  GitHub, or unknown), with fixtures-only tests (decision 0050).
+source:
+  - OPP-0052
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "A listed login's `post <ID>: hold` written after a post was approved stops it at the send check, under decision 0050's rules"
+  - "The Observatory's settings show the heading the checks read in verified mode (from GitHub, or unknown with why)"
+  - "Tested with fixtures only; verified mode off stays unchanged"

@@ -1,0 +1,41 @@
+id: OPP-0116
+title: "RoleSet: no way around unknown roles, guarded by a lint check"
+type: build
+pillar: security-stability
+status: scored
+summary: "The review of PR 44 reproduced ways to read a RoleSet that skip its
+  unknown-role refusal: Set.prototype.has.call, structuredClone, the
+  Set.prototype size getter through getOwnPropertyDescriptor, and
+  Object.keys/Object.assign (which give empty results). None is used in src
+  today. Also RoleSet.unknown returns the internal Map, typed ReadonlyMap but
+  mutable at runtime. Add a grep or lint guard in npm run check that fails when
+  src uses these on role sets, and return a copy (or frozen view) from unknown."
+source:
+  - pr:#44
+rationale:
+  effort: "A copy from one getter, and a source-scan test with a list of banned
+    patterns plus its own fixtures. Confidence medium. Evidence:
+    src/bus/agents.ts, test/unknown-role.test.ts."
+  value: "Keeps the unknown-role refusal of RoleSet (OPP-0093, now merged) from
+    being bypassed by future code; nothing in src does so today. Confidence
+    high. Evidence: src/bus/agents.ts, OPP-0093."
+  time_criticality: "No current call site uses any of the bypasses. Confidence
+    high. Evidence: src/bus/agents.ts."
+  risk_reduction: "unknown returns the internal Map (agents.ts:231), mutable at
+    runtime, and Set.prototype reads skip the refusal; a guard stops a later
+    change from quietly reopening the gap. Confidence medium. Evidence:
+    src/bus/agents.ts, docs/decisions/0048-unknown-role-narrow-refusal.md."
+  feasibility: "Returning a copy from unknown is trivial; the guard has no lint
+    setup to hang on (check is typecheck, test, validate), so it becomes a test
+    that greps src, which can only approximate 'on role sets'. Confidence
+    medium. Evidence: src/bus/agents.ts, package.json."
+depends_on: []
+agent_mode: agent+review
+acceptance: []
+scores:
+  value: 2
+  time_criticality: 1
+  risk_reduction: 3
+  feasibility: 7
+  effort: 2
+  toil_hours_per_week: 0

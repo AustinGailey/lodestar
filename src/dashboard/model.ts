@@ -9,7 +9,7 @@
  * a source, a branch, a path, a commit or an address.
  */
 import type { AgentRecord } from '../bus/agents.ts';
-import { CLAIM_TTL_HOURS, isStale, type Claim } from '../bus/claims.ts';
+import { CLAIM_TTL_HOURS, isStaleFor, type Claim } from '../bus/claims.ts';
 import { buildGraph } from '../matrix/graph.ts';
 import { isQualified } from '../matrix/ids.ts';
 import { PILLARS, STATUSES, type Opportunity } from '../matrix/schema.ts';
@@ -30,8 +30,12 @@ export type Privacy = RegExp | null | 'unreadable';
 
 export interface DashboardInputs {
   opps: Opportunity[];
-  /** Null when the bus was not read (unreachable, or `--no-bus`). */
-  bus: { claims: Claim[]; agents: AgentRecord[] } | null;
+  /**
+   * Null when the bus was not read (unreachable, or `--no-bus`). `humans` is the human identities
+   * (`humansOf`): a claim one of them holds is never stale (decision 0043). `unreadable` when the
+   * presence records could not be read at all, in which case no claim is marked stale.
+   */
+  bus: { claims: Claim[]; agents: AgentRecord[]; humans: ReadonlySet<string> | 'unreadable' } | null;
   /** The sprint to show and its burndown, or why there is no chart. */
   sprint: { sprint: Sprint; burndown: Burndown } | { note: string };
   weeks?: number;
@@ -139,6 +143,25 @@ export function agentLabels(agents: Pick<AgentRecord, 'id' | 'role'>[], extraIds
   return labels;
 }
 
+/**
+ * "Might this id be a person?", as a set that never throws. `humansOf` gives a `RoleSet` whose
+ * `has` throws `RoleUnknown` for an id whose presence record has an unreadable role; the page must
+ * still build, so such an id counts as possibly a person, and its claim is not marked stale (as
+ * `claim` refuses to steal from a possible human). With no readable roles at all, everyone is.
+ * Only `has` is ever asked (by `isStaleFor`), so the other members are never read.
+ */
+function personCheck(humans: ReadonlySet<string> | 'unreadable'): ReadonlySet<string> {
+  const has = (id: string): boolean => {
+    if (humans === 'unreadable') return true;
+    try {
+      return humans.has(id);
+    } catch {
+      return true;
+    }
+  };
+  return { has } as Pick<ReadonlySet<string>, 'has'> as ReadonlySet<string>;
+}
+
 export function buildDashboard(inputs: DashboardInputs, now: number): Dashboard {
   const { opps, bus, privacy = null } = inputs;
   const weeks = inputs.weeks ?? DEFAULT_WEEKS;
@@ -159,7 +182,9 @@ export function buildDashboard(inputs: DashboardInputs, now: number): Dashboard 
     if (label !== id) return label;
     return pub(id) ?? roleOf.get(id) ?? 'agent';
   };
-  const holderOf = (c: Claim | undefined): Holder | null => (c ? { label: labelOf(c.agent), age: coarseAge(c.heartbeatAt, now), stale: isStale(c, now) } : null);
+  const humans = personCheck(bus?.humans ?? new Set<string>());
+  const stale = (c: Claim): boolean => isStaleFor(c, humans, now);
+  const holderOf = (c: Claim | undefined): Holder | null => (c ? { label: labelOf(c.agent), age: coarseAge(c.heartbeatAt, now), stale: stale(c) } : null);
 
   const open = new Set(opps.filter((o) => o.status !== 'done' && o.status !== 'rejected').map((o) => o.id));
   const held = new Map(claims.filter((c) => open.has(c.opp)).map((c) => [c.opp, c]));
@@ -185,7 +210,7 @@ export function buildDashboard(inputs: DashboardInputs, now: number): Dashboard 
     };
   });
 
-  const graph = buildGraph(opps, claims, { now });
+  const graph = buildGraph(opps, claims, { now, humans });
   const connected = new Set(graph.edges.flatMap((e) => [e.from, e.to]));
   const mapNodes = graph.nodes
     .filter((n) => connected.has(n.opp.id))
@@ -212,7 +237,7 @@ export function buildDashboard(inputs: DashboardInputs, now: number): Dashboard 
       holds: claims
         .filter((c) => c.agent === a.id && open.has(c.opp))
         .sort((x, y) => x.opp.localeCompare(y.opp))
-        .map((c) => ({ id: c.opp, age: coarseAge(c.heartbeatAt, now), stale: isStale(c, now) })),
+        .map((c) => ({ id: c.opp, age: coarseAge(c.heartbeatAt, now), stale: stale(c) })),
     }))
     .sort((a, b) => Number(b.live) - Number(a.live) || b.holds.length - a.holds.length || a.label.localeCompare(b.label) || a.key.localeCompare(b.key))
     .map(({ key: _key, ...row }) => row);

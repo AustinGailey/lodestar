@@ -16,7 +16,7 @@ import { randomBytes } from 'node:crypto';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { BusConflict, transact, type BusView } from '../bus/bus.ts';
-import { identityOf, type Agent } from '../bus/agents.ts';
+import { identityOf, RoleUnknown, type Agent } from '../bus/agents.ts';
 import { stampOf } from '../bus/events.ts';
 import type { Message } from '../bus/messages.ts';
 
@@ -145,7 +145,9 @@ export function listOverrides(view: BusView, humans: Set<string>): Override[] {
       const { by, at, ...rest } = raw;
       const s = Settings.safeParse(rest);
       if (s.success && !validateSettings(s.data)) out.push({ ...s.data, by, at });
-    } catch {
+    } catch (e) {
+      // An author whose role cannot be read may be a human: the level is not answered (decision 0048).
+      if (e instanceof RoleUnknown) throw e;
       // a malformed record never changes the policy
     }
   }
@@ -198,7 +200,11 @@ export function workVerdict(policy: Policy, agent: Agent, opts: { opp?: string; 
   return { ok: false, reason: `automation level ${policy.level}: a human assigns work here. Wait for an order, or ask the human.` };
 }
 
-const APPROVE = /^\s*approved\b/i;
+/**
+ * An approving decision: "Approved" as the whole answer, or followed by a space, `.`, `,`, `:` or
+ * `!`. "Approved? not yet" and "Approvedish" are a no. Verified mode's GitHub lines use it too.
+ */
+export const APPROVE = /^\s*approved(?:$|[\s.,:!])/i;
 
 /**
  * Plan approval for `opp`, from the thread's messages. The newest decision-request by `requester`

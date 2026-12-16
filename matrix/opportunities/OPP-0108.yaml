@@ -3,16 +3,50 @@ title: "Publishing: a dry run of posts run reports a send-held post as held, not
   as a dry run"
 type: build
 pillar: golden-path
-status: candidate
+status: done
 summary: "In runDue (src/publish/run.ts) the dry-run branch runs before the
   send-hold check, so `posts run --dry-run` reports an approved post with
   `sendHeld` (or a local held marker) as `dry run ... nothing sent` and writes
-  its outbox file, while a real run reports it as blocked and held (exit 3
-  since OPP-0091). A dry run should say what a real run would: report it as
-  blocked with the held note and `held: true`. Nothing is sent either way, so
-  this is wording and exit code only. Found while building OPP-0091."
+  its outbox file, while a real run reports it as blocked and held (exit 3 since
+  OPP-0091). A dry run should say what a real run would: report it as blocked
+  with the held note and `held: true`. Nothing is sent either way, so this is
+  wording and exit code only. Found while building OPP-0091."
 source:
   - OPP-0091
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "`posts run --dry-run` reports an approved post with `sendHeld` or a local
+    held marker as blocked with the held note and `held: true`, and exits 3, as
+    a real run does."
+  - The dry run writes no outbox file for that post and nothing to the bus.
+  - Posts that are not held are reported exactly as before in a dry run.
+  - Tests cover the record hold and the local-marker hold; `npm run check`
+    passes.
+scores:
+  value: 2
+  time_criticality: 1
+  risk_reduction: 2
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "posts run --dry-run would say what a real run does for a send-held post
+    (blocked, held), so a rehearsal stops promising a send. Confidence high.
+    Evidence: src/publish/run.ts, OPP-0091."
+  time_criticality: "Needs a post with a send hold, which only follows an
+    unfinished send; nothing is sent either way. Confidence high. Evidence:
+    OPP-0091."
+  risk_reduction: "A dry run that hides a held post can lead a person to expect a
+    send that will be refused; wording and exit code only. Confidence medium.
+    Evidence: src/publish/run.ts."
+  feasibility: "In runDue the held check (sendHeld or the local marker, heldNote)
+    already exists after the dry-run branch; move it ahead or repeat it there.
+    Confidence high. Evidence: src/publish/run.ts."
+  effort: "Reorder one check in runDue and add a dry-run test for a held post.
+    Confidence high. Evidence: src/publish/run.ts."
+actuals:
+  effort: 1
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/55
+  notes: "runDue's dry-run branch now asks the same hold question as a real run, after the gate re-check and before the lock note, on the re-read record: a post with `sendHeld` or this machine's held marker is blocked with heldNote and `held: true`, the dry-run adapter is not called (no outbox file), and `posts run --dry-run` exits 3. The real-run check and the dry run share a small local helper named heldAtOf (not heldSince, so open PR #49, which adds an exported heldSince in src/bus/posts.ts, rebases cleanly). docs/publishing.md says so in the send-lock section and under the dry-run adapter. No decision record (the behaviour follows the existing real-run rule, OPP-0091)."
