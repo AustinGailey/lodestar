@@ -289,6 +289,7 @@ humans:
   github: [your-login]     # the GitHub logins that count as the human
   verified: true           # opt-in; default false
   decisions_issue: 12      # an issue where plan decisions are written as comments
+  repository: owner/name   # the GitHub repository evidence is read from (recommended)
 ```
 
 `verified: true` with an empty `github` list is invalid (`lodestar validate` says so), and so is any
@@ -324,6 +325,18 @@ While it is on:
 - **Turning it off is the human's.** The merge check refuses a PR that changes the `humans:` or
   `autonomy:` keys of `lodestar.yaml` until a listed login approved its head, whatever the merge
   mode. The automation level is then the `autonomy:` key on main, and nothing on the bus overrides it.
+- **Pin the repository.** `repository: owner/name` names the one GitHub repository every evidence
+  read uses (plan, merge and steering by reply). Without it the repository is `GITHUB_REPOSITORY`,
+  else the remote lodestar reads main from, so a wrong env (a fork runner, a copied workflow) would
+  point the checks at another repository's issue and reviews; `lodestar autonomy` warns while it is
+  unset. It is read from main like the logins, and changing it is a guarded `humans:` change. With
+  a pin, a `GITHUB_REPOSITORY` or remote that names a different repository (compared ignoring case,
+  nothing else normalised) makes the evidence missing before any GitHub call: checks wait, pickup
+  pauses and the heading is unknown, each saying which source disagreed. Fix the env, or point
+  `LODESTAR_REMOTE` at a remote for the pinned repository (a clone of a fork, whose origin is the
+  fork, needs this). An empty `GITHUB_REPOSITORY`, and a remote that is missing or not on GitHub,
+  name no repository: the pin is used. The owner must be a GitHub login and the name letters,
+  digits, `.`, `_` and `-` (not `.` or `..`), with exactly one slash.
 - **Missing evidence is never consent.** With no `GITHUB_TOKEN`, no GitHub origin, or GitHub
   unreachable, the evidence counts as missing: a check that needs it waits and says why, it never
   falls back to bus identities, and a hold window does not pass. The merge check reads GitHub at

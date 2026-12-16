@@ -51,8 +51,8 @@ import { adapterFor, loadPublishConfig } from './publish/config.ts';
 import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, legalRecordVerdict, legalState, lockNote, rejectedLockNote, scheduleProblem, stuckPosts } from './publish/rules.ts';
 import { describeResult, heldSummary, runDue, runExitCode } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
-import { githubSlug, readLive } from './warroom/sources.ts';
-import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, openEvidence, publishInVerified, planEvidence, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
+import { githubSlugSources, readLive } from './warroom/sources.ts';
+import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, openEvidence, publishInVerified, planEvidence, repositoryPinWarning, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
 import { buildReport, indexSafeWarnings, renderReport } from './report/report.ts';
 import { init, pinWarning } from './init/init.ts';
 import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
@@ -411,18 +411,25 @@ function policyOf(repo: string, view: BusView | null): Policy {
 
 /** GitHub, opened for verified evidence (only ever called with verified mode on). */
 function githubAccess(repo: string, cfg: NonNullable<ReturnType<typeof verifiedConfig>>): Promise<Access> {
-  return openEvidence(cfg, { token: process.env.GITHUB_TOKEN, slug: githubSlug(repo) });
+  return openEvidence(cfg, { token: process.env.GITHUB_TOKEN, seen: githubSlugSources(repo) });
 }
 
 /** Steering by reply (decision 0050): reads the decisions issue only when verified mode on main has one. */
 function steering(repo: string): Promise<Steering> {
-  return steeringFor(repo, { token: process.env.GITHUB_TOKEN, slug: githubSlug(repo) });
+  return steeringFor(repo, { token: process.env.GITHUB_TOKEN, seen: githubSlugSources(repo) });
 }
 
 /** `lodestar autonomy` in verified mode: what counts, and whether agents share a listed account. */
 async function describeVerified(repo: string): Promise<string | null> {
-  const cfg = verifiedConfig(repo);
-  if (!cfg) return null;
+  const local = verifiedConfig(repo);
+  if (!local) return null;
+  // The settings the checks use: main's where main can be read (OPP-0136), else this checkout's.
+  let cfg = local;
+  try {
+    cfg = verifiedAtMain(repo) ?? local;
+  } catch {
+    cfg = local;
+  }
   const access = await githubAccess(repo, cfg);
   const lines = [
     `verified mode: on. Human decisions count only from GitHub logins ${[...cfg.logins].join(', ')}; bus identities with the human role pass no check.`,
@@ -432,6 +439,8 @@ async function describeVerified(repo: string): Promise<string | null> {
       : `  steering by reply: off until humans.decisions_issue is set.`,
     `  everything else a human decides has no GitHub route yet (OPP-0119). The way out is always humans.verified: false in ${CONFIG_FILE} on main.`,
   ];
+  const pin = repositoryPinWarning(cfg);
+  if (pin) lines.push(`  ${pin}`);
   if (access.state !== 'ok') lines.push(`  WARNING: ${access.reason}`);
   return lines.join('\n');
 }
