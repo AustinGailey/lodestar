@@ -137,6 +137,8 @@ fi
 - Two `--done` calls with one token cannot both verify: the first takes `locks/<app>.<token>.finishing`; the second
   exits 1 and names the pid and start time (`--status` shows it under `finishing`). If that first process was killed,
   `--abort <token>` clears the lock and the marker. A marker for an older token never blocks anything.
+- `--abort <token>` with no lock records nothing: a token with no verdict for this app (a typo, another app's
+  token) exits 1; a token that already finished (a cleanup step that runs twice) exits 0 and names its verdict.
 - `--abort <token>` while a `--done` is still verifying frees the lane at once and records `aborted`. The `--done`
   still ends with its own verdict for the same token; both changelog lines and both rows say that this happened.
 - With no verify command anywhere, `--done` does what it always did: records `published`, exits 0.
@@ -206,6 +208,8 @@ recorded, and the command that was running carries on in its own session.
   used to record `published` again, which hid a still-live failed release from Needs you. Take a new `GO` instead.
 - `--done` with no lock now always exits 1 and records nothing (a token never seen used to be recorded as `published`
   without verify); `--done` / `--abort` with no token value are usage errors.
+- `--abort` with no lock now records nothing: a token never seen for this app exits 1 (it used to write an `aborted`
+  row and exit 0); a token that already has a verdict exits 0 without a second row (decision 0051).
 - A `--verify` or `--rollback` flag given on the first call must be repeated on `--done` (or moved to app.json).
 - New default limits: a publish over 3600 s, a verify attempt over 600 s or a rollback over 900 s is now killed and
   counts as failed. Raise the limit for a slower command.
