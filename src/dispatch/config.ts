@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { CONFIG_FILE } from '../autonomy/policy.ts';
+import { ReviewerDispatch } from '../review/config.ts';
 
 const Dispatch = z
   .object({
@@ -19,6 +20,8 @@ const Dispatch = z
     max_per_day: z.number().int().min(0).max(500).optional(),
     /** How long a launched session has to claim its item before its slot is freed. */
     start_minutes: z.number().positive().max(24 * 60).optional(),
+    /** Reviewer sessions: who may issue them and how many at once (src/review/config.ts reads these). */
+    ...ReviewerDispatch,
   })
   .strict();
 

@@ -32,7 +32,10 @@ import { approveVerdict, isHumanActor } from '../publish/rules.ts';
 import { CommandLauncher, DISPATCH_CMD_ENV } from '../dispatch/launcher.ts';
 import { api } from '../github.ts';
 import { loadMatrix } from '../matrix/load.ts';
-import { gateOf, prHead } from '../review/review.ts';
+import { prHead } from '../review/review.ts';
+import { reviewSettings } from '../review/config.ts';
+import { judgeFor } from '../review/issue.ts';
+import { loadDispatchConfig } from '../dispatch/config.ts';
 import { appConfig, githubSlug, invalidateApps, reliabilityDir } from './sources.ts';
 import { COMMANDS, type CommandName } from './types.ts';
 
@@ -122,6 +125,15 @@ const liveDeps: MergeDeps = { api, prHead, token: () => process.env.GITHUB_TOKEN
 
 /** Branches the Observatory must never delete after a merge, whatever the PR's head is called. */
 const PROTECTED_BRANCHES = new Set(['main', 'master', 'lodestar-bus', process.env.LODESTAR_BUS_BRANCH ?? 'lodestar-bus']);
+
+/** `dispatch.max_agents` on this checkout, for the gate's waiting message; an invalid `dispatch:` key reads as off. */
+function maxAgentsOf(repo: string): number {
+  try {
+    return loadDispatchConfig(repo).maxAgents;
+  } catch {
+    return 0;
+  }
+}
 
 export class LiveCommander implements Commander {
   constructor(
@@ -287,7 +299,8 @@ export class LiveCommander implements Commander {
     if (!token || !slug) throw new CommandError('merging needs GITHUB_TOKEN and a GitHub origin (or GITHUB_REPOSITORY)');
     const head = prHead(repo, pr);
     const view = fetchBus(repo);
-    const { request, gate } = gateOf(view, pr, head);
+    // The same gate as `lodestar review status`: under `review.reviewers: issued` only issued reviewers and humans count.
+    const { request, gate } = judgeFor(view, pr, head, reviewSettings(repo), () => humansOf(view), maxAgentsOf(repo));
     if (gate.state !== 'success') throw new CommandError(`review gate is ${gate.state.toUpperCase()}: ${gate.description}`);
     const holderAtGate = request?.opp ? readClaim(view, request.opp)?.agent : undefined;
 

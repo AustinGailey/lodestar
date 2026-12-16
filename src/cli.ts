@@ -37,10 +37,12 @@ import { errorLines, nameText, safeLine } from './untrusted.ts';
 import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, matrixOnMain, statusOnMain } from './matrix/durable.ts';
-import { gateOf, prHead, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
+import { prHead, requestReview, submitReview, VERDICTS, type Gate, type Verdict } from './review/review.ts';
 import { MalformedRecord, skippedRecords, type Skipped } from './bus/malformed.ts';
 import { checkBus } from './bus/check.ts';
 import { openPulls, setStatus } from './review/github.ts';
+import { cannotIssue, describeReviewers, humanExits, loadReviewConfig, reviewSettings, type ReviewSettings } from './review/config.ts';
+import { judgeFor, planVerdictFor } from './review/issue.ts';
 import { api } from './github.ts';
 import { githubIssues } from './sync/github-issues.ts';
 import { applySync, duplicates, planSync } from './sync/tracker.ts';
@@ -53,7 +55,7 @@ import { approveVerdict, duePosts, heldNote, isHumanActor, legalCleared, legalGa
 import { describeResult, heldSummary, runDue, runExitCode, shownChannel, shownId } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
 import { githubSlugSources, readLive } from './warroom/sources.ts';
-import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, openEvidence, publishInVerified, planEvidence, planWaits, repositoryPinWarning, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
+import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, oneLineText, openEvidence, publishInVerified, planEvidence, planWaits, repositoryPinWarning, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
 import { buildReport, indexSafeWarnings, renderReport } from './report/report.ts';
 import { init, pinWarning } from './init/init.ts';
 import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
@@ -72,7 +74,7 @@ import { dispatchPass, passLine, resetSlot } from './dispatch/dispatch.ts';
 import { busPostIds, headingUnknownLine, pickupPause, steerSetup, steeredHeading, steeredPublish, steeringFor, type Steering } from './autonomy/steer.ts';
 import { describePull, plansWaiting, pullRefusal, steerPull } from './autonomy/steer-pull.ts';
 import { DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher } from './dispatch/launcher.ts';
-import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, planVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
+import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
 
 const HELP = `lodestar — Opportunity Matrix + agent coordination
 
@@ -152,6 +154,7 @@ Dispatch (docs/dispatch.md): start a builder session per ready item, up to dispa
   dispatch [--limit N] [--dry-run] [--json]   One pass: launch sessions for what \`next\` offers while there is room.
                                    Off until max_agents is above 0, and a dry run until ${'`LODESTAR_DISPATCH_CMD`'} names
                                    a launch command. --limit lowers the limit for this pass, never raises it
+                                   With dispatch.max_reviewers above 0 it also issues a reviewer per open review or plan request.
                                    --summary-line ends with one line of counts and item ids for a scheduler (exit 1 if a launch failed)
   dispatch enabled                 Read-only: \`on\` or \`off\` and why, from lodestar.yaml alone (no bus, no identity)
   dispatch reset OPP               Human only. Let dispatch try an item again after its sessions failed to claim it
@@ -366,10 +369,21 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const sha = prHead(repo, pr);
       if (flags.sha && flags.sha !== sha) fail(`PR #${pr} head is ${sha.slice(0, 7)}, not ${String(flags.sha).slice(0, 7)}: the gate only judges the current head`);
       const view = fetchBus(repo);
-      const { reviews, gate } = gateOf(view, pr, sha);
+      let ctx: Awaited<ReturnType<typeof gateContext>>;
+      try {
+        ctx = await gateContext(repo, view);
+      } catch (e) {
+        // Fail closed, as the merge check does: without main, verified mode is unknown.
+        console.log(`PENDING: ${gateUnknown(e)}`);
+        process.exit(1);
+      }
+      const { settings } = ctx;
+      const { reviews, gate } = judgeFor(view, pr, sha, settings, ctx.humans, maxAgentsOf(repo), await ctx.approval(pr, sha));
       for (const r of reviews) {
         console.log(`  ${r.at}  ${r.reviewer.padEnd(16)} ${r.verdict.padEnd(16)} @ ${r.sha.slice(0, 7)}${r.sha === sha ? '' : ' (outdated)'}`);
       }
+      // Under `any` the output is what it always was; `issued` says so, and why nothing may be coming.
+      if (settings.mode === 'issued') console.log(describeReviewers(settings, maxAgentsOf(repo)).join('\n'));
       console.log(`${gate.state.toUpperCase()}: ${gate.description}`);
       if (gate.state !== 'success') process.exit(1);
       return;
@@ -378,8 +392,17 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const token = process.env.GITHUB_TOKEN ?? fail('GITHUB_TOKEN is required');
       const slug = process.env.GITHUB_REPOSITORY ?? fail('GITHUB_REPOSITORY is required');
       const view = fetchBus(repo);
+      // The workflow checks out `main`, so the mode is read from `main` (and never from a PR's branch).
+      let ctx: Awaited<ReturnType<typeof gateContext>> | null = null;
+      let unknown = '';
+      try {
+        ctx = await gateContext(repo, view);
+      } catch (e) {
+        unknown = gateUnknown(e);
+      }
       for (const p of await openPulls(token, slug)) {
-        const { gate } = gateOf(view, p.number, p.sha);
+        // Fail closed, as the merge check does: without main, verified mode is unknown and nothing passes.
+        const gate: Gate = ctx ? judgeFor(view, p.number, p.sha, ctx.settings, ctx.humans, maxAgentsOf(repo), await ctx.approval(p.number, p.sha)).gate : { state: 'pending', description: unknown };
         await setStatus(token, slug, p.sha, gate, `https://github.com/${slug}/tree/${BUS_BRANCH}/reviews/pr-${p.number}`);
         console.log(`#${p.number} @ ${p.sha.slice(0, 7)}: ${gate.state} (${gate.description})`);
       }
@@ -388,6 +411,59 @@ async function review(repo: string, sub: string | undefined, positionals: string
     default:
       fail('review subcommands: request, submit, status, gate-all');
   }
+}
+
+/**
+ * What the review gate reads beyond the bus, exactly as `autonomy check merge` reads it: verified
+ * mode from main (a branch can't switch it off, decision 0049), the humans who decide under it (none
+ * from the bus when it is on), and in verified mode a listed login's GitHub approval of the head.
+ * Throws when main can't be read; callers fail closed.
+ */
+async function gateContext(repo: string, view: BusView) {
+  const verified = verifiedAtMain(repo);
+  const settings: ReviewSettings = { ...reviewSettings(repo), ...(verified ? { verified: true } : {}) };
+  const access = verified ? await githubAccess(repo, verified) : null;
+  return {
+    settings,
+    humans: () => decidingHumans(repo, view, verified),
+    approval: (pr: number, sha: string) => githubApprovalOf(access, pr, sha),
+  };
+}
+
+const gateUnknown = (e: unknown) => `the review gate waits: verified mode on main could not be read (${oneLineText((e as Error).message)})`;
+
+/**
+ * A listed login's GitHub approval of `sha` (decision 0049), or undefined: only with a token that is
+ * not a listed login's own (shared credentials prove nothing), and never past a listed login's objection.
+ */
+async function githubApprovalOf(access: Access | null, pr: number, sha: string): Promise<string | undefined> {
+  if (access?.state !== 'ok') return undefined;
+  try {
+    const got = await mergeEvidence(access, pr, sha);
+    return got.humans.objectedBy ? undefined : got.humans.approvedBy;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether this checkout turns verified mode on, without reaching main (validate stays offline); unreadable counts as on. */
+function verifiedOffline(repo: string): boolean {
+  try {
+    return !!verifiedConfig(repo);
+  } catch {
+    return true;
+  }
+}
+
+/** Review settings for text only (show, status, validate): flagged verified when main, else this checkout, has it on. */
+function shownReviewSettings(repo: string): ReviewSettings {
+  let verified: boolean;
+  try {
+    verified = !!(verifiedAtMain(repo) ?? verifiedConfig(repo));
+  } catch {
+    verified = verifiedOffline(repo);
+  }
+  return { ...reviewSettings(repo), ...(verified ? { verified: true } : {}) };
 }
 
 /** `--hold-hours 2` (every holdable check) or `--hold-hours publish=8,merge=1` (per check). */
@@ -405,6 +481,15 @@ function parseHoldHours(raw: string): number | Partial<Record<HoldableCheck, num
     out[c as HoldableCheck] = positive(v ?? '');
   }
   return out;
+}
+
+/** `dispatch.max_agents` on this checkout; an invalid `dispatch:` key reads as off. */
+function maxAgentsOf(repo: string): number {
+  try {
+    return loadDispatchConfig(repo).maxAgents;
+  } catch {
+    return 0;
+  }
 }
 
 function policyOf(repo: string, view: BusView | null): Policy {
@@ -451,6 +536,8 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
   switch (sub ?? 'show') {
     case 'show': {
       console.log(describe(policyOf(repo, tryBus(repo))));
+      // Which reviewer mode the repo is in (docs/dispatch.md): a repo setting, not part of the level.
+      console.log(describeReviewers(shownReviewSettings(repo), maxAgentsOf(repo)).join('\n'));
       const verified = await describeVerified(repo);
       if (verified) console.log(verified);
       return;
@@ -518,6 +605,8 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
         }
         case 'plan': {
           const opp = (flags.opp as string) ?? fail('autonomy check plan needs --opp');
+          const settings: ReviewSettings = { ...reviewSettings(repo), ...(verified ? { verified: true } : {}) };
+          // Under `issued` an objection counts from whoever `any` would hear, and a waiting plan says why.
           if (verified) {
             const mode = policy.checks.plan;
             const issue = flags.issue ?? flags.pr;
@@ -533,11 +622,11 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
             } else {
               const decisions = got.decisions ?? [];
               const merged = [...busOnly, ...decisions].sort((a, b) => a.at.localeCompare(b.at));
-              v = planVerdict(policy, merged, opp, agent.id, new Set(decisions.map((m) => m.from)), Date.now(), reviewersOf(view));
+              v = planVerdictFor(policy, view, merged, opp, agent.id, new Set(decisions.map((m) => m.from)), settings, reviewersOf(view), Date.now(), maxAgentsOf(repo));
               if (!got.decisions) v = { ...v, reason: `${v.reason} (the human's say on GitHub was not read: ${got.reason})` };
             }
           } else {
-            v = planVerdict(policy, thread(view, opp), opp, agent.id, humans, Date.now(), reviewersOf(view));
+            v = planVerdictFor(policy, view, thread(view, opp), opp, agent.id, humans, settings, reviewersOf(view), Date.now(), maxAgentsOf(repo));
           }
           // A skipped message might be a human's "Not yet", or a newer plan: it never lets a plan pass.
           const unread: Skipped[] = [];
@@ -551,24 +640,27 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
           const pr = Number(flags.pr);
           if (!Number.isInteger(pr)) fail('autonomy check merge needs --pr');
           const sha = prHead(repo, pr);
-          const judged = gateOf(view, pr, sha);
+          const settings: ReviewSettings = { ...reviewSettings(repo), ...(verified ? { verified: true } : {}) };
+          // In verified mode the human's say comes from GitHub only; it is read whatever the mode, since
+          // a veto and a change to the guarded lodestar.yaml keys matter even under auto.
+          const access = verified ? await githubAccess(repo, verified) : null;
+          let got: Awaited<ReturnType<typeof mergeEvidence>> | { error: string } | null = null;
+          if (access && access.state !== 'missing') {
+            try {
+              got = await mergeEvidence(access, pr, sha);
+            } catch (e) {
+              got = { error: (e as Error).message };
+            }
+          }
+          // A listed login's approval of the head is the human's approval at the gate too, as `review status` counts it.
+          const githubApproval = access?.state === 'ok' && got && !('error' in got) && !got.humans.objectedBy ? got.humans.approvedBy : undefined;
+          const judged = judgeFor(view, pr, sha, settings, humans, maxAgentsOf(repo), githubApproval);
           const { request, gate } = judged;
           const reviews = judged.reviews.filter((r) => r.sha === sha && r.verdict !== 'comment');
           // Each human's newest verdict on this head counts; a later approval lifts their own objection.
           const humanLatest = new Map(reviews.filter((r) => humans.has(r.reviewer)).map((r) => [r.reviewer, r.verdict]));
           const approvedAt = reviews.filter((r) => r.verdict === 'approve').at(-1)?.at;
-          if (verified) {
-            // The human's say comes from GitHub only; it is read whatever the mode, since a veto and a
-            // change to the guarded lodestar.yaml keys matter even under auto.
-            const access = await githubAccess(repo, verified);
-            let got: Awaited<ReturnType<typeof mergeEvidence>> | { error: string } | null = null;
-            if (access.state !== 'missing') {
-              try {
-                got = await mergeEvidence(access, pr, sha);
-              } catch (e) {
-                got = { error: (e as Error).message };
-              }
-            }
+          if (verified && access) {
             const inputs = mergeInputs(access, policy.checks.merge, got);
             v = 'ok' in inputs ? { ok: false, reason: `${inputs.reason}. ${VERIFIED_NOTE}` } : mergeVerdict(policy, { gate: gate.state, approvedAt, ...inputs });
           } else {
@@ -579,6 +671,8 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
               humanObjected: [...humanLatest.values()].includes('request-changes'),
             });
           }
+          // Under `issued` a waiting gate says why, and what a human can do about it.
+          if (!v.ok && settings.mode === 'issued' && gate.state === 'pending') v = { ok: false, reason: `${v.reason}. ${gate.description}` };
           break;
         }
         case 'release':
@@ -918,6 +1012,14 @@ async function main(argv: string[]) {
           errors.push((e as Error).message);
         }
       }
+      // An invalid `review:` key is an error here and reads as `issued` everywhere else: never as `any`.
+      let reviewers: ReviewSettings | null = null;
+      try {
+        reviewers = loadReviewConfig(repo);
+      } catch (e) {
+        const message = (e as Error).message;
+        if (!errors.includes(message)) errors.push(message);
+      }
       // --bus: also read the coordination branch (needs the remote, so CI's plain `validate` stays offline).
       let busLine = '';
       if (flags.bus) {
@@ -927,6 +1029,8 @@ async function main(argv: string[]) {
       }
       // Every line may quote a hand-written file or a bus record: printed safely, one line each.
       if (errors.length) fail(`${errors.length} problem(s):\n  ${errors.map((e) => safeLine(e)).join('\n  ')}`);
+      const stuck = reviewers?.mode === 'issued' ? cannotIssue(reviewers, maxAgentsOf(repo)) : null;
+      if (stuck) console.error(`warning: review.reviewers is issued and no reviewer can be issued: ${stuck}. Until then only a human's review or decision passes the gate and the plan check. ${humanExits({ verified: verifiedOffline(repo) })}`);
       return console.log(`ok: ${opportunities.length} opportunities valid${busLine}`);
     }
 
@@ -1478,6 +1582,9 @@ async function main(argv: string[]) {
       const humans = humansForMarks(view);
       console.log(`CLAIMS\n${claims.length ? table([['OPP', 'AGENT', 'HEARTBEAT', 'BRANCH', 'NOTE'], ...claims.map((c: Claim) => [c.opp, c.agent, ago(c.heartbeatAt) + (isStaleFor(c, humans) ? ' STALE' : ''), c.branch, (c.humanDecision ? `[for human: ${c.humanDecision}] ` : '') + (c.note ?? '')])]) : '(none)'}\n`);
       if (me) console.log(`UNREAD for ${me.id}: ${inbox(view, me).length}`);
+      // Only under `issued`: the mode, and a Needs-you line when no reviewer can be issued.
+      const reviewers = shownReviewSettings(repo);
+      if (reviewers.mode === 'issued') console.log(`\nREVIEWERS\n${describeReviewers(reviewers, maxAgentsOf(repo)).join('\n')}`);
       return;
     }
 
@@ -1550,7 +1657,7 @@ async function main(argv: string[]) {
       const r = await dispatchPass(repo, agent, launcher, { config, opps, closed: closedOnMain(repo), limit: lower, external: externalOf(repo, opps, flags.index) });
       const { plan } = r;
       if (flags.json) {
-        return console.log(JSON.stringify({ ...r, failed: r.failed.map(({ opp }) => ({ opp })), plan: { ...plan, launches: plan.launches.map((l) => ({ opp: l.opp.id, via: l.via })) } }, null, 2));
+        return console.log(JSON.stringify({ ...r, failed: r.failed.map(({ opp }) => ({ opp })), ...(r.reviewers ? { reviewers: { ...r.reviewers, failed: r.reviewers.failed.map(({ target }) => ({ target })) } } : {}), plan: { ...plan, launches: plan.launches.map((l) => ({ opp: l.opp.id, via: l.via })) } }, null, 2));
       }
       // A scheduler's one line (docs/dispatch.md, "Running it on a timer"): last on stdout, and in the run summary on GitHub.
       const summarize = () => {
@@ -1558,7 +1665,7 @@ async function main(argv: string[]) {
         const line = passLine(r);
         console.log(line);
         if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
-        if (r.failed.length) process.exitCode = 1;
+        if (r.failed.length || r.reviewers?.failed.length) process.exitCode = 1;
       };
       if (plan.blocked) {
         console.log(`${plan.blocked}. Nothing launched.`);
@@ -1573,6 +1680,15 @@ async function main(argv: string[]) {
       for (const l of r.launched) console.log(`${r.dryRun ? 'would launch' : 'launched'} ${l.agentId} for ${l.opp} (${l.via})${r.dryRun ? '' : ` ${l.sessionRef}`}`);
       // The launcher's error is not echoed: it may hold paths or names. The launch command logs its own failures.
       for (const f of r.failed) console.error(`failed to start a session for ${f.opp}: the launch command did not start (its error is not shown)`);
+      if (r.reviewers) {
+        const rv = r.reviewers;
+        if (rv.plan.blocked) console.log(`reviewers: ${rv.plan.blocked}`);
+        else console.log(`reviewers: ${rv.plan.starting} starting, room for ${rv.plan.room}`);
+        for (const l of rv.launched) console.log(`${r.dryRun ? 'would issue' : 'issued'} ${l.agentId} to review ${l.target}${r.dryRun ? '' : ` ${l.sessionRef}`}`);
+        for (const f of rv.failed) console.error(`failed to start a reviewer for ${f.target}: the launch command did not start (its error is not shown)`);
+        const started = new Set([...rv.launched, ...rv.failed].map((x) => x.target));
+        for (const w of rv.plan.waiting) if (!started.has(w.target)) console.log(`WAIT ${w.target}: ${w.reason}`);
+      }
       const tried = new Set([...r.launched, ...r.failed].map((x) => x.opp));
       for (const w of plan.waiting) if (!tried.has(w.opp)) console.log(`WAIT ${w.opp}: ${w.reason}`);
       if (!r.launched.length && !r.failed.length && !plan.waiting.length) console.log('Nothing ready and unclaimed to launch for.');

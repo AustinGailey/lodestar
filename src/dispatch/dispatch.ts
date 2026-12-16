@@ -30,6 +30,9 @@ import { pickupPause, steeredHeading, steeringFor, type Steering } from '../auto
 import { githubSlugSources } from '../warroom/sources.ts';
 import { loadDispatchConfig, type DispatchConfig } from './config.ts';
 import type { Launcher, LaunchRequest } from './launcher.ts';
+import type { ReviewSettings } from '../review/config.ts';
+import { reviewSettings } from '../review/config.ts';
+import { reviewerPass, type ReviewerResult } from './reviewers.ts';
 import { LAUNCH_EVENT, MAX_FAILED_STARTS, failedStarts, isStarting, listSlots, planDispatch, sessionPrompt, slotJson, slotPath, type DispatchInput, type DispatchPlan, type Slot } from './plan.ts';
 
 export interface PassOptions {
@@ -40,6 +43,8 @@ export interface PassOptions {
   opps?: Opportunity[];
   /** Items done or rejected on `main`. */
   closed?: Set<string>;
+  /** Who counts as a reviewer and who may issue one. Default: the stricter of this checkout and `main`. */
+  review?: ReviewSettings;
   /** What each cross-repo dependency resolved to (`resolveExternal`). Absent, items with one are never launched. */
   external?: ExternalDeps;
   now?: number;
@@ -63,6 +68,8 @@ export interface PassResult {
   failed: { opp: string; error: string }[];
   /** Slots freed because their session never claimed the item in the start window. */
   freed: { opp: string; agent: string; failures: number }[];
+  /** The reviewer step (src/dispatch/reviewers.ts). Absent while `dispatch.max_reviewers` is 0. */
+  reviewers?: ReviewerResult;
 }
 
 interface Context {
@@ -235,6 +242,12 @@ export async function dispatchPass(repo: string, by: Agent, launcher: Launcher, 
   // Off, or the spend cap pauses pickup: nothing is launched and nothing is written.
   if (result.plan.limit === 0 || result.plan.blocked) return result;
 
+  // Reviewers first: a review lets held work finish, and it is its own opt-in (`max_reviewers`, 0 by default).
+  const review = opts.review ?? reviewSettings(repo);
+  if (review.maxReviewers > 0) {
+    result.reviewers = await reviewerPass({ repo, by, config: ctx.config, settings: review, closed: ctx.closed, now: ctx.now }, fetchBus(repo), launcher);
+  }
+
   if (launcher.dryRun) {
     for (const next of result.plan.launches) {
       const agentId = `builder-${randomBytes(2).toString('hex')}`;
@@ -293,6 +306,11 @@ export function passLine(r: PassResult): string {
     line =
       `dispatch: ${verb} ${r.launched.length}${idsOf(r.launched)}, failed ${r.failed.length}${idsOf(r.failed)}, ` +
       `waiting ${plan.waiting.length}, freed ${r.freed.length}${idsOf(r.freed)}, limit ${plan.limit}`;
+    // The reviewer step (decision 0067), only when it ran: targets are PR numbers and item ids, nothing else.
+    if (r.reviewers) {
+      const targets = (xs: { target: string }[]) => (xs.length ? ` (${xs.map((x) => x.target).join(', ')})` : '');
+      line += `; reviewers ${r.dryRun ? 'would issue' : 'issued'} ${r.reviewers.launched.length}${targets(r.reviewers.launched)}, failed ${r.reviewers.failed.length}${targets(r.reviewers.failed)}`;
+    }
   }
   return oneLine(line, PASS_LINE_MAX);
 }
