@@ -50,7 +50,7 @@ rationale:
 actuals:
   effort: 2
   completed_at: 2026-12-15
-  pr: 59
+  pr: https://github.com/AustinGailey/lodestar/pull/59
   notes: Guard in release() reads humansOf only on the --force-of-another path;
     caller checked with isHumanActor; RoleUnknown refuses. Decision 0052. No
     order exception. Malformed-claim --force left as is, filed as OPP-0131.
