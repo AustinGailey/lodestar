@@ -477,7 +477,7 @@ test('cli: bad arguments are refused without echoing them, and a data folder git
   const secret = 'pasted-secret-value';
   const cases: [string, Parameters<typeof docsCommand>[2], RegExp][] = [
     ['import', { 'data-dir': dataDir, root: secret }, /--root takes a Notion page id/],
-    ['import', { 'data-dir': dataDir, source: secret }, /only docs source so far is notion/],
+    ['import', { 'data-dir': dataDir, source: secret }, /--source takes notion or confluence/],
     ['import', { 'data-dir': dataDir, 'token-env': `${secret} x` }, /NAME of an environment variable/],
     ['import', { 'data-dir': dataDir, 'token-env': 'pasted_secret_value' }, /NAME of an environment variable/],
     ['import', { 'data-dir': dataDir, 'token-env': '' }, /NAME of an environment variable/],

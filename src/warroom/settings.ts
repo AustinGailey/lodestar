@@ -13,9 +13,9 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listAgents, type Agent } from '../bus/agents.ts';
+import { humansOf, type Agent } from '../bus/agents.ts';
 import { BusConflict, fetchBus, type BusView } from '../bus/bus.ts';
-import { listClaims, type Claim } from '../bus/claims.ts';
+import { claimsHeld, type Claim } from '../bus/claims.ts';
 import {
   CHECK_INFO,
   CHECKS,
@@ -148,6 +148,8 @@ export class SettingsError extends Error {
 interface World {
   opportunities: Opportunity[];
   claims: Claim[];
+  /** The human identities (`humansOf`): a claim one of them holds is never stale, so its item is not a pick (decision 0043). */
+  humans: Set<string>;
   heading: CurrentHeading;
   fileHeading: Heading | null;
   policy: Policy;
@@ -157,13 +159,8 @@ interface World {
   canSetReason?: string;
 }
 
-/** Same rule as the CLI: registered human identities, plus the bare id "human" unless another role took it. */
-export function humansOf(view: BusView | null): Set<string> {
-  const agents = view ? listAgents(view) : [];
-  const out = new Set(agents.filter((a) => a.role === 'human').map((a) => a.id));
-  if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.add('human');
-  return out;
-}
+/** Same rule as the CLI (src/bus/agents.ts); re-exported for the callers that import it from here. */
+export { humansOf };
 
 /** A broken lodestar.yaml key is the validator's to report; the panel just shows no file default. */
 const quiet = <T>(read: () => T | null): T | null => {
@@ -197,7 +194,8 @@ function liveWorld(ctx: SettingsContext): World {
           : undefined;
   return {
     opportunities,
-    claims: view ? listClaims(view) : [],
+    claims: view ? claimsHeld(view).claims : [],
+    humans,
     heading: currentHeading(ctx.repo, view, humans),
     fileHeading: quiet(() => fileHeading(ctx.repo)),
     policy: currentPolicy(ctx.repo, view, humans),
@@ -234,6 +232,7 @@ function demoWorld(ctx: SettingsContext): World {
   return {
     opportunities: store.opportunities,
     claims: [],
+    humans: new Set<string>(),
     heading: store.heading,
     fileHeading: DEMO_HEADING,
     policy: store.policy,
@@ -247,7 +246,7 @@ function demoWorld(ctx: SettingsContext): World {
 const worldOf = (ctx: SettingsContext) => (ctx.demo ? demoWorld(ctx) : liveWorld(ctx));
 
 function picksOf(w: World, heading: Heading, selectAuto: boolean, limit = PICKS): Pick[] {
-  return nextReady(w.opportunities, w.claims, { limit, selectAuto, heading }).map((r) => ({
+  return nextReady(w.opportunities, w.claims, { limit, selectAuto, heading, humans: w.humans }).map((r) => ({
     id: r.opp.id,
     title: r.opp.title,
     pillar: r.opp.pillar,
@@ -263,7 +262,7 @@ function picksOf(w: World, heading: Heading, selectAuto: boolean, limit = PICKS)
  * (even where a human does today), so the number always describes the course itself.
  */
 const offCourseOf = (w: World, heading: Heading) =>
-  nextReady(w.opportunities, w.claims, { any: true, limit: Infinity, selectAuto: true, heading }).filter((r) => r.via === 'any').length;
+  nextReady(w.opportunities, w.claims, { any: true, limit: Infinity, selectAuto: true, heading, humans: w.humans }).filter((r) => r.via === 'any').length;
 
 function viewOf(ctx: SettingsContext, w: World): SettingsView {
   const { heading, policy } = w;

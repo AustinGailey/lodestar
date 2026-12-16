@@ -3,7 +3,7 @@ title: "Signals: notice a declared signal whose job has gone quiet, and archive
   old signal records"
 type: build
 pillar: risks-opportunities
-status: candidate
+status: done
 summary: A declared signal that stops being recorded keeps showing its last
   value with no hint that it is stale, and signal records on the bus are never
   pruned. Flag a signal with no new period for longer than its granularity
@@ -13,4 +13,50 @@ source:
   - OPP-0046
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "`signal list` (text and `--json`) and the report mark a declared signal quiet
+    from the end of the period after its latest one plus the grace, and not one
+    millisecond earlier."
+  - "Quiet writes nothing: no event, message or item, and `flags` and
+    `recordSignals` do not depend on the clock."
+  - "`lodestar reap` moves to `archive/signals/` only well-formed records that
+    are both older than `--signal-days` and outside their name's latest 12
+    periods; nothing is deleted and `--dry-run` writes nothing."
+  - "For every name, the latest value, previous period, change and granularity
+    are the same before and after a reap."
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 4
+  feasibility: 8
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "A stale signal would stop passing for a current one; this repo declares
+    no signals yet, so nobody sees the gain until one is declared. Confidence
+    medium. Evidence: lodestar.yaml, docs/signals.md."
+  time_criticality: "No signal is declared and the bus holds no signal records to
+    prune. Confidence high. Evidence: lodestar.yaml."
+  risk_reduction: "Intake reads signals for ideas, so a quiet job would feed it an
+    old number as if new; records growing without limit is slow, not urgent.
+    Confidence medium. Evidence: src/signals/signals.ts, docs/signals.md."
+  feasibility: "Each record carries its period and the period format gives the
+    granularity, and the reaper already archives messages by age the same way.
+    Confidence high. Evidence: src/signals/signals.ts, src/bus/reaper.ts,
+    test/signals.test.ts."
+  effort: "A staleness rule shown in two places (signal list, report), an archive
+    step in the reaper that keeps each name's latest periods, tests and the
+    guide. Confidence medium. Evidence: src/signals/signals.ts,
+    src/bus/reaper.ts, src/report/report.ts, OPP-0046, OPP-0006."
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/26
+  notes: "Quiet rule (end of the owed period plus 1, 2 or 3 days of grace) shown
+    in signal list, its JSON and the report; reap archives signal records older
+    than --signal-days outside each name's latest 12 periods, in its own
+    transaction. The acceptance criteria are the four the plan approval set
+    (decision 20261215T145411942Z-reviewer-5a7d-4fcc). Went as estimated; the
+    part that took thought was keeping a name's granularity and view unchanged
+    when its first record is archived. Existing tests that read the real clock
+    now tolerate a QUIET suffix. No migration, no decision record."

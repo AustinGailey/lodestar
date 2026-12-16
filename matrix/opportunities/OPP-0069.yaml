@@ -2,7 +2,7 @@ id: OPP-0069
 title: Real-server Postgres driver and CI job for the database tests
 type: build
 pillar: existing-systems
-status: candidate
+status: done
 summary: OPP-0015 runs its migrations and tests only on the embedded engine
   (PGlite, which reports PostgreSQL 19). Add a second implementation of the Db
   interface for a real Postgres server and one CI job that runs the same db
@@ -14,4 +14,53 @@ source:
 depends_on:
   - OPP-0015
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - A second Db implementation for a real server, loaded by dynamic import from an exact-pinned
+    devDependency, reaching only this machine (loopback or a Unix socket), with no default URL and
+    no environment read in src/ or bin/.
+  - The same db tests run against both engines from one source; on a server they use a throwaway
+    database that is dropped afterwards, also on failure.
+  - A CI job runs them against pgvector/pgvector with pgvector 0.8.7 on PostgreSQL 19, pinned by
+    digest, with no secrets; it passes on the PR.
+  - Without LODESTAR_TEST_PG_URL the server suite is skipped with a clear note and npm run check
+    behaves as before.
+  - No hosted or production database is created, reached or configured; no credential is stored
+    anywhere but the job's literal throwaway password.
+scores:
+  value: 6
+  time_criticality: 3
+  risk_reduction: 6
+  feasibility: 7
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "Proves the migrations on the real engine instead of only the embedded
+    one, which decision 0015 requires before anything is hosted; no user-visible
+    change. Confidence medium. Evidence:
+    docs/decisions/0015-source-of-truth-database.md, src/db/engine.ts."
+  time_criticality: "Needed before hosting, and the human has said infrastructure
+    is a while away. Confidence medium. Evidence:
+    docs/decisions/0004-vcs-connector-oracle-and-infrastructure.md,
+    docs/decisions/0015-source-of-truth-database.md."
+  risk_reduction: "Every later migration is written against an engine that reports
+    a different major version than a real server; the longer the gap, the more
+    there is to fix at once. Confidence medium. Evidence:
+    docs/decisions/0015-source-of-truth-database.md, src/db/migrate.ts."
+  feasibility: "The Db interface is four methods and the tests already run through
+    it; it adds a client dependency and a service container, and that job can be
+    proven only in CI, not in an agent's session. Confidence medium. Evidence:
+    src/db/engine.ts, test/db.test.ts, .github/workflows/ci.yml."
+  effort: "A second driver, the test suite made to run against either engine, a CI
+    job with a service container, and whatever the real engine rejects in five
+    migrations; the model itself came in at 5. Confidence medium. Evidence:
+    src/db/engine.ts, test/db.test.ts, OPP-0015."
+actuals:
+  effort: 5
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/29
+  notes: "Driver is postgres 4.3.0 (devDependency, one lockfile entry, dynamic import). Two client
+    differences surfaced on the real server and were fixed in the driver, not the tests: a JSON
+    string for a jsonb parameter was encoded twice (the docs became jsonb strings), so json/jsonb
+    strings are now sent as they are, as PGlite does; int8 parses to a number like PGlite. All 12
+    engine tests pass on pgvector/pgvector 0.8.7-pg19 with no assertion changed and no migration
+    touched. Proven locally against the same digest-pinned image and in the db-server CI job."

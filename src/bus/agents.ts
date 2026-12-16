@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { transact, type BusView, type Identity } from './bus.ts';
+import { BusConflict, transact, type BusView, type Identity } from './bus.ts';
+import { MalformedRecord, missingString, parseJson, readOne, readRecords, type Skipped } from './malformed.ts';
 
 export const ROLES = ['buddy', 'builder', 'reviewer', 'human'] as const;
 export type Role = (typeof ROLES)[number];
@@ -56,8 +57,11 @@ export function agentPath(id: string) {
   return `agents/${id}.json`;
 }
 
+/** What `hello` wrote, and the path of an unreadable presence record of its own that it replaced. */
+export type HelloRecord = AgentRecord & { replaced?: string };
+
 /** Register (or re-register) this session on the bus and remember the identity locally. */
-export function hello(repo: string, role: Role, id?: string, note?: string): AgentRecord {
+export function hello(repo: string, role: Role, id?: string, note?: string): HelloRecord {
   if (!ROLES.includes(role)) throw new Error(`role must be one of: ${ROLES.join(', ')}`);
   const existing = currentAgent(repo);
   const agentId = id ?? (existing?.role === role ? existing.id : `${role}-${randomBytes(2).toString('hex')}`);
@@ -69,12 +73,26 @@ export function hello(repo: string, role: Role, id?: string, note?: string): Age
   return register(repo, agent, note);
 }
 
-function register(repo: string, agent: Agent, note?: string): AgentRecord {
+/**
+ * Write this session's presence record. Its own record that cannot be read is replaced with a
+ * fresh one (started now, nothing read yet), and the result names it. Only its own: `hello` can
+ * already write any id with any role (decision 0002), so this adds no power.
+ */
+function register(repo: string, agent: Agent, note?: string): HelloRecord {
   const { id: agentId, role } = agent;
   const now = new Date().toISOString();
   let record!: AgentRecord;
+  let replaced: string | undefined;
   transact(repo, `hello: ${agentId} (${role})`, identityOf(agent), (view) => {
-    const prev = view.readJson<AgentRecord>(agentPath(agentId));
+    replaced = undefined;
+    let prev: AgentRecord | null;
+    try {
+      prev = readAgent(view, agentId);
+    } catch (e) {
+      if (!(e instanceof MalformedRecord)) throw e;
+      prev = null;
+      replaced = e.path;
+    }
     record = {
       id: agentId,
       role,
@@ -85,7 +103,7 @@ function register(repo: string, agent: Agent, note?: string): AgentRecord {
     };
     return [{ path: agentPath(agentId), content: JSON.stringify(record, null, 2) + '\n' }];
   });
-  return record;
+  return replaced ? { ...record, replaced } : record;
 }
 
 /**
@@ -100,14 +118,68 @@ export function ensureRegistered(repo: string, view: BusView | null): { agent: A
     const record = hello(repo, 'builder');
     return { agent: { id: record.id, role: record.role }, registered: true };
   }
-  if (view?.readJson<AgentRecord>(agentPath(existing.id))) return { agent: existing, registered: false };
+  // A malformed record of its own refuses, naming the file: `hello` rewrites it.
+  if (view && readAgent(view, existing.id)) return { agent: existing, registered: false };
   register(repo, existing);
   return { agent: existing, registered: true };
 }
 
-export function listAgents(view: BusView): AgentRecord[] {
-  return view
-    .list('agents')
-    .map((p) => view.readJson<AgentRecord>(p))
-    .filter((a): a is AgentRecord => a !== null);
+/** What is wrong with a presence record's shape, or null. The one check for presence records. */
+export const agentProblem = (a: AgentRecord): string | null =>
+  missingString(a, ['id', 'startedAt', 'lastSeenAt']) ?? (ROLES.includes(a.role) ? null : '"role" is not a known role');
+
+/** Every readable presence record; a malformed file is skipped and reported (src/bus/malformed.ts). */
+export function listAgents(view: BusView, skipped?: Skipped[]): AgentRecord[] {
+  return readRecords<AgentRecord>(view, view.list('agents'), parseJson, agentProblem, skipped);
+}
+
+/**
+ * The presence record of `id`, read by path: null when there is none. One that does not parse or
+ * has the wrong shape throws `MalformedRecord`, naming the file and the repair.
+ */
+export function readAgent(view: BusView, id: string): AgentRecord | null {
+  return readOne<AgentRecord>(view, agentPath(id), parseJson, agentProblem);
+}
+
+/**
+ * Who holds which role: id and role of every presence record. Every check that asks "is this a
+ * human?" or "is this a reviewer?" reads this one list, so a skipped presence record must never
+ * change it. A skipped record that still shows a string `id` and a known `role` keeps them; one
+ * that does not (it does not parse, or the role is unreadable) could be a human whose settings
+ * would stop counting, a reviewer whose "no" on a plan would vanish, or another role sitting on the
+ * id "human": this refuses, naming the file, instead of answering without it.
+ */
+export function rolesOf(view: BusView | null): Agent[] {
+  const skipped: Skipped[] = [];
+  const agents: Agent[] = view ? listAgents(view, skipped).map(({ id, role }) => ({ id, role })) : [];
+  const unknown: string[] = [];
+  for (const { path, value } of skipped) {
+    const { id, role } = (value !== null && typeof value === 'object' ? value : {}) as Partial<Agent>;
+    if (typeof id === 'string' && ROLES.includes(role as Role)) agents.push({ id, role: role as Role });
+    else unknown.push(path);
+  }
+  if (unknown.length) {
+    throw new BusConflict(
+      `cannot tell who is a human or a reviewer: unreadable presence record(s) on the bus: ${unknown.join(', ')}. ` +
+        'Nothing that depends on a role or on the automation level is answered until a human repairs or removes them (`lodestar validate --bus` lists every malformed record).',
+    );
+  }
+  return agents;
+}
+
+/**
+ * Who counts as a human: every identity registered with the role, plus the bare id "human" unless
+ * something registered under it with another role. The automation level, the spend cap, the
+ * heading, plan approvals, orders and the publish and legal checks all read this set.
+ */
+export function humansOf(view: BusView | null): Set<string> {
+  const agents = rolesOf(view);
+  const out = new Set(agents.filter((a) => a.role === 'human').map((a) => a.id));
+  if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.add('human');
+  return out;
+}
+
+/** Who counts as a reviewer (their newest decision settles a plan where the plan check is auto). */
+export function reviewersOf(view: BusView | null): Set<string> {
+  return new Set(rolesOf(view).filter((a) => a.role === 'reviewer').map((a) => a.id));
 }

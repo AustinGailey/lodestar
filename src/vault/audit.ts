@@ -1,5 +1,5 @@
 /**
- * The persistent audit log (docs/vault.md, decision 0020): one row per attempt, in the database,
+ * The persistent audit log (docs/vault.md, decision 0066): one row per attempt, in the database,
  * insert only, each row hashed together with the one before it.
  *
  * What a row holds: a sequence number, the time, the agent id, the connector and scope when the

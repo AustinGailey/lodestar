@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join, resolve as resolvePath } from 'node:path';
@@ -6,9 +6,9 @@ import { parseArgs } from 'node:util';
 import YAML from 'yaml';
 import { git, repoRoot } from './git.ts';
 import { BUS_BRANCH, BusConflict, fetchBus, transact, type BusView } from './bus/bus.ts';
-import { agentPath, ensureRegistered, hello, identityOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
-import { branchFor, claim, claimRefusal, heartbeat, isStale, listClaims, release, type Claim } from './bus/claims.ts';
-import { inbox, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
+import { ensureRegistered, readAgent, hello, humansOf, identityOf, reviewersOf, listAgents, requireAgent, currentAgent, ROLES, type Agent, type Role } from './bus/agents.ts';
+import { branchFor, claim, claimRefusal, readClaim, claimsHeld, heartbeat, unnamedClaimRefusal, isStaleFor, listClaims, release, type Claim } from './bus/claims.ts';
+import { inbox, listMessages, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
 import { crossCheckExternal, loadMatrix, MATRIX_DIR } from './matrix/load.ts';
@@ -29,11 +29,15 @@ import { DEFAULT_SOON_DAYS } from './matrix/due.ts';
 import { loadMilestones } from './matrix/milestones.ts';
 import { DEFAULT_WEEKS, buildVelocity, calibrate, calibrationLine, renderVelocity } from './matrix/velocity.ts';
 import { nextReady, pickVerdict } from './matrix/next.ts';
+import { buildDashboard, type DashboardInputs, type Privacy } from './dashboard/model.ts';
+import { renderDashboard } from './dashboard/render.ts';
 import { HistoryError, SPRINT_DIR, SPRINT_ID, buildBurndown, checkSprints, loadSprints, nextSprintId, planAcceptance, planDraft, readHistory, renderBurndown } from './matrix/sprint.ts';
 import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
-import { closedOnMain, statusOnMain } from './matrix/durable.ts';
-import { authorsOf, evaluate, listReviews, prHead, readRequest, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
+import { closedOnMain, matrixOnMain, statusOnMain } from './matrix/durable.ts';
+import { gateOf, prHead, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
+import { MalformedRecord, skippedRecords, type Skipped } from './bus/malformed.ts';
+import { checkBus } from './bus/check.ts';
 import { openPulls, setStatus } from './review/github.ts';
 import { githubIssues } from './sync/github-issues.ts';
 import { applySync, duplicates, planSync } from './sync/tracker.ts';
@@ -42,8 +46,8 @@ import { logEvent, SEVERITIES, type Severity } from './bus/events.ts';
 import { Cap, UNITS, describeCap, describeTotals, fileCap, liftPause, pickupVerdict, recordSpend, setCap, spendStatus, type SpendStatus, type Unit } from './bus/spend.ts';
 import { decidePost, DuplicateRef, kindOf, listPosts, markPublished, queuePost, recordLegal, type QueuedPost } from './bus/posts.ts';
 import { adapterFor, loadPublishConfig } from './publish/config.ts';
-import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, legalRecordVerdict, legalState, scheduleProblem, stuckPosts } from './publish/rules.ts';
-import { describeResult, runDue } from './publish/run.ts';
+import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, legalRecordVerdict, legalState, lockNote, rejectedLockNote, scheduleProblem, stuckPosts } from './publish/rules.ts';
+import { describeResult, heldSummary, runDue, runExitCode } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
 import { readLive } from './warroom/sources.ts';
 import { buildReport, indexSafeWarnings, renderReport } from './report/report.ts';
@@ -58,16 +62,18 @@ import { DB_HELP, dbCommand } from './db/cli.ts';
 import { VAULT_HELP, vaultCommand, withCredentials } from './vault/cli.ts';
 import { DISCOVER_HELP, discoverCommand } from './discovery/cli.ts';
 import { DOCS_HELP, docsCommand } from './docs/cli.ts';
-import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS } from './bus/reaper.ts';
-import { effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
-import { dispatchPass, resetSlot } from './dispatch/dispatch.ts';
+import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS, DEFAULT_SIGNAL_DAYS, MIN_SIGNAL_DAYS, KEEP_PERIODS } from './bus/reaper.ts';
+import { dispatchState, effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
+import { dispatchPass, passLine, resetSlot } from './dispatch/dispatch.ts';
 import { DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher } from './dispatch/launcher.ts';
 import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, planVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
 
 const HELP = `lodestar — Opportunity Matrix + agent coordination
 
 Matrix (reads matrix/opportunities on your current checkout)
-  validate                         Schema + dependency checks (CI runs this)
+  validate [--bus]                 Schema + dependency checks (CI runs this). --bus: also fail on malformed
+                                   claims, presence, messages and review records on the bus. Other commands
+                                   skip such a record and name it in a warning on stderr
   rank [--all]                     Open opportunities by WSJF, with readiness and claims
                                    A dependency on another project's item (\`project/OPP-0001\`, docs/portfolio.md) is
                                    looked up through the portfolio index: --index FILE, else ${INDEX_ENV}, else
@@ -76,9 +82,15 @@ Matrix (reads matrix/opportunities on your current checkout)
                                    claimed items and blocking edges marked (--all: finished items too)
   next [--any] [--limit N]         Ready, unclaimed, agent-workable items: selected ones, plus scored ones that fit
                                    the heading where the select check is auto (--any: every ready item)
+  dashboard --out FILE [--date YYYY-MM-DD] [--sprint SPRINT-NN] [--weeks N] [--no-bus]
+                                   The static Matrix dashboard, a planning report (not the Observatory): one
+                                   self-contained HTML file with the ranked matrix, dependency map, sprint burndown,
+                                   velocity trend, and agents and claims. No script, no network request; reads well
+                                   on a phone. Read-only. --date fixes the day, so the same inputs give the same file
   due [--soon N] [--json] [--check]   The countdown: dated milestones (lodestar.yaml), open items by due day with
                                    owner and days left, human-led items with no date. --check exits 1 when
-                                   anything is overdue or due after its milestone
+                                   anything is overdue or due after its milestone, or a passed milestone
+                                   still has open undated items
   velocity [--weeks N] [--json] [--estimate E [--type T] [--pillar P]]
                                    Points finished per week and estimate error (actual vs estimated effort) by type
                                    and pillar. --estimate corrects a raw effort guess by that history: scoring reads it
@@ -134,6 +146,8 @@ Dispatch (docs/dispatch.md): start a builder session per ready item, up to dispa
   dispatch [--limit N] [--dry-run] [--json]   One pass: launch sessions for what \`next\` offers while there is room.
                                    Off until max_agents is above 0, and a dry run until ${'`LODESTAR_DISPATCH_CMD`'} names
                                    a launch command. --limit lowers the limit for this pass, never raises it
+                                   --summary-line ends with one line of counts and item ids for a scheduler (exit 1 if a launch failed)
+  dispatch enabled                 Read-only: \`on\` or \`off\` and why, from lodestar.yaml alone (no bus, no identity)
   dispatch reset OPP               Human only. Let dispatch try an item again after its sessions failed to claim it
 
 Observatory (the live 3D star chart of agents, gates and comms; \`warroom\` is an alias)
@@ -141,8 +155,11 @@ Observatory (the live 3D star chart of agents, gates and comms; \`warroom\` is a
                                    Serve it on 127.0.0.1 (commands are given as a human)
   observatory --out FILE [--demo]  Write a static, read-only snapshot page (2D, works on a phone)
   observatory --entry [--demo]     Print this project's entry for a portfolio file (JSON)
-  reap [--grace-hours N] [--archive-days N] [--dry-run]   Warn stale claims, release them after the grace
-                                   period (default 24h), archive old messages about finished items (default 30 days)
+  reap [--grace-hours N] [--archive-days N] [--signal-days N] [--dry-run]
+                                   Warn stale claims, release them after the grace period (default 24h), archive
+                                   old messages about finished items (default 30 days) and signal records older
+                                   than --signal-days (default ${DEFAULT_SIGNAL_DAYS}, at least ${MIN_SIGNAL_DAYS}) outside each name's latest ${KEEP_PERIODS} periods
+                                   It also lists approved posts held by a send lock nobody finished; it never changes them
   init [--level LEVEL] [--dry-run]   Put this repo on Lodestar: backlog folder, lodestar.yaml, scripts/lodestar,
                                    review skill, a CLAUDE.md section. Writes only what is missing.
   report [PATH...] [--days N] [--json] [--out FILE] [--index [FILE]]
@@ -173,7 +190,7 @@ Publishing (docs/publishing.md): queue, legal gate, approval, hold, schedule, se
   posts legal ID --pass|--fail [--note N]   The legal gate: someone other than the author records the verdict
   posts approve|reject ID [--reason R]   Pass or stop a post (agents may approve only when the automation level allows)
   posts due [--json]               Approved posts whose time has come
-  posts run [--dry-run] [--limit N]   Send every due post through its channel's adapter and mark it published
+  posts run [--dry-run] [--limit N]   Send every due post through its channel's adapter and mark it published (exit 1: a send failed; 3: a post is held for a human)
   posts published ID [--link URL]  Record that an approved post went out by hand
 
 Automation level (docs/autonomy.md): who passes each check, from human-in-the-loop to fully agentic
@@ -261,6 +278,38 @@ function publishConfigOrDie(repo: string) {
   }
 }
 
+/** The sprint the Matrix dashboard shows with its burndown, or one line saying why there is no chart. Never throws. */
+function sprintForDashboard(repo: string, wanted: string | undefined, asOf: string): DashboardInputs['sprint'] {
+  const loaded = loadSprints(repo);
+  if (loaded.errors.length) return { note: 'A sprint file is invalid (`lodestar validate`), so no burndown is shown.' };
+  if (!loaded.sprints.length) return { note: 'No sprint file yet (`lodestar sprint draft`), so there is no burndown to show.' };
+  const number = (s: { sprint: { id: string } }) => Number(s.sprint.id.slice('SPRINT-'.length));
+  const found = wanted === undefined ? [...loaded.sprints].sort((a, b) => number(b) - number(a))[0]! : loaded.sprints.find((s) => s.sprint.id === wanted);
+  if (!found) return { note: 'That sprint is not on this checkout, so no burndown is shown.' };
+  try {
+    const history = readHistory(repo, 'HEAD', found.sprint.items);
+    if (history.shallow) return { note: 'This clone is shallow, so finish days cannot be read from git history and no burndown is shown. Fetch the full history.' };
+    return { sprint: found.sprint, burndown: buildBurndown(found.sprint, history, asOf) };
+  } catch (e) {
+    if (e instanceof HistoryError) return { note: 'The sprint history could not be read from git, so no burndown is shown.' };
+    throw e;
+  }
+}
+
+/**
+ * The human identities for a display-only stale mark (`status`, `rank`, `graph`). Those lists
+ * answer even while an unreadable presence record hides who is a human: the mark then falls back
+ * to the heartbeat alone, and a warning says so.
+ */
+function humansForMarks(view: BusView | null): Set<string> {
+  try {
+    return humansOf(view);
+  } catch (e) {
+    console.error(`warning: stale marks go by heartbeat alone, a human's claim may show as stale (${(e as Error).message.split('\n')[0]})`);
+    return new Set();
+  }
+}
+
 function tryBus(repo: string): BusView | null {
   try {
     return fetchBus(repo);
@@ -308,9 +357,7 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const sha = prHead(repo, pr);
       if (flags.sha && flags.sha !== sha) fail(`PR #${pr} head is ${sha.slice(0, 7)}, not ${String(flags.sha).slice(0, 7)}: the gate only judges the current head`);
       const view = fetchBus(repo);
-      const reviews = listReviews(view, pr);
-      const request = readRequest(view, pr);
-      const gate = evaluate(request, reviews, sha, authorsOf(view, request));
+      const { reviews, gate } = gateOf(view, pr, sha);
       for (const r of reviews) {
         console.log(`  ${r.at}  ${r.reviewer.padEnd(16)} ${r.verdict.padEnd(16)} @ ${r.sha.slice(0, 7)}${r.sha === sha ? '' : ' (outdated)'}`);
       }
@@ -323,8 +370,7 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const slug = process.env.GITHUB_REPOSITORY ?? fail('GITHUB_REPOSITORY is required');
       const view = fetchBus(repo);
       for (const p of await openPulls(token, slug)) {
-        const request = readRequest(view, p.number);
-        const gate = evaluate(request, listReviews(view, p.number), p.sha, authorsOf(view, request));
+        const { gate } = gateOf(view, p.number, p.sha);
         await setStatus(token, slug, p.sha, gate, `https://github.com/${slug}/tree/${BUS_BRANCH}/reviews/pr-${p.number}`);
         console.log(`#${p.number} @ ${p.sha.slice(0, 7)}: ${gate.state} (${gate.description})`);
       }
@@ -351,18 +397,6 @@ function parseHoldHours(raw: string): number | Partial<Record<HoldableCheck, num
     out[c as HoldableCheck] = positive(v ?? '');
   }
   return out;
-}
-
-function humansOf(view: BusView | null): Set<string> {
-  const agents = view ? listAgents(view) : [];
-  const out = new Set(agents.filter((a) => a.role === 'human').map((a) => a.id));
-  // The bare id "human" counts too, unless something registered under it with another role.
-  if (!agents.some((a) => a.id === 'human' && a.role !== 'human')) out.add('human');
-  return out;
-}
-
-function reviewersOf(view: BusView): Set<string> {
-  return new Set(listAgents(view).filter((a) => a.role === 'reviewer').map((a) => a.id));
 }
 
 function policyOf(repo: string, view: BusView | null): Policy {
@@ -423,15 +457,21 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
         case 'plan': {
           const opp = (flags.opp as string) ?? fail('autonomy check plan needs --opp');
           v = planVerdict(policy, thread(view, opp), opp, agent.id, humans, Date.now(), reviewersOf(view));
+          // A skipped message might be a human's "Not yet", or a newer plan: it never lets a plan pass.
+          const unread: Skipped[] = [];
+          listMessages(view, unread);
+          if (v.ok && unread.length) {
+            v = { ok: false, reason: `unreadable message(s) on the bus might be a decision on this plan: ${unread.map((s) => s.path).join(', ')}. A human must repair or remove them (\`lodestar validate --bus\` lists every one)` };
+          }
           break;
         }
         case 'merge': {
           const pr = Number(flags.pr);
           if (!Number.isInteger(pr)) fail('autonomy check merge needs --pr');
           const sha = prHead(repo, pr);
-          const request = readRequest(view, pr);
-          const reviews = listReviews(view, pr).filter((r) => r.sha === sha && r.verdict !== 'comment');
-          const gate = evaluate(request, listReviews(view, pr), sha, authorsOf(view, request));
+          const judged = gateOf(view, pr, sha);
+          const { request, gate } = judged;
+          const reviews = judged.reviews.filter((r) => r.sha === sha && r.verdict !== 'comment');
           // Each human's newest verdict on this head counts; a later approval lifts their own objection.
           const humanLatest = new Map(reviews.filter((r) => humans.has(r.reviewer)).map((r) => [r.reviewer, r.verdict]));
           v = mergeVerdict(policy, {
@@ -606,6 +646,7 @@ async function main(argv: string[]) {
       steal: { type: 'boolean' },
       'for-human': { type: 'boolean' },
       'dry-run': { type: 'boolean' },
+      'summary-line': { type: 'boolean' },
       force: { type: 'boolean' },
       to: { type: 'string' },
       kind: { type: 'string' },
@@ -629,6 +670,8 @@ async function main(argv: string[]) {
       out: { type: 'string' },
       as: { type: 'string' },
       'no-reliability': { type: 'boolean' },
+      'no-bus': { type: 'boolean' },
+      sprint: { type: 'string' },
       '2d': { type: 'boolean' },
       portfolio: { type: 'string' },
       entry: { type: 'boolean' },
@@ -648,6 +691,7 @@ async function main(argv: string[]) {
       level: { type: 'string' },
       'grace-hours': { type: 'string' },
       'archive-days': { type: 'string' },
+      'signal-days': { type: 'string' },
       json: { type: 'boolean' },
       soon: { type: 'string' },
       milestone: { type: 'string' },
@@ -662,6 +706,9 @@ async function main(argv: string[]) {
       status: { type: 'string' },
       adapter: { type: 'string' },
       'token-env': { type: 'string' },
+      space: { type: 'string' },
+      'site-env': { type: 'string' },
+      'email-env': { type: 'string' },
       tagline: { type: 'string' },
       audience: { type: 'string' },
       voice: { type: 'string' },
@@ -758,8 +805,15 @@ async function main(argv: string[]) {
           errors.push((e as Error).message);
         }
       }
+      // --bus: also read the coordination branch (needs the remote, so CI's plain `validate` stays offline).
+      let busLine = '';
+      if (flags.bus) {
+        const bad = checkBus(fetchBus(repo));
+        for (const s of bad) errors.push(`bus: ${s.path} is malformed (${s.why})`);
+        if (!bad.length) busLine = '; no malformed bus records';
+      }
       if (errors.length) fail(`${errors.length} problem(s):\n  ${errors.join('\n  ')}`);
-      return console.log(`ok: ${opportunities.length} opportunities valid`);
+      return console.log(`ok: ${opportunities.length} opportunities valid${busLine}`);
     }
 
     case 'due': {
@@ -804,18 +858,51 @@ async function main(argv: string[]) {
       const ranked = rank(opps, { includeClosed: flags.all, external });
       const view = tryBus(repo);
       const claims = new Map((view ? listClaims(view) : []).map((c) => [c.opp, c]));
+      const humans = humansForMarks(view);
       const rows = [['ID', 'WSJF', 'STATUS', 'READY', 'MODE', 'CLAIM', 'TITLE']];
       for (const r of ranked) {
         const c = claims.get(r.opp.id);
         const ready = r.readiness.ready ? 'yes' : r.readiness.blockedBy.length ? `blocked:${r.readiness.blockedBy.map((d) => blockLabel(d, external)).join(',')}` : `no:${r.readiness.reason}`;
-        rows.push([r.opp.id, r.wsjf?.toFixed(2) ?? '-', r.opp.status, ready, r.opp.agent_mode, c ? `${c.agent}${isStale(c) ? ' (stale)' : ''}` : '', r.opp.title]);
+        rows.push([r.opp.id, r.wsjf?.toFixed(2) ?? '-', r.opp.status, ready, r.opp.agent_mode, c ? `${c.agent}${isStaleFor(c, humans) ? ' (stale)' : ''}` : '', r.opp.title]);
       }
       return console.log(table(rows));
     }
 
     case 'graph': {
       const view = tryBus(repo);
-      return process.stdout.write(renderGraph(matrixOrDie(repo), view ? listClaims(view) : [], { includeClosed: flags.all }));
+      return process.stdout.write(renderGraph(matrixOrDie(repo), view ? listClaims(view) : [], { includeClosed: flags.all, humans: humansForMarks(view) }));
+    }
+
+    case 'dashboard': {
+      if (positionals.length) fail('dashboard takes flags only: --out FILE [--date YYYY-MM-DD] [--sprint SPRINT-NN] [--weeks N] [--no-bus]');
+      if (!flags.out) fail('dashboard requires --out FILE: the HTML file to write');
+      if (flags.date !== undefined && !day.safeParse(flags.date).success) fail('--date takes a real day like 2027-01-04');
+      if (flags.sprint !== undefined && !SPRINT_ID.test(flags.sprint)) fail('a sprint id looks like SPRINT-01');
+      const weeks = flags.weeks === undefined ? DEFAULT_WEEKS : flags.weeks.trim() === '' ? NaN : Number(flags.weeks);
+      if (!(Number.isInteger(weeks) && weeks >= 1 && weeks <= 104)) fail('--weeks takes a whole number of weeks between 1 and 104');
+      // One `now` for the whole page. With --date it comes from that day alone (its last instant, UTC).
+      const now = flags.date === undefined ? Date.now() : Date.parse(`${flags.date}T23:59:59.999Z`);
+      const opps = matrixOrDie(repo);
+      const view = flags['no-bus'] ? null : tryBus(repo);
+      let privacy: Privacy;
+      try {
+        privacy = buildMatcher(loadNames().names);
+      } catch {
+        console.error('warning: the private name list could not be read, so titles, goals and agent ids are left out of the page (`lodestar privacy check`)');
+        privacy = 'unreadable';
+      }
+      const html = renderDashboard(
+        buildDashboard({ opps, bus: view ? { claims: listClaims(view), agents: listAgents(view) } : null, sprint: sprintForDashboard(repo, flags.sprint, new Date(now).toISOString().slice(0, 10)), weeks, privacy }, now),
+      );
+      try {
+        writeFileSync(flags.out, html);
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code === 'EISDIR') fail(`--out ${flags.out} is a folder: give the name of the HTML file to write`);
+        if (code === 'ENOENT') fail(`--out ${flags.out}: its folder does not exist, create it first`);
+        fail(`--out ${flags.out} could not be written${code ? ` (${code})` : ''}`);
+      }
+      return console.log(`wrote ${flags.out} (the static Matrix dashboard; open it in any browser)`);
     }
 
     case 'next': {
@@ -831,7 +918,10 @@ async function main(argv: string[]) {
       if (!pickup.ok) return console.log(`PAUSED: ${pickup.reason}`);
       if (spend.paused) console.log(`PAUSED for agents: ${spend.reason}`);
       const opps = matrixOrDie(repo);
-      const ready = nextReady(opps, listClaims(view), { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index) });
+      const held = claimsHeld(view);
+      const unnamed = unnamedClaimRefusal(held.unnamed);
+      if (unnamed) return console.log(`HELD: nothing is offered. ${unnamed}.`);
+      const ready = nextReady(opps, held.claims, { any: flags.any, limit: Number(flags.limit ?? 5), selectAuto, heading: current.heading, incidents: openIncidents(listIncidents(view)), external: externalOf(repo, opps, flags.index), humans });
       if (selectAuto) console.log(describeHeading(current));
       if (!ready.length) {
         if (flags.any) return console.log('Nothing ready and unclaimed.');
@@ -1080,12 +1170,20 @@ async function main(argv: string[]) {
       const view = fetchBus(repo);
       const humans = humansOf(view);
       const claims = listClaims(view);
+      // Read by path, not from the list: a holder whose claim the list would skip still holds the item.
+      let claimedBy: string | undefined;
+      try {
+        claimedBy = readClaim(view, id)?.agent;
+      } catch (e) {
+        if (!(e instanceof MalformedRecord)) throw e;
+        fail(`${e.message}. Nobody can tell whether you hold ${id}, so it is not scored`);
+      }
       // An identity that declares the human role without being registered as one is treated as an agent.
       const human = isHumanActor(agent, humans);
       const actor: Agent = human || agent.role !== 'human' ? agent : { ...agent, role: 'builder' };
       const refusal = scoreRefusal(opp, { id: agent.id, human }, {
         reservedBy: view.readJson<{ agent?: string }>(`ids/${id}`)?.agent,
-        claimedBy: claims.find((c) => c.opp === id && c.agent === agent.id)?.agent,
+        claimedBy,
         work: workVerdict(currentPolicy(repo, view, humans), actor, { humans }),
       });
       if (refusal) fail(refusal);
@@ -1121,7 +1219,7 @@ async function main(argv: string[]) {
         const questions = decision.uncertain.map((u) => ({ dimension: u.dimension, body: questionText(id, proposal, u) }));
         if (!questions.every((q) => clean(q.body))) fail('a question would hold a name from the private list; nothing was posted. Reword the proposal (`lodestar privacy check --stdin`)');
         // To whoever holds the item, else to the human. A human-led item is never claimed by an agent, so it goes to the human.
-        const holder = opp.agent_mode === 'human-led' ? undefined : claims.find((c) => c.opp === id && !isStale(c))?.agent;
+        const holder = opp.agent_mode === 'human-led' ? undefined : claims.find((c) => c.opp === id && !isStaleFor(c, humansOf(view)))?.agent;
         const to = [holder ?? 'human'];
         const drafts = questions.map((q) => ({ ...q, ...newMessage(agent.id, { to, kind: 'question', opp: id, body: q.body }) }));
         let asked = drafts.filter((d) => !openQuestions(thread(view, id), id).has(d.dimension));
@@ -1212,7 +1310,10 @@ async function main(argv: string[]) {
       const slug = process.env.GITHUB_REPOSITORY || fail('GITHUB_REPOSITORY is required (owner/repo)');
       const dryRun = flags['dry-run'] ?? false;
       // No tryBus here: without the bus we cannot see claims, so nothing may be deleted.
-      const claimed = listClaims(fetchBus(repo)).map((c) => c.branch);
+      const unreadable: Skipped[] = [];
+      const claimed = listClaims(fetchBus(repo), unreadable).map((c) => c.branch);
+      // A claim that cannot be read hides the branch it protects.
+      if (unreadable.length) fail(`unreadable claim record(s) on the bus: ${unreadable.map((s) => s.path).join(', ')}. Their branches cannot be told from merged ones, so nothing is deleted until a human repairs or removes them`);
       const result = await prune(githubBranches(token, slug), { busBranch: BUS_BRANCH, claimed, dryRun });
       for (const k of result.keep) console.log(`keep    ${k.branch} (PR #${k.pr} merged, but ${k.reason})`);
       for (const d of result.delete) console.log(`${dryRun ? 'would delete' : 'deleted'}  ${d.branch} (PR #${d.pr} merged)`);
@@ -1226,6 +1327,7 @@ async function main(argv: string[]) {
     case 'hello': {
       if (!flags.role) fail(`hello requires --role (${ROLES.join(', ')})`);
       const record = hello(repo, flags.role as Role, flags.id, flags.note);
+      if (record.replaced) console.log(`replaced your unreadable presence record ${record.replaced} with a fresh one (nothing marked read yet)`);
       console.log(`hello ${record.id} (${record.role}). Identity saved to .lodestar/agent.json.`);
       console.log('Next: `lodestar inbox`, then `lodestar next`.');
       return;
@@ -1242,7 +1344,8 @@ async function main(argv: string[]) {
       const agents = listAgents(view).sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
       console.log(`AGENTS\n${agents.length ? table([['ID', 'ROLE', 'LAST SEEN', 'NOTE'], ...agents.map((a) => [a.id + (a.id === me?.id ? ' *' : ''), a.role, ago(a.lastSeenAt), a.note ?? ''])]) : '(none)'}\n`);
       const claims = listClaims(view);
-      console.log(`CLAIMS\n${claims.length ? table([['OPP', 'AGENT', 'HEARTBEAT', 'BRANCH', 'NOTE'], ...claims.map((c: Claim) => [c.opp, c.agent, ago(c.heartbeatAt) + (isStale(c) ? ' STALE' : ''), c.branch, (c.humanDecision ? `[for human: ${c.humanDecision}] ` : '') + (c.note ?? '')])]) : '(none)'}\n`);
+      const humans = humansForMarks(view);
+      console.log(`CLAIMS\n${claims.length ? table([['OPP', 'AGENT', 'HEARTBEAT', 'BRANCH', 'NOTE'], ...claims.map((c: Claim) => [c.opp, c.agent, ago(c.heartbeatAt) + (isStaleFor(c, humans) ? ' STALE' : ''), c.branch, (c.humanDecision ? `[for human: ${c.humanDecision}] ` : '') + (c.note ?? '')])]) : '(none)'}\n`);
       if (me) console.log(`UNREAD for ${me.id}: ${inbox(view, me).length}`);
       return;
     }
@@ -1289,12 +1392,18 @@ async function main(argv: string[]) {
     }
 
     case 'dispatch': {
+      if (positionals[0] === 'enabled') {
+        // lodestar.yaml only: no bus, no identity, nothing started. A scheduler asks this first.
+        if (positionals.length > 1) fail('dispatch enabled takes no arguments');
+        const state = dispatchState(repo);
+        return console.log(`${state.on ? 'on' : 'off'}: ${state.reason}`);
+      }
       const agent = requireAgent(repo);
       if (positionals[0] === 'reset') {
         const oppId = positionals[1] ?? fail('dispatch reset requires an opportunity id');
         return console.log(resetSlot(repo, agent, oppId) ? `${oppId}: dispatch may launch for it again` : `${oppId}: nothing to reset`);
       }
-      if (positionals.length) fail(`unknown dispatch subcommand "${positionals[0]}" (dispatch takes no arguments, or \`reset OPP\`)`);
+      if (positionals.length) fail(`unknown dispatch subcommand "${positionals[0]}" (dispatch takes no arguments, \`enabled\`, or \`reset OPP\`)`);
       let config;
       const lower = flags.limit === undefined ? undefined : Number(flags.limit);
       try {
@@ -1308,9 +1417,20 @@ async function main(argv: string[]) {
       const r = await dispatchPass(repo, agent, launcher, { config, opps, closed: closedOnMain(repo), limit: lower, external: externalOf(repo, opps, flags.index) });
       const { plan } = r;
       if (flags.json) {
-        return console.log(JSON.stringify({ ...r, plan: { ...plan, launches: plan.launches.map((l) => ({ opp: l.opp.id, via: l.via })) } }, null, 2));
+        return console.log(JSON.stringify({ ...r, failed: r.failed.map(({ opp }) => ({ opp })), plan: { ...plan, launches: plan.launches.map((l) => ({ opp: l.opp.id, via: l.via })) } }, null, 2));
       }
-      if (plan.blocked) return console.log(`${plan.blocked}. Nothing launched.`);
+      // A scheduler's one line (docs/dispatch.md, "Running it on a timer"): last on stdout, and in the run summary on GitHub.
+      const summarize = () => {
+        if (!flags['summary-line']) return;
+        const line = passLine(r);
+        console.log(line);
+        if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
+        if (r.failed.length) process.exitCode = 1;
+      };
+      if (plan.blocked) {
+        console.log(`${plan.blocked}. Nothing launched.`);
+        return summarize();
+      }
       console.log(
         `dispatch: limit ${plan.limit}, ${plan.live.claims + plan.live.starting} live (${plan.live.claims} claimed, ${plan.live.starting} starting), ` +
           `${plan.launchedToday} of ${plan.maxPerDay} launches in the last 24h, room for ${plan.room}`,
@@ -1318,11 +1438,12 @@ async function main(argv: string[]) {
       if (r.dryRun) console.log(`dry run${flags['dry-run'] ? '' : ` (no launch command: ${DISPATCH_CMD_ENV} is not set)`}: nothing is started and nothing is recorded`);
       for (const f of r.freed) console.log(`freed ${f.opp}: ${f.agent} did not claim it in time (failed start ${f.failures})`);
       for (const l of r.launched) console.log(`${r.dryRun ? 'would launch' : 'launched'} ${l.agentId} for ${l.opp} (${l.via})${r.dryRun ? '' : ` ${l.sessionRef}`}`);
-      for (const f of r.failed) console.error(`failed to start a session for ${f.opp}: ${f.error}`);
+      // The launcher's error is not echoed: it may hold paths or names. The launch command logs its own failures.
+      for (const f of r.failed) console.error(`failed to start a session for ${f.opp}: the launch command did not start (its error is not shown)`);
       const tried = new Set([...r.launched, ...r.failed].map((x) => x.opp));
       for (const w of plan.waiting) if (!tried.has(w.opp)) console.log(`WAIT ${w.opp}: ${w.reason}`);
       if (!r.launched.length && !r.failed.length && !plan.waiting.length) console.log('Nothing ready and unclaimed to launch for.');
-      return;
+      return summarize();
     }
 
     case 'heartbeat': {
@@ -1334,8 +1455,8 @@ async function main(argv: string[]) {
       const oppId = positionals[0] ?? fail('release requires an opportunity id');
       // A claim is on an item of this repo. Another project's item is claimed and released on that project's bus.
       if (isQualified(oppId)) fail(`release takes an item of this repo (OPP-NNNN). ${oppId} is an item in another project: release it in that project's checkout`);
-      release(repo, requireAgent(repo), oppId, { force: flags.force });
-      return console.log(`released ${oppId}`);
+      const { malformed } = release(repo, requireAgent(repo), oppId, { force: flags.force });
+      return console.log(malformed ? `released ${oppId}: removed the unreadable claim ${malformed}` : `released ${oppId}`);
     }
 
     case 'post': {
@@ -1356,13 +1477,19 @@ async function main(argv: string[]) {
     case 'inbox': {
       const agent = requireAgent(repo);
       const view = fetchBus(repo);
-      const messages = inbox(view, agent, { unreadOnly: !flags.all });
+      const messages = inbox(view, agent, { unreadOnly: !flags.all, warn: (line) => console.log(`warning: ${line}`) });
       if (!messages.length) console.log(flags.all ? 'No messages.' : 'No unread messages.');
       messages.forEach(printMessage);
       // Only write when there's something to mark: the old cursor stays correct otherwise.
       if (flags['mark-read'] && view.commit && messages.length) {
-        markRead(repo, agent, view.commit);
-        console.log(`marked ${messages.length} read`);
+        // A skipped message might be addressed to this agent: moving past it would hide it for good once repaired.
+        const unread: Skipped[] = [];
+        listMessages(view, unread);
+        if (unread.length) console.log(`not marked read: ${unread.length} message(s) on the bus are unreadable and may be for you; these show again until a human repairs or removes them`);
+        else {
+          markRead(repo, agent, view.commit);
+          console.log(`marked ${messages.length} read`);
+        }
       }
       return;
     }
@@ -1379,23 +1506,43 @@ async function main(argv: string[]) {
       return review(repo, positionals[0], positionals.slice(1), flags);
 
     case 'reap': {
+      const REAP_MAX = 24 * 365;
+      // Checked before anything reads the bus: a bad flag changes nothing and registers no one.
+      const signalFlag = flags['signal-days'];
+      const signalDays = signalFlag === undefined ? DEFAULT_SIGNAL_DAYS : /^[1-9]\d{0,4}$/.test(signalFlag) ? Number(signalFlag) : NaN;
+      if (!(signalDays >= MIN_SIGNAL_DAYS && signalDays <= REAP_MAX)) fail(`--signal-days takes a whole number of days from ${MIN_SIGNAL_DAYS} to ${REAP_MAX}`);
       const agent = requireAgent(repo);
       const num = (flag: string | undefined, name: string, dflt: number) => {
         if (flag === undefined) return dflt;
         const n = Number(flag);
-        if (!(n > 0 && n <= 24 * 365)) fail(`--${name} takes a positive number`);
+        if (!(n > 0 && n <= REAP_MAX)) fail(`--${name} takes a positive number`);
         return n;
       };
       const graceHours = num(flags['grace-hours'], 'grace-hours', DEFAULT_GRACE_HOURS);
       const archiveDays = num(flags['archive-days'], 'archive-days', DEFAULT_ARCHIVE_DAYS);
       const dryRun = flags['dry-run'] ?? false;
       const humans = humansOf(tryBus(repo));
-      const plan = reap(repo, agent, { graceHours, archiveDays, dryRun, closed: closedOnMain(repo), humans });
+      // One read of main for both: what is closed there, and what is there at all (null: unreadable).
+      const main = matrixOnMain(repo);
+      // Without the declarations the limits are unknown, so no name's view can be checked: leave the records.
+      let signals: ReturnType<typeof loadSignalsConfig> | undefined;
+      try {
+        signals = loadSignalsConfig(repo);
+      } catch {
+        console.warn(`warning: the \`signals:\` block in ${CONFIG_FILE} could not be read; signal records are left alone (\`lodestar validate\`)`);
+      }
+      const plan = reap(repo, agent, { graceHours, archiveDays, signalDays, dryRun, closed: main?.closed ?? new Set<string>(), onMain: main?.ids, humans, ...(signals ? { signals } : { skipSignals: true }) });
       const verb = dryRun ? 'would ' : '';
       for (const c of plan.warn) console.log(`${verb}warn ${c.agent}: claim on ${c.opp} is stale (heartbeat ${ago(c.heartbeatAt)})`);
       for (const r of plan.release) console.log(`${verb}release ${r.claim.opp} from ${r.claim.agent} (warned ${ago(r.warnedAt)})`);
       for (const c of plan.keptForHuman) console.log(`kept ${c.opp} (${c.agent}): it carries a human decision`);
-      console.log(`${verb}archive ${plan.archive.length} old message(s)`);
+      // Listed, never acted on: reap writes nothing about a post (docs/publishing.md#the-send-lock).
+      for (const p of plan.heldPosts) console.log(`held post ${oneLine(p.id, 100)} to ${oneLine(p.channel, 100)}: ${oneLine(p.note, 700)}`);
+      if (plan.heldPostsNote) console.log(`note: ${oneLine(plan.heldPostsNote, 300)}`);
+      if (plan.archiveHeldBy) console.log(`${verb}archive no message: unreadable message record(s) ${plan.archiveHeldBy.join(', ')} could belong to any conversation; a human repairs or removes them`);
+      else console.log(`${verb}archive ${plan.archive.length} old message(s)`);
+      if (plan.signalsError) fail(`the signal archive step failed, nothing of it was written; the steps above are done: ${plan.signalsError}`);
+      console.log(`${verb}archive ${plan.signals.length} old signal record(s)`);
       return;
     }
 
@@ -1544,7 +1691,7 @@ async function main(argv: string[]) {
           // It registers builders only: a command meant for CI is no way to put a human or a
           // reviewer on the bus. Those register themselves with `lodestar hello`.
           const me = currentAgent(repo);
-          if (me && me.role !== 'builder' && !view.readJson(agentPath(me.id))) {
+          if (me && me.role !== 'builder' && !readAgent(view, me.id)) {
             fail(`refused: ${me.id} is not registered, and \`incident open\` registers builders only (LODESTAR_ROLE is ${me.role}). Run it as a builder, or register first with \`lodestar hello --role ${me.role} --id ${me.id}\``);
           }
           const { agent, registered } = ensureRegistered(repo, view);
@@ -1606,9 +1753,14 @@ async function main(argv: string[]) {
         const state = legalState(config, p);
         return state === 'off' ? '' : ` · legal: ${state}`;
       };
+      // A post a run took and recorded no result for: said in the post's first line, in `posts list` and `posts due`.
+      const lockShown = (p: QueuedPost) => {
+        const note = p.state === 'approved' ? lockNote(p) : undefined;
+        return note ? ` · ${note.startsWith('held: ') ? `HELD: ${note.slice('held: '.length)}` : `SENDING: ${note}`}` : '';
+      };
       const show = (p: QueuedPost) =>
         console.log(
-          `${p.id}  [${p.state}] ${kindOf(p)} → ${p.channel} (${p.theater}) by ${p.author}${p.opp ? ` · ${p.opp}` : ''}${p.ref ? ` · ref ${p.ref}` : ''}${legalOf(p)}${p.scheduledFor ? ` · at ${p.scheduledFor}` : ''}${p.sendHeld ? ' · HELD: a send may have gone out, check the channel' : ''}${p.attempts?.length ? ` · last send failed: ${p.attempts.at(-1)!.error}` : ''}\n   ${p.body.replace(/\n/g, '\n   ')}\n`,
+          `${p.id}  [${p.state}] ${kindOf(p)} → ${p.channel} (${p.theater}) by ${p.author}${p.opp ? ` · ${p.opp}` : ''}${p.ref ? ` · ref ${p.ref}` : ''}${legalOf(p)}${p.scheduledFor ? ` · at ${p.scheduledFor}` : ''}${p.sendHeld ? ' · HELD: a send may have gone out, check the channel' : ''}${lockShown(p)}${p.attempts?.length ? ` · last send failed: ${p.attempts.at(-1)!.error}` : ''}\n   ${p.body.replace(/\n/g, '\n   ')}\n`,
         );
       const withLegal = (p: QueuedPost) => ({ ...p, kind: kindOf(p), legalState: legalState(config, p) });
       switch (sub) {
@@ -1683,7 +1835,12 @@ async function main(argv: string[]) {
           // Identities are declared, not authenticated: the human role only counts for an identity registered as a human.
           const actor: Agent = isHumanActor(agent, humans) || agent.role !== 'human' ? agent : { ...agent, role: 'builder' };
           if (actor !== agent && sub === 'reject') fail(`${agent.id} declares the human role but is not registered as a human on the bus (\`lodestar hello --role human\`); only a human rejects a post`);
-          return show(decidePost(repo, actor, id, sub, flags.reason, (p) => approveVerdict(policy, config, agent, p, Date.now(), humans)));
+          const decided = decidePost(repo, actor, id, sub, flags.reason, (p) => approveVerdict(policy, config, agent, p, Date.now(), humans));
+          show(decided);
+          // A run had taken this post: rejecting it stops every later run, but that one send may be out.
+          const taken = decided.state === 'rejected' ? rejectedLockNote(decided) : undefined;
+          if (taken) console.log(taken);
+          return;
         }
         case 'due': {
           const all = listPosts(fetchBus(repo));
@@ -1703,7 +1860,11 @@ async function main(argv: string[]) {
           const results = await withCredentials(process.env, agent.id, (credentials) => runDue(repo, agent, { config, dryRun: flags['dry-run'], limit, humans: humansOf(fetchBus(repo)), credentials }));
           if (!results.length) return console.log('Nothing is due.');
           for (const r of results) console.log(describeResult(r));
-          if (results.some((r) => r.outcome === 'failed')) process.exit(1);
+          const summary = heldSummary(results);
+          if (summary) console.log(summary);
+          // 1: a send failed. 3: nothing failed, but a post is held and a human must settle it.
+          const code = runExitCode(results);
+          if (code) process.exit(code);
           return;
         }
         case 'published': {
@@ -1784,6 +1945,15 @@ async function main(argv: string[]) {
       fail(`unknown command "${command}"\n\n${HELP}`);
   }
 }
+
+// Bus records the list functions skipped (src/bus/malformed.ts). On exit, so that it is said however
+// the command ends; `validate --bus` reports them as its own errors.
+process.on('exit', () => {
+  const skipped = skippedRecords();
+  if (!skipped.length || (process.argv[2] === 'validate' && process.argv.includes('--bus'))) return;
+  for (const s of skipped) process.stderr.write(`warning: skipped malformed bus record ${s.path} (${s.why})\n`);
+  process.stderr.write('  repair or remove it on the bus; `lodestar validate --bus` lists every one\n');
+});
 
 try {
   await main(process.argv.slice(2));

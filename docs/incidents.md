@@ -121,6 +121,19 @@ npx lodestar next                     # the fix item is first
 npx lodestar claim OPP-0061           # writes matrix/opportunities/OPP-0061.yaml: commit it on your branch
 ```
 
+**What you may see.** Two answers look like trouble for a fix item and are not:
+
+- `lodestar autonomy check plan --opp OPP-XXXX` prints
+  `WAIT (plan: human, level guided): no plan yet: …` (with this repo's own mode and level), with
+  how to post one, at every automation level. That check reads the item's thread for a plan and
+  never looks at the item itself. A fix item is `autonomous`, so it needs no plan: ignore the
+  answer. The checks that apply to it are `work` and `select`.
+- `lodestar heading set --include OPP-XXXX` or `--exclude OPP-XXXX`, and `lodestar heading show`
+  after it, print `warning: not in the matrix on this checkout: OPP-XXXX` while the fix item
+  lives only on the bus. The heading is recorded all the same and `--exclude` applies: `lodestar
+  next` stops offering the fix. `--include` changes nothing, since the fix is first already. The
+  warning goes away on a checkout that has the item's yaml, which the claimant's PR adds.
+
 ## Closing one
 
 ```bash
@@ -138,11 +151,22 @@ Closing also closes what the incident asked of the human: the same bus transacti
 `blocker` message with the resolution, and the log and the Observatory stop listing that blocker
 whoever closed it. This holds for a false alarm too, whose fix item never reaches `main`.
 
+**A false alarm's thread.** `lodestar reap` archives a conversation once the item it is about is
+closed on `main`, and a false alarm's fix item never gets there. So the fix item of a closed
+incident also counts as closed for the archive when it has no file on `main` and nobody holds a
+claim on it, live or stale. The rest of the rule is unchanged: the whole conversation is older
+than `--archive-days` (30 days after the closing answer at the earliest) and holds no ask a human
+still has open. A conversation with a plan, a decision or an order about the fix item stays, as
+those are what `lodestar autonomy check` reads. When `main` cannot be read, none of this applies.
+
 ## The morning log
 
 `lodestar report` lists every open incident once under **To watch**, first, with how long it has
-been open and who holds the fix. It reads the incident records, so nobody posts an event by hand,
-and an incident stays on the log for as long as it is open, however old.
+been open and who holds the fix. It says "held by" only while the claim is live or a human holds
+it (a human's claim is never stale, decision 0043). A stale agent claim is reported as stale, with the command that takes it over (`lodestar
+claim OPP-XXXX --steal`); one that carries a human decision is shown as held for that decision,
+with how long it has had no heartbeat. It reads the incident records, so nobody posts an event by
+hand, and an incident stays on the log for as long as it is open, however old.
 
 Once closed, an incident is neither under **Needs you** nor under **To watch**. The log covering
 the time it was closed lists it once under **Incidents closed**, with the resolution and who owes

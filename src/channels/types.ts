@@ -23,7 +23,11 @@ export type ChannelStatus = (typeof CHANNEL_STATUSES)[number];
 export const CHANNEL_ID = /^[a-z0-9][a-z0-9-]{1,48}$/;
 const EnvName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be the name of an environment variable, not a value');
 
-/** `mock`, `./tools/my-adapter.mjs`, or `{ use, ...settings }`. Settings name environment variables, never secrets. */
+/**
+ * `mock`, `dry-run`, `./tools/my-adapter.mjs`, or `{ use, ...settings }`: the one shape of an adapter
+ * entry, in channels.yaml and under `publish.adapters` in lodestar.yaml. Settings name environment
+ * variables, never secrets; extra keys go to a module adapter's factory.
+ */
 export const AdapterEntry = z.union([z.string().min(1), z.looseObject({ use: z.string().min(1), token_env: EnvName.optional(), url_env: EnvName.optional(), secret_env: EnvName.optional() })]);
 
 export const Channel = z.strictObject({
@@ -44,8 +48,9 @@ export const Channel = z.strictObject({
 });
 export type Channel = z.infer<typeof Channel>;
 
+/** An adapter entry once read: the same in channels.yaml and in `publish.adapters`. */
 export interface AdapterConfig {
-  /** `mock`, or a module path inside the repo (`./tools/my-adapter.mjs`). */
+  /** A built-in name (`mock`, `linkedin`, `dry-run`, `webhook`, ...), or a module path inside the repo (`./tools/my-adapter.mjs`). */
   use: string;
   token_env?: string;
   url_env?: string;
@@ -133,17 +138,22 @@ export interface AdapterContext {
 }
 
 /**
- * The one platform adapter interface. An adapter implements `read`, `publish`, or both.
- * `publish` is meant to match the publishing pipeline's posting adapter (OPP-0042), so one
- * module can serve both. There is no method that creates an account, on purpose.
+ * The one platform adapter interface, for reading a channel (`channels check`) and for posting to
+ * it (`posts run`). An adapter implements `read`, `publish`, or both, so one module can serve both
+ * commands. There is no method that creates an account, on purpose.
  */
 export interface ChannelAdapter {
   name: string;
-  /** True for an adapter that sends nothing. */
+  /** True for an adapter that sends nothing: `posts run` leaves the post approved instead of marking it published. */
   dryRun?: boolean;
   read?(channel: Channel, ctx: AdapterContext): Promise<ChannelReading>;
   publish?(post: QueuedPost, ctx: AdapterContext): Promise<{ url?: string }>;
 }
+
+/** A ChannelAdapter that can post: what the publishing pipeline needs. Not a second interface, only `publish` made required. */
+export type PostingAdapter = ChannelAdapter & { publish: NonNullable<ChannelAdapter['publish']> };
+
+export const canPublish = (adapter: ChannelAdapter): adapter is PostingAdapter => typeof adapter.publish === 'function';
 
 /** What a platform allows, used to prepare a channel. Limits change: the kit tells the human to confirm at sign-up. */
 export interface PlatformSpec {

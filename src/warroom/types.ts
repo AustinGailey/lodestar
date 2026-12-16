@@ -11,6 +11,7 @@ import type { SpendRecord } from '../bus/spend.ts';
 import type { ChannelView } from '../channels/types.ts';
 import type { SignalView } from '../signals/signals.ts';
 import type { Review, ReviewRequest, GateState } from '../review/review.ts';
+import type { PublishConfig } from '../publish/config.ts';
 import type { Portfolio, ProjectConfig, SkyProject, StarState } from './project.ts';
 
 export type Mode = 'live' | 'demo' | 'snapshot';
@@ -35,6 +36,11 @@ export interface PrState {
   reviews: Review[];
   /** Current head commit, if the remote could be read. */
   head: string | null;
+  /**
+   * Bus paths of this PR's review records that could not be read (never request.json). The gate
+   * shown for the PR stays pending while any are listed, as `review status` decides (withUnreadable).
+   */
+  unreadable?: string[];
 }
 
 /** Everything the model needs, from the real repo or from the demo world. */
@@ -46,6 +52,8 @@ export interface WarInput {
   opportunities: Opportunity[];
   agents: AgentRecord[];
   claims: Claim[];
+  /** Items whose claim file on the bus could not be read: held by someone, nobody can say who. */
+  unreadableClaims?: string[];
   messages: Message[];
   events: OpsEvent[];
   posts: QueuedPost[];
@@ -66,6 +74,20 @@ export interface WarInput {
   projectName?: string;
   /** Sibling projects for the sky, from a portfolio file. */
   portfolio?: Portfolio | null;
+  /**
+   * `publish:` from lodestar.yaml, for each post's legal state. Absent means the defaults (legal gate
+   * off). When it could not be read, `publishError` says why and the legal state shows as unknown.
+   */
+  publish?: PublishConfig;
+  publishError?: string;
+  /**
+   * The registered human identities (`humansOf` on the bus), so the page can say when its identity
+   * may not give commands (OPP-0100) or decide a post (OPP-0060). Absent means not checked. When they
+   * could not be read, `humansError` says why and every action is disabled. The server checks again
+   * on every command.
+   */
+  humans?: string[];
+  humansError?: string;
 }
 
 export interface Action {
@@ -134,6 +156,21 @@ export interface Unit {
   sent24h: number;
 }
 
+/** Where a post stands at the legal gate, as the page shows it. `unknown`: the publish settings could not be read. */
+export type PostLegal = 'off' | 'pending' | 'pass' | 'fail' | 'unknown';
+
+/** What the publish gate shows about one post. Every string here is agent-written text made one bounded line. */
+export interface PostGateInfo {
+  kind: string;
+  legal: PostLegal;
+  /** Does the recorded verdict clear the legal gate (a pass by someone allowed to give it)? */
+  cleared: boolean;
+  legalBy: string | null;
+  legalNote: string | null;
+  /** One line under the post: what holds it at the legal gate. Null when nothing does. */
+  note: string | null;
+}
+
 export type GateId = 'plan' | 'review' | 'release' | 'publish';
 
 export interface GateEntry {
@@ -146,6 +183,8 @@ export interface GateEntry {
   since: string | null;
   state: 'waiting' | 'blocked' | 'clear' | 'refused';
   actions: Action[];
+  /** Publish gate only: the post's kind and legal state. */
+  post?: PostGateInfo;
 }
 
 export interface Gate {
@@ -253,6 +292,12 @@ export interface Snapshot {
   source: string;
   me: Agent | null;
   canCommand: boolean;
+  /**
+   * Why no command runs from this identity, when it may command but is not registered as a human on
+   * the bus (or who is can't be read). The page disables the actions it builds itself with this as the
+   * reason; the server's own actions already carry it. Advisory: every command re-checks it.
+   */
+  commandBlock?: string;
   /** This project as a star system: the AI at the centre, a planet per category. */
   project: ProjectView;
   /** Every venture and project in view. Without a portfolio file: this project alone. */

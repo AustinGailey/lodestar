@@ -1,5 +1,5 @@
 /**
- * The credential vault (docs/vault.md, decision 0020): secrets encrypted in the database, released
+ * The credential vault (docs/vault.md, decision 0066): secrets encrypted in the database, released
  * only to an agent that holds a grant for the connector's scope, and only after the audit row for
  * that release is written.
  *

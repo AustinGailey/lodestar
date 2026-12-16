@@ -10,7 +10,7 @@
  */
 import type { Agent } from '../bus/agents.ts';
 import type { BusView } from '../bus/bus.ts';
-import { isStale, type Claim } from '../bus/claims.ts';
+import { isStaleFor, unnamedClaimRefusal, UNREADABLE_HOLDER, type Claim } from '../bus/claims.ts';
 import type { OpsEvent } from '../bus/events.ts';
 import type { Message } from '../bus/messages.ts';
 import { pickupVerdict, type SpendStatus } from '../bus/spend.ts';
@@ -77,6 +77,13 @@ const SESSION: Agent = { id: 'dispatched-session', role: 'builder' };
 export interface DispatchInput {
   opps: Opportunity[];
   claims: Claim[];
+  /**
+   * The claim files that could not be read (`claimsHeld`). Each counts as one live session, whatever
+   * item it names. Absent: each `UNREADABLE_HOLDER` stand-in in `claims` counts as one.
+   */
+  unreadable?: string[];
+  /** Unreadable claim files that name no item: while there is one, nothing is launched. */
+  unnamed?: string[];
   slots: Slot[];
   events: OpsEvent[];
   messages: Message[];
@@ -114,11 +121,12 @@ export interface DispatchPlan {
 export function planDispatch(input: DispatchInput): DispatchPlan {
   const { opps, claims, slots, events, messages, policy, heading, humans, config, closed = new Set<string>(), now = Date.now() } = input;
   const limit = effectiveLimit(config, input.limit);
-  const liveClaims = claims.filter((c) => !isStale(c, now));
+  const liveClaims = claims.filter((c) => !isStaleFor(c, humans, now));
   const claimed = new Set(liveClaims.map((c) => c.opp));
+  const counted = input.unreadable ? liveClaims.filter((c) => c.agent !== UNREADABLE_HOLDER).length + input.unreadable.length : liveClaims.length;
   const slotOf = new Map(slots.map((s) => [s.opp, s]));
   const starting = slots.filter((s) => isStarting(s, config, now) && !claimed.has(s.opp));
-  const live = { claims: liveClaims.length, starting: starting.length };
+  const live = { claims: counted, starting: starting.length };
   const launchedToday = launchesInLastDay(events, now);
   const room = Math.max(0, Math.min(limit - live.claims - live.starting, config.maxPerDay - launchedToday));
   const plan: DispatchPlan = { limit, live, launchedToday, maxPerDay: config.maxPerDay, room, launches: [], waiting: [] };
@@ -134,8 +142,16 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
     plan.blocked = pickup.reason.replace(/\.$/, '');
     return plan;
   }
+  // A claim file that names no item may hold any of them: launching for one could start a second
+  // session on an item somebody holds.
+  const unnamed = unnamedClaimRefusal(input.unnamed ?? []);
+  if (unnamed) {
+    plan.room = 0;
+    plan.blocked = unnamed;
+    return plan;
+  }
 
-  const offered = nextReady(opps, claims, { limit: Infinity, now, selectAuto: policy.checks.select === 'auto', heading, external: input.external });
+  const offered = nextReady(opps, claims, { limit: Infinity, now, selectAuto: policy.checks.select === 'auto', heading, external: input.external, humans });
   for (const next of offered) {
     const id = next.opp.id;
     const slot = slotOf.get(id);

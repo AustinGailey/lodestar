@@ -1,0 +1,17 @@
+id: OPP-0107
+title: Observatory and report show a PR whose review request is unreadable
+type: build
+pillar: security-stability
+status: candidate
+summary: >-
+  When a PR's reviews/pr-N/request.json cannot be read, readPrs in
+  src/warroom/sources.ts skips the PR (with a "malformed; skipped" warning), so
+  the Observatory's review gate and the report's open PRs leave it out. gateOf
+  calls it pending ("The review request is unreadable ..."). Showing it needs a
+  label and entry without a request (no author, branch or item). Left out of
+  OPP-0094, which made the two displays apply gateOf's unreadable-review rule.
+source:
+  - OPP-0094
+depends_on: []
+agent_mode: agent+review
+acceptance: []

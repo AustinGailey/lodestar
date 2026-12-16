@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import { loadEchoBuddy } from '../src/runtime/buddies/echo/index.ts';
 import { openDispatcher } from '../src/runtime/dispatcher.ts';
@@ -365,6 +366,76 @@ test('agent-sdk driver: package.json pins the SDK as an optional peer, at the ve
   }
   const source = readFileSync(new URL('../src/runtime/drivers/agent-sdk.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /from\s+['"]@anthropic-ai\//, 'no static import of the SDK');
+});
+
+test('agent-sdk contract: its install root pins the version the driver names, and its job installs typings only', () => {
+  // Files only: no network, no install. `npm run check:agent-sdk` is the check itself (docs/runtime.md).
+  const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  const root = JSON.parse(read('package.json'));
+  const nested = JSON.parse(read('contract/agent-sdk/package.json'));
+  const lock = JSON.parse(read('contract/agent-sdk/package-lock.json'));
+
+  // One version in four places: the driver, the root peer pin, the nested package and its lockfile.
+  assert.equal(root.peerDependencies[AGENT_SDK_PACKAGE], AGENT_SDK_VERSION);
+  assert.equal(nested.devDependencies[AGENT_SDK_PACKAGE], AGENT_SDK_VERSION, 'contract/agent-sdk/package.json pins the same version');
+  assert.equal(lock.packages[''].devDependencies[AGENT_SDK_PACKAGE], AGENT_SDK_VERSION, 'the lockfile was refreshed after the pin changed');
+  assert.equal(lock.packages[`node_modules/${AGENT_SDK_PACKAGE}`].version, AGENT_SDK_VERSION, 'the lockfile resolves the same version');
+
+  // The nested root holds the SDK and its `@anthropic-ai/sdk` peer, both exact, and nothing else.
+  assert.deepEqual(Object.keys(nested.devDependencies).sort(), [AGENT_SDK_PACKAGE, '@anthropic-ai/sdk']);
+  for (const version of Object.values(nested.devDependencies)) assert.match(String(version), /^\d+\.\d+\.\d+$/, 'an exact version');
+  for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies', 'scripts', 'workspaces']) {
+    assert.equal(nested[field], undefined, `the contract root has no ${field}`);
+  }
+  assert.equal(nested.private, true);
+  assert.equal(root.workspaces, undefined, 'the contract root is not a workspace of the repo');
+
+  // Every package comes from the public npm registry, and the platform binaries are optional, so
+  // `--omit=optional` leaves them out.
+  const entries = Object.entries(lock.packages as Record<string, { resolved?: string; optional?: boolean }>).filter(([path]) => path !== '');
+  assert.ok(entries.length > 1);
+  for (const [path, entry] of entries) {
+    assert.match(entry.resolved ?? '', /^https:\/\/registry\.npmjs\.org\//, `${path} resolves on the public registry`);
+    if (/claude-agent-sdk-/.test(path)) assert.equal(entry.optional, true, `${path} is optional`);
+  }
+  assert.ok(entries.some(([path]) => /claude-agent-sdk-/.test(path)), 'the lockfile names the platform packages, as optional');
+
+  // The script installs in the nested root only, and is not part of `npm run check`.
+  const script: string = root.scripts['check:agent-sdk'];
+  const install = script.split('&&')[0] ?? '';
+  assert.match(install, /^npm ci /, 'from the committed lockfile');
+  for (const flag of ['--omit=optional', '--ignore-scripts', '--prefix contract/agent-sdk']) assert.ok(install.includes(flag), `the install carries ${flag}`);
+  assert.match(script, /&& tsc -p contract\/agent-sdk$/);
+  for (const name of ['check', 'typecheck', 'test', 'validate']) assert.doesNotMatch(root.scripts[name], /agent-sdk/, `${name} does not run the contract check`);
+  assert.deepEqual(JSON.parse(read('tsconfig.json')).include, ['src', 'test'], 'the root typecheck never sees contract/');
+
+  // The contract compiles with third-party typings checked and with no directive of its own; the
+  // self-test has one directive per mismatch.
+  assert.equal(JSON.parse(read('contract/agent-sdk/tsconfig.json')).compilerOptions.skipLibCheck, false);
+  assert.doesNotMatch(read('contract/agent-sdk/contract.ts'), /^\s*\/\/\s*@ts-/m, 'contract.ts has no @ts- directive');
+  const drift = read('contract/agent-sdk/drift.ts').split('\n');
+  const directives = drift.flatMap((line, i) => (/^\/\/ @ts-expect-error /.test(line) ? [i] : []));
+  assert.ok(directives.length >= 7, 'at least the seven classes of mismatch');
+  for (const i of directives) assert.match(drift[i + 1] ?? '', /^export type D\d+ = Expect</, 'one directive, one mismatch');
+  assert.equal(drift.filter((line) => /^export type D\d+ = /.test(line)).length, directives.length, 'no mismatch without its directive');
+  assert.doesNotMatch(drift.join('\n'), /@ts-ignore|@ts-nocheck/);
+
+  // The CI job: read-only token, `pull_request` only, no secret and no key, the same install line,
+  // and a step that fails on a platform package or on missing typings.
+  const ciText = read('.github/workflows/ci.yml');
+  const ci = parseYaml(ciText);
+  assert.deepEqual(ci.permissions, { contents: 'read' });
+  assert.ok('pull_request' in ci.on);
+  assert.ok(!('pull_request_target' in ci.on));
+  const job = ci.jobs['agent-sdk-contract'];
+  assert.equal(job.permissions, undefined, 'the job does not widen the workflow permissions');
+  assert.equal(job.env, undefined);
+  const steps: Array<{ run?: string; env?: unknown; with?: Record<string, unknown> }> = job.steps;
+  for (const step of steps) assert.equal(step.env, undefined, 'no step sets an environment variable');
+  assert.doesNotMatch(JSON.stringify(job), /secrets\.|API_KEY|TOKEN/i);
+  assert.ok(steps.some((step) => step.run === 'npm run check:agent-sdk'));
+  const guard = steps.find((step) => step.run?.includes('claude-agent-sdk-*'))?.run ?? '';
+  assert.ok(guard.includes('sdk.d.ts') && guard.includes('exit 1'), 'the guard also fails when the typings are missing');
 });
 
 interface FakeStep {

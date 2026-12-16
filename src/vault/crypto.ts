@@ -1,5 +1,5 @@
 /**
- * The vault's cryptography, and nothing else (docs/vault.md, decision 0020).
+ * The vault's cryptography, and nothing else (docs/vault.md, decision 0066).
  *
  * AES-256-GCM from `node:crypto`. Each sealing draws a fresh random 96-bit nonce, the tag is 16
  * bytes, and the associated data binds what the row says about itself. Nothing here is invented:

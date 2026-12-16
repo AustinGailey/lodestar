@@ -2,23 +2,36 @@
  * Commands from the Observatory. Every command goes through the same bus functions the CLI uses,
  * as the human's identity, so the bus history shows exactly who gave which order.
  *
+ * Every command first re-checks who is giving it (OPP-0100), deny by default: the identity must be
+ * registered as a human on the bus (`humansOf`), read fresh when the command runs. An identity that
+ * only declares the human role is refused, and so is every command while the presence record can't be
+ * read (fail closed). The check runs before anything else the command does: argument lookups, a
+ * GitHub call or token read, the dispatch hook, a reliability subprocess. A command added later gets
+ * it too; only approve-post and reject-post keep their own case-for-case rule below.
+ *
  * The hard-to-undo ones re-check their gate at the moment they run, whatever the page showed:
  *  - merge: review gate SUCCESS on the current head, no human "changes requested" on GitHub,
  *    every check run on the head finished green, then a squash-merge pinned to that head.
  *  - ship: the reliability release gate itself (it reruns the critical journeys and refuses on red).
- *  - approve-post: only a human identity can pass the publish gate (enforced in bus/posts.ts).
+ *  - approve-post / reject-post: the same rule as `posts approve|reject` in the CLI, case for case.
+ *    Each reads the bus fresh: an identity that declares the human role counts only when it is
+ *    registered as a human (`humansOf`), and approve passes `approveVerdict` to `decidePost` as
+ *    `allow`, so it is checked inside the bus transaction (the author never approves).
  */
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fetchBus } from '../bus/bus.ts';
-import type { Agent } from '../bus/agents.ts';
-import { assign, branchFor, claimPath, recall, type Claim } from '../bus/claims.ts';
+import { humansOf, type Agent } from '../bus/agents.ts';
+import { assign, branchFor, readClaim, recall, UNREADABLE_HOLDER } from '../bus/claims.ts';
 import { post, KINDS, type Kind } from '../bus/messages.ts';
-import { decidePost } from '../bus/posts.ts';
+import { decidePost, type QueuedPost } from '../bus/posts.ts';
+import { currentPolicy } from '../autonomy/policy.ts';
+import { loadPublishConfig } from '../publish/config.ts';
+import { approveVerdict, isHumanActor } from '../publish/rules.ts';
 import { CommandLauncher, DISPATCH_CMD_ENV } from '../dispatch/launcher.ts';
 import { api } from '../github.ts';
 import { loadMatrix } from '../matrix/load.ts';
-import { authorsOf, evaluate, listReviews, prHead, readRequest } from '../review/review.ts';
+import { gateOf, prHead } from '../review/review.ts';
 import { appConfig, githubSlug, invalidateApps, reliabilityDir } from './sources.ts';
 import { COMMANDS, type CommandName } from './types.ts';
 
@@ -37,6 +50,12 @@ const OPP = /^OPP-\d{4}$/;
 const AGENT = /^[a-z0-9][a-z0-9-]{1,40}$/;
 const APP = /^[a-z0-9][a-z0-9-]*$/;
 const ROLE_TARGETS = new Set(['builder', 'reviewer', 'buddy', 'human', 'all']);
+/** The two commands that keep OPP-0060's own rule (the author may reject; approve is checked in the transaction). */
+const POST_DECISIONS: ReadonlySet<CommandName> = new Set(['approve-post', 'reject-post']);
+
+/** Why `id` may not give commands from the Observatory: it declares the human role but is not registered as one. */
+export const notRegisteredHuman = (id: string): string =>
+  `${id} declares the human role but is not registered as a human on the bus; only a registered human gives commands from the Observatory. The human registers with \`lodestar hello --role human --id ${id}\`.`;
 
 export function need(args: Record<string, string>, key: string, pattern?: RegExp): string {
   const v = (args[key] ?? '').trim();
@@ -126,8 +145,24 @@ export class LiveCommander implements Commander {
     }
   }
 
+  /**
+   * Refuses unless `me` is registered as a human on a fresh bus read. An unreadable bus or presence
+   * record refuses too, with the reason. Writes nothing.
+   */
+  private requireRegisteredHuman(): void {
+    let humans: Set<string>;
+    try {
+      humans = humansOf(fetchBus(this.repo));
+    } catch (e) {
+      throw new CommandError(`Refused: who is a registered human can't be read (${(e as Error).message.split('\n')[0]})`);
+    }
+    if (!isHumanActor(this.me, humans)) throw new CommandError(notRegisteredHuman(this.me.id));
+  }
+
   private async dispatchCommand(cmd: CommandName, args: Record<string, string>): Promise<CommandResult> {
     const { repo, me } = this;
+    // Deny by default: every command but the two post decisions (which check the same rule their own way).
+    if (!POST_DECISIONS.has(cmd)) this.requireRegisteredHuman();
     switch (cmd) {
       case 'message': {
         const kind = (optional(args, 'kind') ?? 'fyi') as Kind;
@@ -185,13 +220,32 @@ export class LiveCommander implements Commander {
         const opp = need(args, 'opp', OPP);
         const held = recall(repo, me, opp, optional(args, 'holder', AGENT));
         if (!held) return { ok: true, message: `${opp} was not claimed` };
+        if (held.agent === UNREADABLE_HOLDER) {
+          post(repo, me, { to: [opp], kind: 'fyi', opp, body: `${me.id} removed the unreadable claim on ${opp} (${held.note}) from the Observatory.${args.note ? `\n\n${args.note}` : ''}` });
+          return { ok: true, message: `released ${opp} (the claim was unreadable: ${held.note})` };
+        }
         post(repo, me, { to: [held.agent], kind: 'fyi', opp, body: `${me.id} released your claim on ${opp} from the Observatory.${args.note ? `\n\n${args.note}` : ''}` });
         return { ok: true, message: `released ${opp} (was ${held.agent})` };
       }
       case 'approve-post':
       case 'reject-post': {
         const id = need(args, 'id', /^[0-9TZ]+-[a-z0-9-]+$/);
-        const p = decidePost(repo, me, id, cmd === 'approve-post' ? 'approve' : 'reject', optional(args, 'reason'));
+        const verdict = cmd === 'approve-post' ? 'approve' : 'reject';
+        // As `posts approve|reject` does: a fresh read of who is a human (it refuses on an unreadable
+        // presence record), and the human role only for an identity registered with it.
+        const view = fetchBus(repo);
+        const humans = humansOf(view);
+        const actor: Agent = isHumanActor(me, humans) || me.role !== 'human' ? me : { ...me, role: 'builder' };
+        if (actor !== me && verdict === 'reject') {
+          throw new CommandError(`${me.id} declares the human role but is not registered as a human on the bus (\`lodestar hello --role human\`); only a human rejects a post`);
+        }
+        let allow: ((p: QueuedPost) => { ok: boolean; reason: string }) | undefined;
+        if (verdict === 'approve') {
+          const config = loadPublishConfig(repo);
+          const policy = currentPolicy(repo, view, humans);
+          allow = (p) => approveVerdict(policy, config, me, p, Date.now(), humans);
+        }
+        const p = decidePost(repo, actor, id, verdict, optional(args, 'reason'), allow);
         // An fyi, not a `decision`: a decision about the opp would close that opp's open plan.
         post(repo, me, { to: [p.author], kind: 'fyi', opp: p.opp, body: `Post ${p.id} for ${p.channel} ${p.state} at the publish gate${p.reason ? `: ${p.reason}` : '.'}` });
         return { ok: true, message: `post ${p.state}` };
@@ -230,10 +284,9 @@ export class LiveCommander implements Commander {
     if (!token || !slug) throw new CommandError('merging needs GITHUB_TOKEN and a GitHub origin (or GITHUB_REPOSITORY)');
     const head = prHead(repo, pr);
     const view = fetchBus(repo);
-    const request = readRequest(view, pr);
-    const gate = evaluate(request, listReviews(view, pr), head, authorsOf(view, request));
+    const { request, gate } = gateOf(view, pr, head);
     if (gate.state !== 'success') throw new CommandError(`review gate is ${gate.state.toUpperCase()}: ${gate.description}`);
-    const holderAtGate = request?.opp ? view.readJson<Claim>(claimPath(request.opp))?.agent : undefined;
+    const holderAtGate = request?.opp ? readClaim(view, request.opp)?.agent : undefined;
 
     const pull = (await api(token, `/repos/${slug}/pulls/${pr}`)) as {
       state: string;

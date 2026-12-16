@@ -5,7 +5,8 @@
  * `createAgentSdkDriver` loads it with a dynamic import and fails with the install command when it
  * is absent, so `npm ci && npm run check` work without it. The types below are the small part of
  * the SDK's surface this file uses, written out locally and checked against the published typings
- * of the pinned version (`AGENT_SDK_VERSION`).
+ * of the pinned version (`AGENT_SDK_VERSION`). `npm run check:agent-sdk` makes that comparison
+ * (`contract/agent-sdk/`, its own install root; CI job `agent-sdk-contract`).
  *
  * The tool handler is the governance point, as on the scripted path. Each skill is registered on the
  * in-process MCP server with a handler that makes one call: `session.dispatch`. The dispatcher
@@ -42,7 +43,7 @@ import type { z } from 'zod';
 import { UNREADABLE_TOOL, type ToolOutcome } from '../governance.ts';
 import { TurnLimitError, type ModelDriver, type RunSession } from '../harness.ts';
 
-/** Must equal the version pinned in package.json `peerDependencies`. */
+/** Must equal the version pinned in package.json `peerDependencies` and in `contract/agent-sdk/package.json`. */
 export const AGENT_SDK_VERSION = '0.3.347';
 export const AGENT_SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
 /** The SDK peers on `@anthropic-ai/sdk` (>=0.93); it is installed alongside, never a dependency here. */

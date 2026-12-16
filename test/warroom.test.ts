@@ -119,6 +119,25 @@ test('review gate entries: merge is offered only when another agent approved the
   assert.ok(ok.oracle.needsYou.some((n) => n.kind === 'merge'));
 });
 
+test('review gate entries: an unreadable review record keeps an approved head waiting, as `review status` does', () => {
+  const head = 'a'.repeat(40);
+  const request = { pr: 7, author: 'builder-a', branch: 'opp/x', opp: 'OPP-0001', at: hoursAgo(2) };
+  const reviews = [{ pr: 7, sha: head, reviewer: 'reviewer-r', verdict: 'approve' as const, blocking: 0, at: hoursAgo(1), body: 'ok' }];
+  const base = { opportunities: [opp('OPP-0001')] };
+  const entryOf = (unreadable?: string[]) =>
+    buildSnapshot(input({ ...base, prs: [{ request, reviews, head, ...(unreadable ? { unreadable } : {}) }] })).gates.find((g) => g.id === 'review')!.entries[0]!;
+
+  const held = entryOf(['reviews/pr-7/bad.json']);
+  assert.equal(held.state, 'waiting');
+  assert.equal(held.detail, '1 unreadable review record(s) of PR #7: reviews/pr-7/bad.json; a human must repair or remove them on the bus');
+  assert.equal(held.actions.find((x) => x.cmd === 'merge')!.disabled, 'review gate: pending');
+
+  for (const clear of [entryOf(), entryOf([])]) {
+    assert.equal(clear.state, 'clear');
+    assert.equal(clear.actions.find((x) => x.cmd === 'merge')!.disabled, undefined);
+  }
+});
+
 test('publish gate: only a human passes a post, and only approved posts can be published', () => {
   const p: QueuedPost = { id: 'p1', author: 'herald-x', theater: 'social', channel: 'x', body: 'hi', state: 'queued', queuedAt: hoursAgo(1) };
   assert.throws(() => decideTransition(p, builder, 'approve', undefined, hoursAgo(0)), /only a human/);
@@ -468,4 +487,12 @@ test('model: items carry due, owner and days left; overdue and undated human-led
   assert.deepEqual(byId('due-OPP-0003').actions, [], 'no owner to ask and nobody holds it');
   const undated = s.oracle.needsYou.filter((n) => n.kind === 'undated');
   assert.deepEqual(undated.map((n) => [n.title, n.severity, n.actions.length]), [['OPP-0005 has no due date', 'info', 0]]);
+});
+
+test('gate rule lines are true at every automation level (OPP-0064)', () => {
+  const rules = Object.fromEntries(buildSnapshot(input({ opportunities: [opp('OPP-0001')] })).gates.map((g) => [g.id, g.rule]));
+  assert.equal(rules.plan, 'plans sent to the human stay here until a human answers; at hold or auto the plan check may clear the agent sooner');
+  assert.equal(rules.publish, 'nothing goes out until approved; the publish check says who may approve, never the author');
+  assert.equal(rules.review, 'a different agent must approve the exact head commit before merge');
+  assert.equal(rules.release, 'release-critical journeys must be green on the real path');
 });

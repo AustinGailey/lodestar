@@ -15,6 +15,7 @@ import { AuditLog, type AuditEntry } from '../src/vault/audit.ts';
 import { CONTROL_CHAR_REFUSAL, VAULT_KEY_REFUSAL, credential, isVaultKeyName, refuseVaultKeyName } from '../src/vault/credential.ts';
 import { discoverCommand } from '../src/discovery/cli.ts';
 import { NOTION_API_ORIGIN, TOKEN_NOT_RELEASED, notionRequest } from '../src/docs/notion.ts';
+import { CONFLUENCE_NOT_RELEASED, confluenceRequest } from '../src/docs/confluence.ts';
 import { DocsSourceError } from '../src/docs/types.ts';
 import { VAULT_KEY_ENV, VaultKeyError, VaultOpenError, associatedData, checkedKey, decodeKey, envKeyProvider, seal, unseal, type KeyProvider, type SecretRef } from '../src/vault/crypto.ts';
 import { CredentialDenied, CredentialVault } from '../src/vault/vault.ts';
@@ -395,6 +396,41 @@ test('docs connector: its token goes through the helper, so the vault key is ref
   for (const value of [FAKE, key, 'FAKE-ENV-not-real-0000']) assert.ok(!text.includes(value));
 });
 
+test('docs connector (confluence): the site, email and token go through the helper, so the vault key is refused, a grant is needed and each is a row', async () => {
+  const key = newKey().toString('base64');
+  const sent: string[] = [];
+  const fetchStub = (async (_input: string | URL | Request, init: RequestInit = {}) => {
+    sent.push(new Headers(init.headers).get('authorization') ?? '');
+    return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  const lookup = '/wiki/api/v2/spaces?keys=ZZ&limit=1';
+  const env = { CONFLUENCE_SITE: 'invented-site.atlassian.net', CONFLUENCE_EMAIL: 'someone@example.invalid', CONFLUENCE_API_TOKEN: 'FAKE-ENV-not-real-0000' };
+  const basic = (token: string) => `Basic ${Buffer.from(`someone@example.invalid:${token}`, 'utf8').toString('base64')}`;
+
+  // No database: the vault key's name is refused with the fixed text and nothing is sent.
+  await assert.rejects(confluenceRequest({ space: 'ZZ', fetch: fetchStub, env: { ...env, LODESTAR_VAULT_KEY: key }, tokenEnv: 'LODESTAR_VAULT_KEY' }, lookup), (e: Error) => e instanceof DocsSourceError && e.message === VAULT_KEY_REFUSAL && !e.message.includes(key));
+  assert.equal(sent.length, 0);
+
+  // A vault is open: no grant, no credentials, no request; the environment is no way around it.
+  const { vault } = await fresh();
+  const deps = { space: 'ZZ', fetch: fetchStub, env, credentials: vault.source(AGENT) };
+  await assert.rejects(confluenceRequest(deps, lookup), (e: Error) => e instanceof DocsSourceError && e.message === CONFLUENCE_NOT_RELEASED);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(await last(), { agent_id: AGENT, connector: 'confluence', scope: 'read', tool: 'vault.read', status: 'denied' });
+
+  await vault.grant(HUMAN, { agentId: AGENT, connector: 'confluence', scope: 'read' });
+  await confluenceRequest(deps, lookup);
+  assert.deepEqual(sent, [basic('FAKE-ENV-not-real-0000')]);
+  assert.deepEqual(await last(), { agent_id: AGENT, connector: 'confluence', scope: 'read', tool: 'env.read', status: 'ok' });
+
+  await vault.put(HUMAN, { connector: 'confluence', name: 'CONFLUENCE_API_TOKEN', scope: 'read' }, FAKE);
+  await confluenceRequest(deps, lookup);
+  assert.equal(sent.at(-1), basic(FAKE), 'the vault wins over the environment');
+  assert.deepEqual(await last(), { agent_id: AGENT, connector: 'confluence', scope: 'read', tool: 'vault.read', status: 'ok' });
+  const text = await auditText();
+  for (const value of [FAKE, key, 'FAKE-ENV-not-real-0000']) assert.ok(!text.includes(value));
+});
+
 test('adapters: a channel read and a post take their token through the vault, and each use is a row with agent id and scope', async () => {
   const { vault } = await fresh();
   await vault.put(HUMAN, REF, FAKE);
@@ -571,9 +607,9 @@ test('coverage: every credential read from the environment outside the helper is
 
   // The follow-up item and the decision cover every one of them, by file and by command.
   const followUp = readFileSync(join(REPO, 'matrix/opportunities/OPP-0085.yaml'), 'utf8').replace(/\s+/g, ' ');
-  const decision = readFileSync(join(REPO, 'docs/decisions/0020-credential-vault-and-audit-log.md'), 'utf8').replace(/\s+/g, ' ');
+  const decision = readFileSync(join(REPO, 'docs/decisions/0066-credential-vault-and-audit-log.md'), 'utf8').replace(/\s+/g, ' ');
   for (const row of rows) {
-    for (const [what, text] of [['OPP-0085', followUp], ['decision 0020', decision]] as const) {
+    for (const [what, text] of [['OPP-0085', followUp], ['decision 0066', decision]] as const) {
       assert.ok(text.includes(row.file), `${what} does not name ${row.file}`);
       const named = /`([^`]+)`/.exec(row.command)?.[1] ?? row.command.replace(/^The /, '');
       assert.ok(text.includes(named), `${what} does not name ${named}`);
@@ -622,6 +658,7 @@ test('coverage: no adapter or docs connector reads a credential from the environ
   for (const old of ['const raw = ctx.env[urlEnv];', 'const secret = ctx.env[config.secret_env];', 'const held = Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined;', 'const t = process.env.TOKEN;']) assert.ok(read.test(old), old);
   for (const file of ['src/channels/linkedin.ts', 'src/channels/meta.ts', 'src/publish/linkedin.ts', 'src/publish/adapters.ts']) assert.match(readFileSync(join(REPO, file), 'utf8'), /await credential\(ctx, \{ connector: /, file);
   assert.match(readFileSync(join(REPO, 'src/docs/notion.ts'), 'utf8'), /await credential\(\{ env: .*\{ connector: 'notion', scope: 'read', name \}\)/);
+  assert.match(readFileSync(join(REPO, 'src/docs/confluence.ts'), 'utf8'), /await credential\(ctx, \{ connector: 'confluence', scope: 'read', name \}\)/);
 });
 
 test('no plaintext at rest: nothing in the database folder or in any table holds the secret, and the scan is proven able to find one', async () => {

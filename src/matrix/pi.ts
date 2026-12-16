@@ -43,6 +43,11 @@ export const PiItem = z.strictObject({
   basis: z.string().min(1),
   /** Already `selected` when the proposal was made: a commitment, not a proposal. */
   committed: z.boolean(),
+  /**
+   * The items of this proposal it waits on (decision 0029): every open dependency it has, each
+   * earlier in `items`. Absent when it waits on none, and never on a committed item.
+   */
+  after: z.array(oppId).min(1).optional(),
 });
 export type PiItem = z.infer<typeof PiItem>;
 
@@ -131,10 +136,14 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
  * The proposal for a PI of `weeks` weeks. Items already `selected` come first as commitments and
- * use capacity first. Then ready `scored` items in WSJF order, each taken when its cost fits what
- * is left. Only ready items are proposed: every dependency done, feasible, with acceptance
- * criteria, and not `human-led`. A dependency in another project is not resolved here, so it
- * blocks. Nothing is proposed when velocity is zero or the commitments already exceed capacity.
+ * use capacity first. Then `scored` items in WSJF order, each taken when its cost fits what is
+ * left. An item is proposed when it is feasible, has acceptance criteria, is not `human-led`, and
+ * every dependency is done or already in this proposal's `items` (decision 0029). An item waiting
+ * only on local `scored` or `selected` items is held back until all of them are taken, then placed
+ * right after the last one, with `after` naming them; it pays its own cost. A dependency in another
+ * project is not resolved here, so it blocks, as does any blocker that is not taken: such an item
+ * is listed with reason `dependency` and every id it waits on. Nothing is proposed when velocity is
+ * zero or the commitments already exceed capacity.
  */
 export function buildProposal(opps: Opportunity[], { id, date, weeks, velocityWeeks = DEFAULT_WEEKS }: ProposeOptions): Pi {
   // The whole of `date` counts: work finished on that day is in the last week, whenever the command runs.
@@ -161,30 +170,62 @@ export function buildProposal(opps: Opportunity[], { id, date, weeks, velocityWe
   if (zero) warnings.push(`no finished work in the last ${plural(v.weeks, 'week')}, so estimated capacity is 0 and nothing new is proposed. Try a longer window (--velocity-weeks), or select by hand`);
   if (over) warnings.push(`committed (already selected) items cost ${committedPoints} points, more than the estimated capacity of ${capacity}: nothing new is proposed`);
 
-  const notFitting: Pi['not_fitting'] = [];
+  // Every entry keeps its rank position, so `not_fitting` stays in WSJF order however items were held back.
+  const listed: { at: number; entry: Pi['not_fitting'][number] }[] = [];
+  const taken = new Set(items.map((i) => i.id));
+  const byId = new Map(opps.map((o) => [o.id, o]));
+  // A blocker that could still be taken into this proposal: a local, agent-workable scored or selected item.
+  const chainable = (ref: string) => {
+    const b = byId.get(ref);
+    return !!b && (b.status === 'scored' || b.status === 'selected') && b.agent_mode !== 'human-led';
+  };
+  const held: { at: number; r: (typeof ranked)[number] }[] = [];
   let left = round2(capacity - committedPoints);
-  for (const r of ranked) {
+  /** The usual checks for an item whose dependencies are all done or taken. True when it was taken. */
+  const place = (at: number, r: (typeof ranked)[number]): boolean => {
+    const o = r.opp;
+    if (o.scores!.feasibility < FEASIBILITY_FLOOR) listed.push({ at, entry: { id: o.id, reason: 'feasibility' } });
+    else if (o.acceptance.length === 0) listed.push({ at, entry: { id: o.id, reason: 'acceptance' } });
+    else {
+      const item = entry(o, r.wsjf, false);
+      if (zero || over || item.cost > left) listed.push({ at, entry: { id: o.id, reason: 'capacity' } });
+      else {
+        items.push(r.readiness.blockedBy.length ? { ...item, after: [...r.readiness.blockedBy] } : item);
+        taken.add(o.id);
+        left = round2(left - item.cost);
+        return true;
+      }
+    }
+    return false;
+  };
+  /** After an item is taken: place every held item whose blockers are now all taken, in WSJF order, cascading. */
+  const release = () => {
+    for (let i = 0; i < held.length; ) {
+      const h = held[i]!;
+      if (!h.r.readiness.blockedBy.every((ref) => taken.has(ref))) i++;
+      else {
+        held.splice(i, 1);
+        if (place(h.at, h.r)) i = 0;
+      }
+    }
+  };
+  ranked.forEach((r, at) => {
     const o = r.opp;
     if (o.agent_mode === 'human-led') {
       // Never proposed and never counted, selected or not: it is a human's work on a human's schedule.
-      if (o.status === 'scored' || o.status === 'selected') notFitting.push({ id: o.id, reason: 'human-led' });
-      continue;
+      if (o.status === 'scored' || o.status === 'selected') listed.push({ at, entry: { id: o.id, reason: 'human-led' } });
+      return;
     }
-    if (o.status !== 'scored') continue;
-    if (r.readiness.blockedBy.length) notFitting.push({ id: o.id, reason: 'dependency', blocked_by: r.readiness.blockedBy });
-    else if (o.scores!.feasibility < FEASIBILITY_FLOOR) notFitting.push({ id: o.id, reason: 'feasibility' });
-    else if (o.acceptance.length === 0) notFitting.push({ id: o.id, reason: 'acceptance' });
-    else {
-      const item = entry(o, r.wsjf, false);
-      if (zero || over || item.cost > left) notFitting.push({ id: o.id, reason: 'capacity' });
-      else {
-        items.push(item);
-        left = round2(left - item.cost);
-      }
-    }
-  }
+    if (o.status !== 'scored') return;
+    const blockedBy = r.readiness.blockedBy;
+    if (blockedBy.length && !blockedBy.every(chainable)) listed.push({ at, entry: { id: o.id, reason: 'dependency', blocked_by: blockedBy } });
+    else if (blockedBy.length && !blockedBy.every((ref) => taken.has(ref))) held.push({ at, r });
+    else if (place(at, r)) release();
+  });
+  // Still held: a blocker was never taken (it did not fit, or the items wait on each other).
+  for (const h of held) listed.push({ at: h.at, entry: { id: h.r.opp.id, reason: 'dependency', blocked_by: h.r.readiness.blockedBy } });
+  const notFitting = listed.sort((a, b) => a.at - b.at).map((l) => l.entry);
 
-  const byId = new Map(opps.map((o) => [o.id, o]));
   const delay = (o: Opportunity) => o.scores!.value + o.scores!.time_criticality + o.scores!.risk_reduction + toilFactor(o.scores!.toil_hours_per_week);
   const objectives = PILLARS.flatMap((pillar) => {
     const group = items.filter((i) => byId.get(i.id)!.pillar === pillar);
@@ -246,6 +287,7 @@ export function describeProposal(p: Pi): string {
     `  estimated capacity: ${c.points} points (${c.points_per_week} points/week over the last ${plural(c.velocity_weeks, 'week')}: ${plural(c.finished_items, 'finished item')}, ${c.finished_points} points, ${plural(c.empty_weeks, 'empty week')})`,
     `  committed (already selected): ${plural(p.items.length - fresh.length, 'item')}, ${c.committed_points} points`,
     `  proposed: ${plural(fresh.length, 'item')}, ${c.proposed_points} points${fresh.length ? `: ${fresh.map((i) => i.id).join(', ')}` : ''}`,
+    ...(fresh.some((i) => i.after) ? [`  chained: ${fresh.flatMap((i) => (i.after ? [`${i.id} after ${i.after.join(', ')}`] : [])).join('; ')}`] : []),
     ...p.objectives.map((o) => `  objective: ${o.title} (${o.points} points)`),
     `  not fitting: ${p.not_fitting.length + p.not_fitting_omitted}${p.not_fitting.length ? ` (${p.not_fitting.map((n) => `${n.id} ${n.reason}`).join(', ')}${p.not_fitting_omitted ? `, and ${p.not_fitting_omitted} more` : ''})` : ''}`,
     ...p.warnings.map((w) => `  warning: ${w}`),
@@ -285,7 +327,8 @@ export function loadPis(repo: string): { pis: LoadedPi[]; errors: string[] } {
 
 /**
  * Structure only: the file is named after its id, no id is used twice, every item named is in the
- * matrix, and objectives and the decision name only items of the proposal. (The schema already
+ * matrix, objectives and the decision name only items of the proposal, and every `after` names an
+ * item earlier in `items` (not itself). (The schema already
  * holds status and decision block together.) This cannot prove who decided: a decision block is
  * text in a file. That is checked in review (the review skill's Human decisions row).
  */
@@ -305,6 +348,14 @@ export function checkPis(pis: LoadedPi[], known: Iterable<string>): string[] {
     }
     for (const o of pi.objectives) for (const ref of o.items) if (!inProposal.has(ref)) errors.push(`${where}: objective "${o.pillar}" names ${ref}, which is not in items`);
     for (const ref of pi.decision?.items ?? []) if (!inProposal.has(ref)) errors.push(`${where}: decision names ${ref}, which is not in items`);
+    const position = new Map(pi.items.map((i, at) => [i.id, at]));
+    pi.items.forEach((i, at) => {
+      for (const ref of i.after ?? []) {
+        if (ref === i.id) errors.push(`${where}: ${i.id} is after itself`);
+        else if (!position.has(ref)) errors.push(`${where}: ${i.id} is after ${ref}, which is not in items`);
+        else if (position.get(ref)! > at) errors.push(`${where}: ${i.id} is after ${ref}, which comes later in items`);
+      }
+    });
   }
   return errors;
 }
@@ -336,8 +387,9 @@ export type Selection = { ok: false; problems: string[] } | { ok: true; chosen: 
  * A human's selection of a proposal: which items are chosen, which of them flip from `scored` to
  * `selected`, and the PI file with the decision recorded. Refuses, with every reason, when the PI
  * is not `proposed`, when `only` or `drop` names an item that is not in the proposal, when nothing
- * is left, or when a chosen item is no longer `scored` (a committed one: `selected`), lacks
- * acceptance criteria or is `human-led`. Nothing is written here.
+ * is left, when a chosen item is no longer `scored` (a committed one: `selected`), lacks
+ * acceptance criteria or is `human-led`, or when a chosen item is `after` one that is left out and
+ * is not by now `done` or `selected` in the matrix (decision 0029). Nothing is written here.
  */
 export function planSelection(piText: string, opps: Opportunity[], { by, on, note = '', only, drop = [] }: DecideOptions): Selection {
   const pi = Pi.parse(YAML.parse(piText));
@@ -356,6 +408,10 @@ export function planSelection(piText: string, opps: Opportunity[], { by, on, not
     else if (o.acceptance.length === 0) problems.push(`${ref} has no acceptance criteria: add them first, or drop it`);
     else if (o.status === 'scored') flip.push(ref);
     else if (!(o.status === 'selected' && inProposal.get(ref)!.committed)) problems.push(`${ref} is ${o.status}, not scored: drop it (--drop ${ref})`);
+    for (const blocker of inProposal.get(ref)?.after ?? []) {
+      const status = byId.get(blocker)?.status;
+      if (!chosen.includes(blocker) && status !== 'done' && status !== 'selected') problems.push(`${ref} comes after ${blocker} in ${pi.id}: keep ${blocker}, or drop ${ref} too (--drop ${ref})`);
+    }
   }
   if (problems.length) return { ok: false, problems };
   return { ok: true, chosen, flip, piText: recordDecision(piText, 'selected', { by, on, items: chosen, note: oneLine(note) }) };

@@ -2,7 +2,7 @@ id: OPP-0058
 title: One adapter type for posting and reading channels
 type: build
 pillar: golden-path
-status: candidate
+status: done
 summary: OPP-0056 added ChannelAdapter (read and publish) in
   src/channels/types.ts; OPP-0042 adds PostingAdapter (publish) in
   src/publish/adapters.ts. They have the same publish shape by agreement. Once
@@ -14,7 +14,39 @@ source:
 depends_on: []
 agent_mode: autonomous
 acceptance:
-  - "One adapter interface in one file; src/publish and src/channels both import it"
-  - "A module adapter with read and publish serves `channels check` and `posts run`"
+  - "One adapter interface in one file; src/publish and src/channels both import
+    it"
+  - "A module adapter with read and publish serves `channels check` and `posts
+    run`"
   - "docs/channels.md and docs/publishing.md describe the same interface"
 theater: social
+scores:
+  value: 4
+  time_criticality: 3
+  risk_reduction: 3
+  feasibility: 8
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "Removes a duplicate interface so one adapter module can serve reading
+    and posting; a tidy-up for whoever writes the next adapter, not a new
+    capability. Confidence medium. Evidence: src/channels/types.ts,
+    src/publish/adapters.ts."
+  time_criticality: "Both types are on main and work side by side; each new
+    adapter written before the merge adds a little to undo. Confidence medium.
+    Evidence: OPP-0061, OPP-0065."
+  risk_reduction: "Two types kept the same 'by agreement' can drift apart
+    unnoticed; nothing breaks today. Confidence medium. Evidence:
+    src/channels/types.ts, src/publish/adapters.ts."
+  feasibility: "Both interfaces and every user of them are in this repo with
+    tests; the publish shapes already match. Confidence high. Evidence:
+    src/channels/adapters.ts, src/publish/run.ts, test/adapters-wiring.test.ts."
+  effort: "Two type files, six modules that use them, the channels.yaml adapter
+    name and two guides; a refactor across two folders, not a one-file change.
+    Confidence medium. Evidence: src/channels/types.ts, src/publish/adapters.ts,
+    src/channels/linkedin.ts, src/publish/linkedin.ts, OPP-0056."
+actuals:
+  effort: 3
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/21
+  notes: "ChannelAdapter in src/channels/types.ts is the only adapter interface; PostingAdapter is that interface with publish required, derived in the same file, and AdapterConfig, AdapterContext and the entry schema are shared too. One module loader (src/channels/adapters.ts) serves channels check and posts run. A channel names its posting adapter through `use: channel` under publish.adapters: opt-in, so connecting a channel for reading never starts posting by itself. The built-in linkedin reader and poster stay two built-ins. No new decision record: the choice is an update to docs/decisions/0012-channels.md. Effort as scored."

@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BusConflict, fetchBus, transact, type BusView, type Change } from '../bus/bus.ts';
 import { identityOf, listAgents, type Agent } from '../bus/agents.ts';
-import { isStale, listClaims } from '../bus/claims.ts';
+import { claimsHeld, isStaleFor, UNREADABLE_HOLDER } from '../bus/claims.ts';
 import { listEvents, newEvent } from '../bus/events.ts';
 import { listMessages, newMessage } from '../bus/messages.ts';
 import { spendStatus } from '../bus/spend.ts';
@@ -21,6 +21,7 @@ import { currentPolicy } from '../autonomy/policy.ts';
 import { currentHeading } from '../matrix/heading.ts';
 import type { ExternalDeps } from '../matrix/ids.ts';
 import { loadMatrix } from '../matrix/load.ts';
+import { oneLine } from '../matrix/pi.ts';
 import type { Next } from '../matrix/next.ts';
 import type { Opportunity } from '../matrix/schema.ts';
 import { humansOf } from '../warroom/settings.ts';
@@ -72,9 +73,12 @@ interface Context {
 
 function inputFrom(ctx: Context, view: BusView): DispatchInput {
   const humans = humansOf(view);
+  const held = claimsHeld(view, ctx.now);
   return {
     opps: ctx.opps,
-    claims: listClaims(view),
+    claims: held.claims,
+    unreadable: held.unreadable,
+    unnamed: held.unnamed,
     slots: listSlots(view),
     events: listEvents(view),
     messages: listMessages(view),
@@ -91,7 +95,8 @@ function inputFrom(ctx: Context, view: BusView): DispatchInput {
 }
 
 function newAgentId(view: BusView): string {
-  const taken = new Set(listAgents(view).map((a) => a.id));
+  // File names too: a presence record the list skipped still owns its id.
+  const taken = new Set([...listAgents(view).map((a) => a.id), ...view.list('agents').map((p) => p.replace(/^agents\//, '').replace(/\.json$/, ''))]);
   for (;;) {
     const id = `builder-${randomBytes(2).toString('hex')}`;
     if (!taken.has(id)) return id;
@@ -118,9 +123,16 @@ function sweep(ctx: Context): PassResult['freed'] {
   const at = new Date(ctx.now).toISOString();
   transact(ctx.repo, `dispatch: sweep by ${ctx.by.id}`, identityOf(ctx.by), (view) => {
     freed = [];
-    const claimed = new Set(listClaims(view).filter((c) => !isStale(c, ctx.now)).map((c) => c.opp));
+    const { claims: held, unnamed } = claimsHeld(view, ctx.now);
+    // A claim file that names no item may be the claim of any slot's session: no slot is judged.
+    if (unnamed.length) return [];
+    const humans = humansOf(view);
+    const claimed = new Set(held.filter((c) => !isStaleFor(c, humans, ctx.now)).map((c) => c.opp));
+    // An unreadable claim says neither that the session claimed the item nor that it failed to: its slot waits.
+    const unknown = new Set(held.filter((c) => c.agent === UNREADABLE_HOLDER).map((c) => c.opp));
     const changes: Change[] = [];
     for (const slot of listSlots(view)) {
+      if (unknown.has(slot.opp)) continue;
       if (claimed.has(slot.opp)) changes.push({ path: slotPath(slot.opp), delete: true });
       else if (slot.launch && !isStarting(slot, ctx.config, ctx.now)) {
         const failures = slot.failures + 1;
@@ -240,4 +252,27 @@ export async function dispatchPass(repo: string, by: Agent, launcher: Launcher, 
 export function resetSlot(repo: string, human: Agent, opp: string): boolean {
   if (human.role !== 'human') throw new BusConflict('only a human can reset a dispatch slot');
   return transact(repo, `dispatch: reset ${opp} by ${human.id}`, identityOf(human), (view) => (view.exists(slotPath(opp)) ? [{ path: slotPath(opp), delete: true }] : [])).changed;
+}
+
+/** Longest summary line a scheduler writes (docs/dispatch.md, "Running it on a timer"). */
+export const PASS_LINE_MAX = 300;
+
+/**
+ * One line for a scheduler's log or run summary. It is built from counts and item ids only:
+ * the launcher's error text never appears (it may hold paths or names), nor does any bus text.
+ */
+export function passLine(r: PassResult): string {
+  const { plan } = r;
+  const idsOf = (xs: { opp: string }[]) => (xs.length ? ` (${xs.map((x) => x.opp).join(', ')})` : '');
+  let line: string;
+  if (plan.blocked) {
+    const why = plan.limit === 0 ? (/^dispatch is off/.test(plan.blocked) ? 'off' : 'limited to 0 sessions') : 'paused by the weekly spend cap';
+    line = `dispatch: nothing launched, ${why}`;
+  } else {
+    const verb = r.dryRun ? 'dry run, would launch' : 'launched';
+    line =
+      `dispatch: ${verb} ${r.launched.length}${idsOf(r.launched)}, failed ${r.failed.length}${idsOf(r.failed)}, ` +
+      `waiting ${plan.waiting.length}, freed ${r.freed.length}${idsOf(r.freed)}, limit ${plan.limit}`;
+  }
+  return oneLine(line, PASS_LINE_MAX);
 }

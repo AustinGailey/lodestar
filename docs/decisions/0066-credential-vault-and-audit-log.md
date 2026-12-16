@@ -1,4 +1,4 @@
-# 0020: Credential vault and audit log: AES-256-GCM rows, grants per connector scope, an unkeyed hash chain checked against an anchor
+# 0066: Credential vault and audit log: AES-256-GCM rows, grants per connector scope, an unkeyed hash chain checked against an anchor
 
 - **Status:** accepted
 - **Date:** 2026-12-15
@@ -50,7 +50,7 @@ and tells it after. The channel and posting adapters read tokens straight from t
   manifest or the adapter's code (`docs/vault.md` has the table).
 - **Adapters take credentials through one helper.** `credential(ctx, ...)` in
   `src/vault/credential.ts` serves the channel adapters, the posting adapters and the docs
-  connector (`notion:read`). Six calls that use a version-control token still read the
+  connectors (`notion:read`, `confluence:read`). Six calls that use a version-control token still read the
   environment directly, with no grant and no row: `review gate-all`, `branches prune` and
   `issues sync` (`src/cli.ts`), the dashboard's merge action (`src/warroom/commands.ts`), the
   dashboard's pull request list (`src/warroom/sources.ts`) and `discover vcs`

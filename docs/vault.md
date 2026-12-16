@@ -2,7 +2,7 @@
 
 Two things the Buddies need before they are handed a credential: a place where secrets are not
 readable at rest, and a record of every use that can be checked later. Why it is built this way:
-[decision 0020](decisions/0020-credential-vault-and-audit-log.md).
+[decision 0066](decisions/0066-credential-vault-and-audit-log.md).
 
 ```bash
 export LODESTAR_VAULT_DIR=.lodestar/vault            # a local folder; the embedded database lives there
@@ -129,6 +129,7 @@ Through the helper, so granted and recorded when `LODESTAR_VAULT_DIR` is set:
 | The LinkedIn posting adapter's `token_env` | `posts run` | Writes: it publishes |
 | The webhook posting adapter's `url_env` and `secret_env` | `posts run` | Writes: it publishes |
 | `NOTION_TOKEN`, or the variable `--token-env` names | `docs import` | Reads; one row per request sent |
+| `CONFLUENCE_SITE`, `CONFLUENCE_EMAIL` and `CONFLUENCE_API_TOKEN`, or the variables `--site-env`, `--email-env` and `--token-env` name | `docs import --source confluence` | Reads; three rows (one per variable) per request sent, under the grant `confluence:read` |
 
 **Not through the helper yet: no grant is checked and no row is written, with or without a vault.**
 These six read the environment directly. Four of them write.

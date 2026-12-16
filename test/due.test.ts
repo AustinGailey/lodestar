@@ -155,6 +155,45 @@ test('countdown: --check fails on overdue items and on items due after their mil
   assert.deepEqual(checkCountdown(slipped), ['OPP-0001 is 2 days overdue (due 2026-12-12, owner counsel)', 'OPP-0002 is due 2027-01-08, after launch (2027-01-04)']);
 });
 
+test('countdown: --check fails a milestone whose day has passed while it has open undated items', () => {
+  const passed = { launch: '2026-12-10', beta: '2026-12-14', later: '2027-01-04' };
+  const missed = buildCountdown(
+    [
+      opp('OPP-0001', { milestone: 'launch' }),
+      opp('OPP-0002', { milestone: 'launch', agent_mode: 'human-led', status: 'selected' }),
+      opp('OPP-0003', { milestone: 'launch', ...done }),
+      opp('OPP-0004', { milestone: 'launch', status: 'rejected' }),
+      opp('OPP-0005', { milestone: 'beta' }),
+      opp('OPP-0006', { milestone: 'later' }),
+      opp('OPP-0007'),
+    ],
+    passed,
+    NOW,
+  );
+  assert.deepEqual(
+    checkCountdown(missed),
+    ['launch (2026-12-10) is 4 days overdue with OPP-0001, OPP-0002 still open and undated'],
+    'one line per passed milestone; a milestone due today, a future one and an item with no milestone do not fail',
+  );
+  assert.match(renderCountdown(missed), /launch: 2026-12-10, 4 days overdue; 2 open, 1 done; OPP-0001, OPP-0002 have no date/);
+
+  const closed = buildCountdown([opp('OPP-0001', { milestone: 'launch', ...done }), opp('OPP-0002', { milestone: 'launch', status: 'rejected' })], passed, NOW);
+  assert.deepEqual(checkCountdown(closed), [], 'a passed milestone with nothing open is fine');
+  assert.deepEqual(checkCountdown(buildCountdown([], passed, NOW)), [], 'and so is one with no items');
+
+  // Dated open items in a passed milestone already fail on their own date, once each.
+  const dated = buildCountdown(
+    [opp('OPP-0001', { milestone: 'launch', due: '2026-12-09' }), opp('OPP-0002', { milestone: 'launch', due: '2026-12-20' }), opp('OPP-0003', { milestone: 'launch' })],
+    passed,
+    NOW,
+  );
+  assert.deepEqual(checkCountdown(dated), [
+    'OPP-0001 is 5 days overdue (due 2026-12-09)',
+    'OPP-0002 is due 2026-12-20, after launch (2026-12-10)',
+    'launch (2026-12-10) is 4 days overdue with OPP-0003 still open and undated',
+  ]);
+});
+
 test('countdown: renders milestones, the table soonest first and the undated list; empty sections are left out', () => {
   assert.equal(renderCountdown(buildCountdown([opp('OPP-0001')], {}, NOW)), 'No open item has a due date.\n');
   const text = renderCountdown(
@@ -221,4 +260,11 @@ test('`lodestar validate` rejects a bad milestones block; `lodestar due --check`
 
   writeFileSync(join(dir, 'matrix', 'opportunities', 'OPP-0001.yaml'), OPP_YAML + "due: '2098-01-01'\n");
   assert.equal(run('due', '--check').status, 0);
+
+  writeFileSync(join(dir, 'lodestar.yaml'), "milestones:\n  launch: '2020-01-04'\n");
+  writeFileSync(join(dir, 'matrix', 'opportunities', 'OPP-0001.yaml'), OPP_YAML + 'milestone: launch\n');
+  assert.equal(run('due').status, 0, 'a passed milestone only fails with --check');
+  const missed = run('due', '--check');
+  assert.equal(missed.status, 1, 'a passed milestone with an open undated item is a date problem');
+  assert.match(missed.stderr, /1 date problem\(s\):\n  launch \(2020-01-04\) is \d+ days overdue with OPP-0001 still open and undated/);
 });

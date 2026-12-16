@@ -45,6 +45,7 @@ counsel gates down the road. Let's make sure we have a dedicated legal gate we c
 
 ## Not done here
 - A lock so two runners can't send the same post at the same moment: run `posts run` from one place.
+  (Added later: [decision 0025](0025-publish-send-lock.md).)
 - Platform-specific adapters. The webhook and module adapters are the extension points.
 - The legal gate, kinds and schedule on the War Table.
 - Editing a queued post. Reject it and queue a new one, so a legal pass always covers the exact text.

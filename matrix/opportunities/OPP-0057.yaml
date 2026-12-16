@@ -3,21 +3,77 @@ title: "Release gate: verify on the GO/--done path, and timeouts for publish,
   verify and rollback"
 type: build
 pillar: security-stability
-status: candidate
-summary: "Two gaps left open by OPP-0043 (decision 0012, 'Not done here'). First, when the publish
-  happens outside the process (`lodestar release <app>` prints `GO <token>` and the caller finishes
-  with `--done <token>`), the verify and rollback commands are not run: the gate only warns, and
-  `--done` records `published` unchecked. Second, the publish, verify and rollback commands have no
-  timeout, so a command that hangs holds the release lane until the caller's CI limit kills the
-  job, and a job killed that way (SIGTERM) can end without a recorded verdict. Review of PR 11
-  asked for both to be tracked."
+status: done
+summary: "Two gaps left open by OPP-0043 (decision 0012, 'Not done here').
+  First, when the publish happens outside the process (`lodestar release <app>`
+  prints `GO <token>` and the caller finishes with `--done <token>`), the verify
+  and rollback commands are not run: the gate only warns, and `--done` records
+  `published` unchecked. Second, the publish, verify and rollback commands have
+  no timeout, so a command that hangs holds the release lane until the caller's
+  CI limit kills the job, and a job killed that way (SIGTERM) can end without a
+  recorded verdict. Review of PR 11 asked for both to be tracked."
 source:
   - OPP-0043
 depends_on: []
 agent_mode: agent+review
 acceptance:
-  - "`lodestar release <app> --done <token>` runs the verify command (flag, else app.json release.verify) before it records a verdict; a failing verify runs the rollback command and records `rolled-back`, `rollback-failed` or `verify-failed` with the same exit codes (0, 3, 4) and Needs-you item as the in-process path"
-  - "the publish, verify and rollback commands each take a timeout (a flag and an app.json release setting, with a documented default); a command that exceeds it is killed with its process group and counts as failed: `publish-failed` for the publish, a failed attempt for verify, `rollback-failed` for the rollback"
-  - "a gate process that receives SIGTERM after the publish exited 0 records a verdict and frees the lock before it exits"
-  - "tests cover verify pass, verify fail with rollback and rollback failure on the --done path, and a timeout of each of the three commands"
-  - "decision 0012 (or a new decision record), reliability/docs/adding-an-app.md and reliability/ARCHITECTURE.md describe the new behaviour, and the GO-path warning is removed or reworded"
+  - "`lodestar release <app> --done <token>` runs the verify command (flag, else
+    app.json release.verify) before it records a verdict; a failing verify runs
+    the rollback command and records `rolled-back`, `rollback-failed` or
+    `verify-failed` with the same exit codes (0, 3, 4) and Needs-you item as the
+    in-process path"
+  - "the publish, verify and rollback commands each take a timeout (a flag and
+    an app.json release setting, with a documented default); a command that
+    exceeds it is killed with its process group and counts as failed:
+    `publish-failed` for the publish, a failed attempt for verify,
+    `rollback-failed` for the rollback"
+  - "a gate process that receives SIGTERM after the publish exited 0 records a
+    verdict and frees the lock before it exits"
+  - "tests cover verify pass, verify fail with rollback and rollback failure on
+    the --done path, and a timeout of each of the three commands"
+  - "decision 0012 (or a new decision record), reliability/docs/adding-an-app.md
+    and reliability/ARCHITECTURE.md describe the new behaviour, and the GO-path
+    warning is removed or reworded"
+scores:
+  value: 6
+  time_criticality: 4
+  risk_reduction: 7
+  feasibility: 7
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "Makes the release gate check a publish that happens outside its process,
+    the path a real app's own pipeline uses; today that path records 'published'
+    unchecked. Confidence medium. Evidence: reliability/lodestar/gate.py,
+    docs/decisions/0012-release-gate-for-real-apps.md."
+  time_criticality: "The release check is automatic at this level, so the gap is
+    live, but the in-process path is covered and nothing is blocked on it.
+    Confidence medium. Evidence: lodestar.yaml, OPP-0043."
+  risk_reduction: "A bad release on the GO path is neither verified nor rolled
+    back, and a hung command holds the release lane with no verdict; below the 8
+    of OPP-0043 because the gate warns and the in-process path is safe.
+    Confidence medium. Evidence: reliability/lodestar/gate.py, OPP-0043."
+  feasibility: "One Python module with tests beside it and five written acceptance
+    lines; killing a process group and ending cleanly on SIGTERM are the parts
+    that can go wrong across platforms. Confidence medium. Evidence:
+    reliability/lodestar/gate.py, reliability/tests/test_external.py."
+  effort: "Verify and rollback on a second path, three timeouts with process-group
+    kill, a SIGTERM verdict, tests for each and three documents; clearly more
+    than the 3 the original gate took. Confidence medium. Evidence:
+    reliability/lodestar/gate.py, OPP-0043, OPP-0054."
+actuals:
+  effort: 8
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/28
+  notes: "The gate is Python (reliability/lodestar/gate.py), so the process-group kill is start_new_session plus
+    killpg, not a Node detached spawn. One function (finish) now ends a release on both paths; --done runs verify and
+    rollback with the same verdicts and exit codes, guarded by a GO mark on the lock and a per-token .finishing
+    marker, and never executes a command read back from the lock file. Each command has a timeout (3600 / 600 per
+    attempt / 900 s) and is killed with its group; SIGTERM and SIGHUP set a flag, so the verdict is decided from
+    what happened, recorded and the lock freed before the command is ended (exit 128 + signal). Decision 0026;
+    decision 0012 (release gate) amended. Effort 8 against a scored 5: the plan review added nine conditions on the
+    --done guard and the signal handling, and those took most of the work and most of the 29 new tests. The code
+    review added one: with no lock, --done refuses a token that already has a verdict, so a re-run --done cannot
+    clear a still-live failure from Needs you. Follow-ups filed: OPP-0095 (should a killed publish raise a Needs-you
+    item: the human's call) and OPP-0096 (--done with no lock and a token never seen still records published, as
+    before this change)."
