@@ -19,7 +19,7 @@ import { dispatchPass, resetSlot } from '../src/dispatch/dispatch.ts';
 import { CommandLauncher, DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher, type LaunchRequest, type Launcher } from '../src/dispatch/launcher.ts';
 import { LAUNCH_EVENT, MAX_FAILED_STARTS, listSlots, planDispatch, sessionPrompt, type DispatchInput, type Slot } from '../src/dispatch/plan.ts';
 import { LiveCommander } from '../src/warroom/commands.ts';
-import { OPP_YAML, makeRemote } from './helpers.ts';
+import { OPP_YAML, makeRemote, registerHuman } from './helpers.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
@@ -324,6 +324,7 @@ test('pass: no relaunch loop. Two sessions that never claim stop dispatch for th
   assert.match(asks[0]!.body, /dispatch reset OPP-0001/);
 
   assert.throws(() => resetSlot(a!, dispatcher, 'OPP-0001'), /only a human/);
+  registerHuman(a!);
   assert.equal(resetSlot(a!, human, 'OPP-0001'), true);
   assert.equal((await dispatchPass(a!, dispatcher, stub, at(201))).launched.length, 1, 'after a human reset it is tried again');
 });
@@ -453,6 +454,7 @@ test('command launcher: runs the configured command with values in its environme
 
 test('dashboard dispatch stays a human order: unchanged without the hook, and it only shares the launcher', async () => {
   const { clones: [a] } = makeRemote(1);
+  registerHuman(a!);
   const cmd = new LiveCommander(a!, human);
   const saved = process.env[DISPATCH_CMD_ENV];
   try {
@@ -488,6 +490,7 @@ test('the weekly spend cap pauses dispatch like any pickup: no launch, dry run i
   // Against the bus: the cap and the spend are read from it on every pass.
   const { clones: [a] } = makeRemote(1);
   const opts = { config: on(2), opps: five };
+  registerHuman(a!);
   setCap(a!, human, { weekly_cap: 50, unit: 'usd' });
   recordSpend(a!, { id: 'builder-a', role: 'builder' }, { amount: 60, unit: 'usd' });
   assert.equal(spendStatus(a!, fetchBus(a!), HUMANS).paused, true);

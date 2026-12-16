@@ -1,0 +1,40 @@
+id: OPP-0123
+title: a bare human id is not a registered human
+type: build
+pillar: golden-path
+status: done
+summary: "humansOf counted the bare id `human` as a human without anyone registering it,
+  so `LODESTAR_AGENT=human LODESTAR_ROLE=human` passed every human-only check (pi select/reject,
+  sprint accept, the heading, the spend cap and its lift, the automation level, plan and merge
+  approvals, orders, the publish and legal gates). Found by a reviewer agent on an earlier PR.
+  Only an identity registered on the bus with the human role counts now; `human` stays a message
+  address."
+source:
+  - quick:builder-e5a2
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - humansOf returns only identities registered on the bus with the human role; the bare id human counts only once registered
+  - heading set/clear, spend cap, spend resume, autonomy set, assign, recall and dispatch reset refuse an identity that is not registered as a human, writing nothing
+  - --to human still delivers; docs no longer promise the bare-id pass (decision 0061)
+  - tests for each caller, and fixtures that relied on the bare id register it
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/51
+  notes: "humansOf drops the bare `human` pass; requireHuman(view, agent, what) in src/bus/agents.ts runs inside the transaction of every human-only write (heading, spend cap and lift, automation level, assign, recall, dispatch reset). The Observatory gate set and openAsks default no longer add `human`; `--to human` addressing unchanged. Decision 0061; docs/autonomy.md, publishing.md, observatory.md, collaboration.md updated. Tests: test/bare-human.test.ts, plus the bare id in the pi select/reject and sprint accept CLI loops; fixtures in autonomy, dispatch and human-claims tests register their human (test/helpers.ts registerHuman). Follow-up OPP-0129: role-only passes that do not read humansOf."

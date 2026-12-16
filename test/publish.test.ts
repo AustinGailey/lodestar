@@ -16,7 +16,7 @@ import { modulePath } from '../src/channels/adapters.ts';
 import { dryRunAdapter, loadAdapter, signatureOf, UncertainSendError, webhookAdapter } from '../src/publish/adapters.ts';
 import type { PostingAdapter } from '../src/channels/types.ts';
 import { describeResult, heldSummary, runDue, runExitCode, type RunResult } from '../src/publish/run.ts';
-import { makeRemote } from './helpers.ts';
+import { makeRemote, registerHuman } from './helpers.ts';
 
 const author: Agent = { id: 'herald-a', role: 'builder' };
 const counsel: Agent = { id: 'legal-l', role: 'reviewer' };
@@ -1080,6 +1080,7 @@ test('posts run and the cli: a lock of any shape blocks, and prints as one clean
   // A human reject of a taken post: final, with one extra line saying it may be out.
   const agentReject = run(approver, 'posts', 'reject', 'lock-hostile');
   assert.equal(agentReject.code, 1, 'an agent still cannot reject');
+  registerHuman(a!);
   const rejected = run({ id: 'human', role: 'human' }, 'posts', 'reject', 'lock-hostile', '--reason', 'checked');
   assert.equal(rejected.code, 0, rejected.out);
   const notes = rejected.out.split('\n').filter((l) => l.startsWith('note: '));

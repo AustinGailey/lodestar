@@ -77,7 +77,7 @@ function unblockCounts(items: { id: string; dependsOn: string[]; open: boolean }
  *    replies to it, or a later one about the same opp. Follow-ups, +1s and an agent's own
  *    "decision" keep it open, so self-approval shows up instead of hiding the ask.
  */
-export function openAsks(messages: Message[], closedOpps: Set<string>, humans: Set<string> = new Set(['human'])): Message[] {
+export function openAsks(messages: Message[], closedOpps: Set<string>, humans: Set<string> = new Set()): Message[] {
   const byId = new Map(messages.map((m) => [m.id, m]));
   const closedBy = new Set<string>();
   const decidedAt = new Map<string, string>();
@@ -178,7 +178,7 @@ export function buildSnapshot(input: WarInput): Snapshot {
   // can see: display only, never used to decide an action.
   const humans: Set<string> = input.humans
     ? new Set(input.humans)
-    : new Set(['human', ...input.agents.filter((a) => a.role === 'human').map((a) => a.id), ...(input.me?.role === 'human' ? [input.me.id] : [])]);
+    : new Set([...input.agents.filter((a) => a.role === 'human').map((a) => a.id), ...(input.me?.role === 'human' ? [input.me.id] : [])]);
   // A claim held by a person never goes stale (decision 0043); an agent's does after the TTL.
   const stale = (c: Claim) => isStaleFor(c, humans, now);
 

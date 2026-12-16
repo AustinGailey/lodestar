@@ -421,7 +421,7 @@ test('sprint accept (cli): only a registered human accepts, the bus must be read
     assert.equal(readFileSync(file, 'utf8'), SPRINT_YAML);
     assert.deepEqual(changed(dir), before);
   };
-  for (const who of [as('builder-aaaa', 'builder'), as('builder-aaaa', 'human'), as('nobody-dddd', 'human')]) {
+  for (const who of [as('builder-aaaa', 'builder'), as('builder-aaaa', 'human'), as('nobody-dddd', 'human'), as('human', 'human')]) {
     const r = run(dir, ['sprint', 'accept', 'SPRINT-01'], who);
     assert.equal(r.code, 1, `${who.LODESTAR_AGENT}/${who.LODESTAR_ROLE}`);
     assert.match(r.err, /only a human can accept a sprint/);

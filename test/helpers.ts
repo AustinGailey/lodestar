@@ -2,6 +2,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { git } from '../src/git.ts';
+import { transact } from '../src/bus/bus.ts';
+import { identityOf } from '../src/bus/agents.ts';
 
 const ident = {
   GIT_AUTHOR_NAME: 'test',
@@ -52,4 +54,14 @@ export function makeRemote(n: number): { origin: string; clones: string[] } {
     return dir;
   });
   return { origin, clones };
+}
+
+/**
+ * Register `id` as a human on the bus, as `lodestar hello --role human --id <id>` would, without
+ * touching the clone's local identity. The bare id "human" is not a human until this (decision 0061).
+ */
+export function registerHuman(repo: string, id = 'human'): void {
+  const now = new Date().toISOString();
+  const record = { id, role: 'human', startedAt: now, lastSeenAt: now, readCursor: null };
+  transact(repo, `hello: ${id} (human)`, identityOf({ id, role: 'human' }), () => [{ path: `agents/${id}.json`, content: JSON.stringify(record, null, 2) + '\n' }]);
 }

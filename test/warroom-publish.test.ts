@@ -16,7 +16,7 @@ import { LiveCommander } from '../src/warroom/commands.ts';
 import { DemoWorld } from '../src/warroom/demo.ts';
 import { readLive } from '../src/warroom/sources.ts';
 import type { GateEntry, WarInput } from '../src/warroom/types.ts';
-import { makeRemote } from './helpers.ts';
+import { makeRemote, registerHuman } from './helpers.ts';
 
 const human: Agent = { id: 'human', role: 'human' };
 const builder: Agent = { id: 'builder-a', role: 'builder' };
@@ -173,9 +173,14 @@ test('live: the author is refused on approve but may reject; a registered human 
   assert.equal(sendVerdict(AGENT_GATE, listPosts(fetchBus(a!)).find((x) => x.id === q.id)!, Date.now()).ok, false);
 });
 
-test('live: the bare default id "human", with no presence record, can still approve', async () => {
+test('live: the bare default id "human" approves only once it is registered as a human (decision 0061)', async () => {
   const { clones: [a] } = makeRemote(1);
   const p = queuePost(a!, builder, { channel: 'x', body: 'hi' });
+  const refused = await new LiveCommander(a!, human).run('approve-post', { id: p.id });
+  assert.equal(refused.ok, false);
+  assert.match(refused.message, /human declares the human role but is not registered as a human/);
+  assert.equal(listPosts(fetchBus(a!))[0]!.state, 'queued');
+  registerHuman(a!);
   const r = await new LiveCommander(a!, human).run('approve-post', { id: p.id });
   assert.ok(r.ok, r.message);
   assert.equal(listPosts(fetchBus(a!))[0]!.state, 'approved');

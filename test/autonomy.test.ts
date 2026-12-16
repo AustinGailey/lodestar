@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fetchBus } from '../src/bus/bus.ts';
-import type { Agent } from '../src/bus/agents.ts';
+import { hello, type Agent } from '../src/bus/agents.ts';
 import type { Message } from '../src/bus/messages.ts';
 import { decidePost, queuePost } from '../src/bus/posts.ts';
 import {
@@ -167,6 +167,9 @@ test('policy source: lodestar.yaml sets the default; a human override on the bus
   writeFileSync(join(a!, 'lodestar.yaml'), 'autonomy:\n  level: assisted\n');
 
   assert.throws(() => setLevel(b!, builder, { level: 'full' }), /only a human/);
+  // Declaring the role is not enough: the human is registered on the bus first (decision 0061).
+  assert.throws(() => setLevel(b!, human, { level: 'full' }), /austin declares the human role but is not registered/);
+  hello(b!, 'human', 'austin');
   setLevel(b!, human, { level: 'autopilot', checks: { publish: 'human' } });
   const p = currentPolicy(a!, fetchBus(a!), HUMANS);
   assert.equal(p.level, 'autopilot');

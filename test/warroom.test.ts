@@ -15,7 +15,7 @@ import { renderPage, serve } from '../src/warroom/server.ts';
 import { LiveCommander } from '../src/warroom/commands.ts';
 import { readLive } from '../src/warroom/sources.ts';
 import type { WarInput } from '../src/warroom/types.ts';
-import { makeRemote } from './helpers.ts';
+import { makeRemote, registerHuman } from './helpers.ts';
 
 const human: Agent = { id: 'human', role: 'human' };
 const builder: Agent = { id: 'builder-a', role: 'builder' };
@@ -126,7 +126,8 @@ test('openAsks: replies and later decisions close asks; done items close theirs'
   assert.deepEqual(openAsks([ask, q, done, toBuilder], new Set(['OPP-0009'])).map((m) => m.id), ['a1', 'q1']);
   const reply = msg({ id: 'r1', from: 'human', to: ['builder-a'], kind: 'answer', replyTo: 'q1' });
   const decision = msg({ id: 'r2', from: 'human', to: ['builder-a'], kind: 'decision', opp: 'OPP-0001', at: hoursAgo(1) });
-  assert.deepEqual(openAsks([ask, q, reply, decision], new Set()), []);
+  assert.deepEqual(openAsks([ask, q, reply, decision], new Set(), new Set(['human'])), [], 'a decision from a registered human closes the ask');
+  assert.deepEqual(openAsks([ask, q, reply, decision], new Set()).map((m) => m.id), ['a1'], 'the bare id "human" decides nothing until registered (decision 0061)');
 });
 
 test('review gate entries: merge is offered only when another agent approved the current head', () => {
@@ -232,6 +233,7 @@ test('demo world: orders change the world and simulated agents react', async () 
 
 test('bus: posts, events and human assignment round-trip through a real remote', () => {
   const { clones: [a, b] } = makeRemote(2);
+  registerHuman(a!);
   const p = queuePost(a!, builder, { channel: 'linkedin', body: 'Launch!', opp: 'OPP-0001' });
   assert.throws(() => decidePost(b!, builder, p.id, 'approve'), /only a human/);
   assert.throws(() => markPublished(a!, builder, p.id), /only approved/);
@@ -284,6 +286,7 @@ test('server: localhost only, orders need the page token, snapshot pages carry n
 
 test('live orders go through the bus as the human, with gates rechecked', async () => {
   const { clones: [a, b] } = makeRemote(2);
+  registerHuman(a!);
   assert.throws(() => new LiveCommander(a!, builder), /human/);
   const cmd = new LiveCommander(a!, human);
   claim(b!, builder, 'OPP-0001', 'opp/OPP-0001-x');
@@ -296,7 +299,7 @@ test('live orders go through the bus as the human, with gates rechecked', async 
 
   const ask = post(b!, builder, { to: ['human'], kind: 'decision-request', opp: 'OPP-0001', body: 'plan' });
   assert.ok((await cmd.run('decide', { replyTo: ask.id, to: 'builder-a', opp: 'OPP-0001', verdict: 'approve', body: 'ship it' })).ok);
-  assert.deepEqual(openAsks(listMessages(fetchBus(b!)), new Set()), []);
+  assert.deepEqual(openAsks(listMessages(fetchBus(b!)), new Set(), new Set(['human'])), []);
 
   const p = queuePost(b!, builder, { channel: 'x', body: 'hi' });
   assert.ok((await cmd.run('approve-post', { id: p.id })).ok);
@@ -313,6 +316,7 @@ test('live orders go through the bus as the human, with gates rechecked', async 
 
 test('merge rechecks every precondition and pins the squash to the approved head', async () => {
   const { clones: [a] } = makeRemote(1);
+  registerHuman(a!);
   const HEAD = 'c'.repeat(40);
   claim(a!, builder, 'OPP-0001', 'opp/OPP-0001-x');
   requestReview(a!, builder, { pr: 5, branch: 'opp/OPP-0001-x', opp: 'OPP-0001' });
@@ -438,6 +442,7 @@ test('openAsks: only a human decision closes a plan; the asker cannot close its 
 
 test('recall removes only the holder the human saw', () => {
   const { clones: [a] } = makeRemote(1);
+  registerHuman(a!);
   claim(a!, builder, 'OPP-0001', 'opp/OPP-0001-x');
   assert.throws(() => recall(a!, builder, 'OPP-0001'), /only a human/);
   assert.throws(() => recall(a!, human, 'OPP-0001', 'builder-z'), /now held by builder-a/);
@@ -448,6 +453,7 @@ test('recall removes only the holder the human saw', () => {
 
 test('approving a post about an item never closes that item\'s open plan', async () => {
   const { clones: [a] } = makeRemote(1);
+  registerHuman(a!);
   post(a!, builder, { to: ['human'], kind: 'decision-request', opp: 'OPP-0001', body: 'plan' });
   const p = queuePost(a!, { id: 'herald-b', role: 'builder' }, { channel: 'x', body: 'hi', opp: 'OPP-0001' });
   assert.ok((await new LiveCommander(a!, human).run('approve-post', { id: p.id })).ok);

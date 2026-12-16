@@ -1,0 +1,23 @@
+id: OPP-0129
+title: Role-only human passes ignore registration
+type: build
+pillar: golden-path
+status: candidate
+summary: "Several human-only passes check the declared role alone, not registration on the bus:
+  workVerdict and releaseVerdict and publishVerdict in src/autonomy/policy.ts, pickupVerdict in
+  src/bus/spend.ts (a human may claim past the spend pause), and the human-led claim rule in
+  src/bus/claims.ts. So LODESTAR_ROLE=human under any unregistered id passes them. Found while
+  doing OPP-0123, which closed the bare `human` id pass in humansOf and made the human-only writers
+  (heading, spend cap and lift, automation level, assign, recall, dispatch reset) require a
+  registered human (decision 0061), but left these readers alone to keep that PR small. Also from
+  the OPP-0123 review: `lodestar quick` with LODESTAR_ROLE=human registers any id as a human through
+  ensureRegistered (src/bus/agents.ts:115-124, src/cli.ts:1291), the same as `hello --role human`,
+  while `incident open` refuses to register non-builders; decide whether `quick` should refuse it too."
+source:
+  - OPP-0123
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - workVerdict, releaseVerdict, publishVerdict and pickupVerdict pass a human only when the identity is registered as a human on the bus (humansOf); a declared role alone is treated as an agent
+  - the human-led claim rule in claims.ts requires a registered human
+  - tests for each, including the bare id human and an unregistered id with the human role
