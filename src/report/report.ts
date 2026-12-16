@@ -15,6 +15,7 @@ import { openAsks } from '../warroom/model.ts';
 import type { WarInput } from '../warroom/types.ts';
 import type { ChannelView } from '../channels/types.ts';
 import { kitPath } from '../channels/kit.ts';
+import { pickupPause, steerFooter, type SteerFooter, type Steering } from '../autonomy/steer.ts';
 import { flagTitle, quietTitle, signalLine, type SignalView } from '../signals/signals.ts';
 
 export interface RepoReport {
@@ -46,6 +47,8 @@ export interface RepoReport {
   signals: SignalView[];
   /** What the runs cost in the period, cost per shipped item, and the weekly cap's state. */
   spend: Spend;
+  /** Steering by reply (decision 0050): the commands that apply today, and what was steered. Absent when verified mode is off. */
+  steer?: SteerFooter;
   warnings: string[];
 }
 
@@ -109,7 +112,13 @@ export function buildReport(
   input: WarInput,
   policy: Policy,
   humans: Set<string>,
-  { days = 1, heading = { heading: {}, source: 'none' } as CurrentHeading, spend: spendNow }: { days?: number; heading?: CurrentHeading; spend?: SpendStatus } = {},
+  {
+    days = 1,
+    heading = { heading: {}, source: 'none' } as CurrentHeading,
+    spend: spendNow,
+    steering,
+    headingUnknown,
+  }: { days?: number; heading?: CurrentHeading; spend?: SpendStatus; steering?: Steering; headingUnknown?: string } = {},
 ): RepoReport {
   const now = input.now;
   const since = now - days * 24 * 3600_000;
@@ -204,6 +213,10 @@ export function buildReport(
     });
   }
 
+  // A pickup pause a listed login set on GitHub (decision 0050): its own state next to the spend pause.
+  const steerPause = steering ? pickupPause(steering) : undefined;
+  if (steerPause?.paused) needsYou.unshift({ what: 'agent pickup is paused on GitHub', detail: `${steerPause.reason}. ${steerPause.how}` });
+
   // Past its day and still open, whoever it belongs to: a human-led one is also in needs-you above.
   const due = dueItems(input.opportunities, now);
   for (const d of due.filter((d) => d.state === 'overdue')) {
@@ -270,7 +283,8 @@ export function buildReport(
 
   // What `lodestar next` offers. Where a human selects and nothing selected is ready, the best
   // scored ones instead, so a human can see what to select.
-  const selectAuto = policy.checks.select === 'auto';
+  // A heading that can't be read from GitHub selects nothing (decision 0050), as in `lodestar next`.
+  const selectAuto = policy.checks.select === 'auto' && !headingUnknown;
   // As `next` reads claims (`claimsHeld`): an unreadable claim still holds its item, so it is not offered.
   const held = [...input.claims, ...[...unreadable].filter((opp) => !claimOn.has(opp)).map((opp) => ({ opp, agent: UNREADABLE_HOLDER, branch: '', claimedAt: new Date(now).toISOString(), heartbeatAt: new Date(now).toISOString() }))];
   const offered = nextReady(input.opportunities, held, { limit: 3, now, selectAuto, heading: heading.heading, incidents, humans });
@@ -284,8 +298,8 @@ export function buildReport(
         .map((r) => ({ id: r.opp.id, title: r.opp.title, wsjf: r.wsjf, via: r.via }))
     : [];
   const course: Course = {
-    set: hasHeading,
-    line: describeHeading(heading).replace(/^heading: /, ''),
+    set: hasHeading || !!headingUnknown,
+    line: headingUnknown ? `unknown (${headingUnknown}); it selects nothing until it can be read` : describeHeading(heading).replace(/^heading: /, ''),
     ...(heading.heading.note ? { note: heading.heading.note } : {}),
     source: heading.source,
     ...(heading.setBy ? { setBy: heading.setBy } : {}),
@@ -323,6 +337,13 @@ export function buildReport(
     channels,
     signals,
     spend,
+    ...(steering
+      ? (() => {
+          const plans = [...new Set(openAsks(input.messages, closed, humans).filter((m) => m.kind === 'decision-request' && m.opp && /^OPP-\d{4,}$/.test(m.opp)).map((m) => m.opp!))];
+          const footer = steerFooter(steering, { posts: input.posts, plans, heading: heading.heading, paused: !!steerPause?.paused, since, until: now });
+          return footer ? { steer: footer } : {};
+        })()
+      : {}),
     warnings: input.warnings.map((w) => w.split('\n')[0]!.trim()),
   };
 }
@@ -362,6 +383,13 @@ function courseLines(c: Course, level: string): string[] {
     ...(c.offCount ? [`- Off heading: ${ids(c.offHeading)}`] : []),
     `- Picks next: ${picks}`,
   ];
+}
+
+/** The log's footer (decision 0050): what was steered, then the reply commands that apply today. */
+function steerLines(f: SteerFooter): string[] {
+  const steered = f.steered.length ? [`- Steered since the last log: ${f.steered.join('; ')}`] : [];
+  if (f.note) return ['**Steering by reply**', ...steered, `- ${f.note}`];
+  return [`**Reply on #${f.issue} to steer**`, ...steered, ...f.commands.map((c) => `- \`${c}\``), ...(f.more ? [`- ${f.more}`] : [])];
 }
 
 /** The spend section: the period's cost beside what shipped, the week against the cap, and the pause. */
@@ -450,6 +478,7 @@ export function renderReport(reports: RepoReport[], { days = 1 } = {}): string {
       '',
       '**Next up**',
       list(r.nextUp, (n) => `${n.id} ${n.title}${n.wsjf !== null ? ` (WSJF ${n.wsjf.toFixed(1)})` : ''}${n.via === 'any' ? ' (not selected yet)' : n.via === 'incident' ? ' (fixes an open incident)' : ''}`, r.heading ? 'nothing ready fits the heading' : 'nothing is ready'),
+      ...(r.steer ? ['', ...steerLines(r.steer)] : []),
       ...(r.warnings.length ? ['', `_Warnings: ${r.warnings.join('; ')}_`] : []),
     ].join('\n'),
   );

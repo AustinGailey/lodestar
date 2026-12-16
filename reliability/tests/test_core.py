@@ -152,5 +152,79 @@ class Core(unittest.TestCase):
         self.assertEqual(intake.incidents("t1")[0]["id"], r["incident"])
 
 
+SLOW_SERVER = '''
+import argparse, json, os, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ap = argparse.ArgumentParser(); ap.add_argument("--port", type=int); ap.add_argument("--data"); a = ap.parse_args()
+time.sleep(float(os.environ.get("T_BOOT_S", "0")))          # a slow start: the gap in which the port used to be up for grabs
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *x): pass
+    def do_GET(self):
+        b = json.dumps({"pid": os.getpid()}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b)
+ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
+'''
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "the port is reserved on Linux only (BSD and macOS refuse a second SO_REUSEADDR bind)")
+class StagingPort(unittest.TestCase):
+    """OPP-0122: a staging instance's port is not up for grabs between choosing it and the child binding it."""
+
+    def setUp(self):
+        from lodestar.checks import staging
+        self.staging = staging
+        self.dir = tempfile.mkdtemp(prefix="lodestar-staging-test-")
+        with open(os.path.join(self.dir, "server.py"), "w") as f:
+            f.write(SLOW_SERVER)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_a_reserved_port_is_refused_to_others_and_open_to_a_reuseaddr_server(self):
+        import socket
+        held, port = self.staging.reserve_port()
+        try:
+            for _ in range(2000):                      # every other free-port request skips it
+                with socket.socket() as s:
+                    s.bind(("127.0.0.1", 0))
+                    self.assertNotEqual(s.getsockname()[1], port)
+            with socket.socket() as s:                  # a plain bind (another app) is refused
+                with self.assertRaises(OSError):
+                    s.bind(("127.0.0.1", port))
+        finally:
+            held.close()
+
+    def test_the_port_stays_reserved_while_the_child_boots_and_the_answer_is_the_childs(self):
+        import socket, threading
+        seen, ports, out = set(), [], {}
+        real = self.staging.reserve_port
+
+        def spy():
+            r = real()
+            ports.append(r[1])
+            return r
+        self.staging.reserve_port = spy
+        os.environ["T_BOOT_S"] = "0.8"
+
+        def boot():
+            with self.staging.instance([sys.executable, "server.py"], cwd=self.dir, ready="/") as inst:
+                out["pid"], out["answer"] = inst.proc.pid, self.staging.call(inst, "GET", "/")[1]
+        t = threading.Thread(target=boot)
+        try:
+            t.start()
+            while t.is_alive():                         # another process starting its own instance meanwhile
+                with socket.socket() as s:
+                    s.bind(("127.0.0.1", 0))
+                    seen.add(s.getsockname()[1])
+            t.join()
+        finally:
+            self.staging.reserve_port = real
+            os.environ.pop("T_BOOT_S", None)
+        self.assertEqual(len(ports), 1)
+        self.assertGreater(len(seen), 50)
+        self.assertNotIn(ports[0], seen, "the port was handed to someone else while the child was starting")
+        self.assertEqual(out["answer"], {"pid": out["pid"]})
+
+
 if __name__ == "__main__":
     unittest.main()

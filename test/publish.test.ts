@@ -1098,6 +1098,60 @@ test('posts run and the cli: a lock of any shape blocks, and prints as one clean
   assert.deepEqual(fake.sent, ['old-record']);
 });
 
+test('posts run --dry-run: a held post is blocked and held, as a real run reports it; the rest are unchanged', async () => {
+  const { origin, clones: [a, b] } = makeRemote(2);
+  const c = cfg({});
+  const heldAt = hoursAgo(1);
+  // A hold on the bus record, and a hold only this machine knows about (its local marker).
+  handWrite(a!, 'held-record', approvedRecord('held-record', { sendHeld: { at: heldAt, reason: 'no answer' } }));
+  handWrite(a!, 'held-local', approvedRecord('held-local'));
+  handWrite(a!, 'plain', approvedRecord('plain'));
+  mkdirSync(join(b!, '.lodestar', 'held'), { recursive: true });
+  writeFileSync(join(b!, '.lodestar', 'held', 'held-local.json'), JSON.stringify({ id: 'held-local', at: heldAt }) + '\n');
+  const busHead = () => spawnSync('git', ['--git-dir', origin, 'rev-parse', 'refs/heads/lodestar-bus'], { encoding: 'utf8' }).stdout.trim();
+  const expected: Record<string, string> = {
+    'held-record': `held: an earlier send may have gone out (${heldAt}). Check the channel, then record it with \`lodestar posts published held-record\`, or reject it and queue it again`,
+    'held-local': 'held: an earlier send may have gone out (recorded on this machine only). Check the channel, then record it with `lodestar posts published held-local`, or reject it and queue it again',
+  };
+  const outbox = (id: string) => join(b!, '.lodestar', 'outbox', `${id}.json`);
+
+  const fake = counting();
+  const before = busHead();
+  const dry = await runDue(b!, approver, { config: c, env: {}, dryRun: true, adapterOf: () => fake.adapter });
+  const dryOf = new Map(dry.map((r) => [r.id, r]));
+  for (const [id, detail] of Object.entries(expected)) {
+    assert.equal(dryOf.get(id)!.outcome, 'blocked', id);
+    assert.equal(dryOf.get(id)!.held, true, id);
+    assert.equal(dryOf.get(id)!.detail, detail, id);
+    assert.equal(existsSync(outbox(id)), false, `${id}: no outbox file in a dry run`);
+  }
+  assert.equal(dryOf.get('plain')!.outcome, 'dry-run', 'a post that is not held is a dry run as before');
+  assert.equal(dryOf.get('plain')!.held, undefined);
+  assert.ok(existsSync(outbox('plain')));
+  assert.equal(runExitCode(dry), 3);
+  assert.equal(heldSummary(dry), '2 post(s) held: a human settles each (docs/publishing.md#the-send-lock)');
+  assert.equal(busHead(), before, 'a dry run writes nothing to the bus');
+  assert.deepEqual(fake.sent, []);
+
+  // A real run says the same about the held posts.
+  const real = new Map((await runDue(b!, approver, { config: c, env: {}, adapterOf: () => fake.adapter })).map((r) => [r.id, r]));
+  for (const [id, detail] of Object.entries(expected)) {
+    assert.equal(real.get(id)!.outcome, 'blocked', id);
+    assert.equal(real.get(id)!.held, true, id);
+    assert.equal(real.get(id)!.detail, detail, id);
+  }
+  assert.deepEqual(fake.sent, ['plain'], 'only the post that is not held is sent');
+
+  // The command line: a dry run exits 3 and prints the held summary.
+  const cli = join(import.meta.dirname, '..', 'bin', 'lodestar.mjs');
+  const r = spawnSync(process.execPath, [cli, 'posts', 'run', '--dry-run'], { cwd: b!, encoding: 'utf8', env: { ...process.env, LODESTAR_AGENT: approver.id, LODESTAR_ROLE: approver.role } });
+  const out = r.stdout + r.stderr;
+  assert.equal(r.status, 3, out);
+  assert.match(out, /^blocked   held-record to x: held: an earlier send may have gone out /m);
+  assert.match(out, /^blocked   held-local to x: held: an earlier send may have gone out \(recorded on this machine only\)/m);
+  assert.equal(out.trim().split('\n').pop(), '2 post(s) held: a human settles each (docs/publishing.md#the-send-lock)');
+});
+
 test('held posts: an old, unreadable or future lock and a send hold are held; a fresh lock is a run at work', () => {
   const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
   const lock = (at: string) => ({ run: RUN_A, by: 'runner-1', at });

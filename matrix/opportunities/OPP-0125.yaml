@@ -1,0 +1,43 @@
+id: OPP-0125
+title: validate prints unknown keys safely
+type: build
+pillar: golden-path
+status: done
+summary: "`lodestar validate` (matrix and `--bus`) printed unknown YAML keys, values, file
+  names and bus paths raw, so a hand-written file could put terminal escapes, line breaks, bidi
+  overrides or a forged error line into a reader's terminal and CI logs. A reviewer of the sprint
+  files PR found it. Every validate error line now renders that text safely."
+source:
+  - quick:builder-e5a3
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - An unknown key in an item, sprint or PI file is printed JSON-quoted and bounded, with control,
+    bidi and invisible characters escaped; an ordinary key reads as `unknown key "titel"`.
+  - Every `validate` error line (including `--bus` lines and the skipped-record warning) is one
+    printable, bounded line, whatever the file or bus record holds.
+  - Tests with hostile keys, values, file names and bus paths for matrix and bus validation.
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/60
+  notes: "New src/untrusted.ts (quoted, nameText, pathText, issueLine, safeLine). Item, sprint, PI,
+    rationale-legacy and milestone loaders quote keys, values and file names at the source; YAML
+    parse errors keep their first line only (the rest quotes the file). validate passes every error
+    and warning line through safeLine, and bus paths through nameText. Other commands' schema
+    messages are untouched beyond what they share with validate."
