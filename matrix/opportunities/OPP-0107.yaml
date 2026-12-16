@@ -51,6 +51,7 @@ rationale:
 actuals:
   effort: 3
   completed_at: 2026-12-15
+  pr: https://github.com/AustinGailey/lodestar/pull/63
   notes: >-
     PrState carries pr and an optional request; readPrs keeps a PR whose
     request.json is unreadable (warning "shown as pending"). The Observatory
