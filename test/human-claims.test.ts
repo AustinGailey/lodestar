@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { git } from '../src/git.ts';
 import { BusConflict, fetchBus, transact } from '../src/bus/bus.ts';
 import { identityOf, type Agent } from '../src/bus/agents.ts';
-import { claim, claimPath, isStale, isStaleFor, listClaims, type Claim } from '../src/bus/claims.ts';
+import { claim, claimPath, isStale, isStaleFor, listClaims, release, type Claim } from '../src/bus/claims.ts';
 import { planClaims } from '../src/bus/reaper.ts';
 import { resolve } from '../src/autonomy/policy.ts';
 import { DEFAULT_DISPATCH, type DispatchConfig } from '../src/dispatch/config.ts';
@@ -202,4 +202,63 @@ test('Course panel: "what agents pick next" never lists an item a human holds', 
   assert.deepEqual(readSettings(live).picks.map((p) => p.id), ['OPP-0001', 'OPP-0002'], 'the control');
   plant(repo!, [quiet('OPP-0001', 'human', Date.now()), quiet('OPP-0002', 'builder-z', Date.now())]);
   assert.deepEqual(readSettings(live).picks.map((p) => p.id), ['OPP-0002']);
+});
+
+// Decision 0052: release --force of a person's claim needs a registered human.
+
+const hank: Agent = { id: 'human-x', role: 'human' };
+const holders = (repo: string) => listClaims(fetchBus(repo)).map((c) => [c.opp, c.agent]);
+const personRefusal = (item: string, holder: string) => (e: unknown) => {
+  assert.ok(e instanceof BusConflict);
+  assert.match(e.message, new RegExp(`${item} is claimed by ${holder}, a person`));
+  assert.match(e.message, /release --force cannot remove a person's claim; ask them, or another human/);
+  assert.doesNotMatch(e.message, /--steal/);
+  return true;
+};
+
+test('release --force: an agent cannot drop a person\'s claim; the bus is left as it was', () => {
+  const { clones: [a] } = makeRemote(1);
+  plant(a!, [quiet('OPP-0001', 'human', Date.now()), quiet('OPP-0002', 'human-x', Date.now())], ['human-x']);
+  const tip = busTip(a!);
+  for (const [item, holder] of [['OPP-0001', 'human'], ['OPP-0002', 'human-x']] as const) {
+    assert.throws(() => release(a!, builder, item, { force: true }), personRefusal(item, holder));
+  }
+  // A builder that declares the human role but is not registered as one is still an agent here.
+  assert.throws(() => release(a!, { id: 'builder-h', role: 'human' }, 'OPP-0001', { force: true }), personRefusal('OPP-0001', 'human'));
+  assert.equal(busTip(a!), tip, 'nothing was written');
+  assert.deepEqual(holders(a!), [['OPP-0001', 'human'], ['OPP-0002', 'human-x']]);
+});
+
+test('release --force: a registered human drops a person\'s claim; agents\' own and others\' claims behave as before', () => {
+  const { clones: [a] } = makeRemote(1);
+  plant(a!, [quiet('OPP-0001', 'human', Date.now()), quiet('OPP-0002', 'builder-z', Date.now()), quiet('OPP-0003', 'builder-a', Date.now()), quiet('OPP-0004', 'human-x', Date.now())], ['human-x']);
+  release(a!, hank, 'OPP-0001', { force: true });
+  assert.throws(() => release(a!, builder, 'OPP-0002'), /claimed by builder-z, not you \(use --force to override\)/);
+  release(a!, builder, 'OPP-0002', { force: true });
+  release(a!, builder, 'OPP-0003');
+  release(a!, hank, 'OPP-0004');
+  assert.deepEqual(holders(a!), []);
+  release(a!, builder, 'OPP-0009', { force: true }); // no claim: a no-op
+});
+
+test('release --force: an unreadable presence record that may be about the holder refuses and keeps the claim', () => {
+  const { clones: [a] } = makeRemote(1);
+  plant(a!, [quiet('OPP-0001', 'human-x', Date.now()), quiet('OPP-0002', 'builder-a', Date.now())], ['human-x']);
+  transact(a!, 'break presence', identityOf(builder), () => [{ path: 'agents/human-x.json', content: '{"id":"hum' }]);
+  const tip = busTip(a!);
+  assert.throws(() => release(a!, builder, 'OPP-0001', { force: true }), (e: unknown) => e instanceof BusConflict && e.message.includes('agents/human-x.json'));
+  assert.equal(busTip(a!), tip, 'nothing was written');
+  // Your own claim is released without reading presence records at all.
+  release(a!, builder, 'OPP-0002');
+  assert.deepEqual(holders(a!), [['OPP-0001', 'human-x']]);
+});
+
+test('cli: release --force of a person\'s claim by an agent exits non-zero and changes nothing', () => {
+  const { clones: [a] } = makeRemote(1);
+  plant(a!, [quiet('OPP-0001', 'human', Date.now())]);
+  const tip = busTip(a!);
+  const r = spawnSync(process.execPath, ['--import', tsx, cli, 'release', 'OPP-0001', '--force'], { cwd: a!, encoding: 'utf8', env: { ...process.env, LODESTAR_AGENT: 'builder-a', LODESTAR_ROLE: 'builder' } });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr + r.stdout, /OPP-0001 is claimed by human, a person.*release --force cannot remove a person's claim/);
+  assert.equal(busTip(a!), tip, 'the bus tip is unchanged');
 });

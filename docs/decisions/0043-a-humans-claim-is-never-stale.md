@@ -34,6 +34,7 @@ dispatch slot and let dispatch launch a session on the item, and showed as stale
   the report still show how long the claim has had no heartbeat.
 - **Known gap:** `lodestar release OPP-X --force` by an agent can still drop a human's claim. It is
   left unchanged here and filed as OPP-0104 ("release --force of a human's claim needs a human").
+  Closed by decision 0052.
 - Bus identities are declared, not authenticated (decision 0002): an agent that registers itself
   as a human makes its claims unstealable. That is no worse than before, when such an agent already
   escaped the reaper.
