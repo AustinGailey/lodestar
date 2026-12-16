@@ -6,7 +6,7 @@ import { withoutClosedIncidentAsks } from '../bus/incidents.ts';
 import { THEATERS, theaterOf, type Theater } from '../matrix/schema.ts';
 import { rank } from '../matrix/score.ts';
 import { DAY_MS, daysUntil, describeDays, dueItems, undatedHumanLed } from '../matrix/due.ts';
-import { CLAIM_TTL_HOURS } from '../bus/claims.ts';
+import { CLAIM_TTL_HOURS, isStaleFor, type Claim } from '../bus/claims.ts';
 import { evaluate, unreadableRequestGate, withUnreadable } from '../review/review.ts';
 import type { Message } from '../bus/messages.ts';
 import type { Agent } from '../bus/agents.ts';
@@ -173,7 +173,14 @@ export function buildSnapshot(input: WarInput): Snapshot {
   const ranked = new Map(rank(input.opportunities, { includeClosed: true }).map((r) => [r.opp.id, r]));
   const isOpen = (s: string) => s !== 'done' && s !== 'rejected';
   const unblocks = unblockCounts(input.opportunities.map((o) => ({ id: o.id, dependsOn: o.depends_on, open: isOpen(o.status) })));
-  const stale = (heartbeatAt: string) => now - Date.parse(heartbeatAt) > CLAIM_TTL_HOURS * HOUR;
+  // Who is a person: humansOf (input.humans), the set `posts approve` and the command check use.
+  // When it can't be read (bus unreadable, demo or snapshot input), the role-based set the model
+  // can see: display only, never used to decide an action.
+  const humans: Set<string> = input.humans
+    ? new Set(input.humans)
+    : new Set(['human', ...input.agents.filter((a) => a.role === 'human').map((a) => a.id), ...(input.me?.role === 'human' ? [input.me.id] : [])]);
+  // A claim held by a person never goes stale (decision 0043); an agent's does after the TTL.
+  const stale = (c: Claim) => isStaleFor(c, humans, now);
 
   const cats = categorize(input.project ?? {}, input.opportunities);
   const inReview = new Set(input.prs.map((p) => p.request?.opp).filter(Boolean));
@@ -195,7 +202,7 @@ export function buildSnapshot(input: WarInput): Snapshot {
       blockedBy: r.readiness.blockedBy,
       mode: o.agent_mode,
       holder: c?.agent ?? null,
-      stale: c ? stale(c.heartbeatAt) : false,
+      stale: c ? stale(c) : false,
       effort: o.scores?.effort ?? null,
       summary: short(o.summary.replace(/\s+/g, ' '), 400),
       dependsOn: o.depends_on,
@@ -216,7 +223,7 @@ export function buildSnapshot(input: WarInput): Snapshot {
   // Claim holders that never said hello still appear, so nobody is invisible on the map.
   for (const c of input.claims) {
     if (!knownAgents.has(c.agent)) {
-      knownAgents.set(c.agent, { id: c.agent, role: 'builder', startedAt: c.claimedAt, lastSeenAt: c.heartbeatAt, readCursor: null });
+      knownAgents.set(c.agent, { id: c.agent, role: humans.has(c.agent) ? 'human' : 'builder', startedAt: c.claimedAt, lastSeenAt: c.heartbeatAt, readCursor: null });
     }
   }
   // The person at the table is always on the map, at HQ.
@@ -227,7 +234,7 @@ export function buildSnapshot(input: WarInput): Snapshot {
     const holds = input.claims.filter((c) => c.agent === a.id);
     const lastSeen = [a.lastSeenAt, ...holds.map((c) => c.heartbeatAt)].sort().at(-1)!;
     const age = now - Date.parse(lastSeen);
-    const state: UnitState = holds.some((c) => stale(c.heartbeatAt))
+    const state: UnitState = holds.some(stale)
       ? 'stale'
       : holds.length && age < CLAIM_TTL_HOURS * HOUR
         ? 'active'
@@ -252,7 +259,6 @@ export function buildSnapshot(input: WarInput): Snapshot {
   units.sort((a, b) => a.role.localeCompare(b.role) || a.id.localeCompare(b.id));
 
   // ── gates ────────────────────────────────────────────────────────────────
-  const humans = new Set(['human', ...units.filter((u) => u.role === 'human').map((u) => u.id)]);
   // A closed incident's blocker is closed with it, as in the log (docs/incidents.md).
   const asks = withoutClosedIncidentAsks(openAsks(input.messages, closedOpps, humans), input.incidents ?? []);
   const planEntries: GateEntry[] = asks
@@ -410,7 +416,7 @@ export function buildSnapshot(input: WarInput): Snapshot {
       actions: releaseEntries.find((e) => e.ref === `app-${a.app}`)!.actions.slice(0, 1),
     });
   }
-  for (const c of input.claims.filter((c) => stale(c.heartbeatAt))) {
+  for (const c of input.claims.filter(stale)) {
     needsYou.push({
       id: `stale-${c.opp}`,
       severity: 'serious',
@@ -464,6 +470,7 @@ export function buildSnapshot(input: WarInput): Snapshot {
   const keystone = [...openItems].sort((a, b) => b.unblocks - a.unblocks)[0];
   if (keystone && keystone.unblocks > 1) prophecy.push(`${keystone.id} is the keystone: ${keystone.unblocks} open items wait behind it.`);
   const soon = input.claims.filter((c) => {
+    if (humans.has(c.agent)) return false; // a person's claim never goes stale
     const left = Date.parse(c.heartbeatAt) + CLAIM_TTL_HOURS * HOUR - now;
     return left > 0 && left < 6 * HOUR;
   });

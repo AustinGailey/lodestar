@@ -13,6 +13,7 @@ import YAML from 'yaml';
 import { z } from 'zod';
 import { git } from '../git.ts';
 import { PROJECT_ID } from './ids.ts';
+import { pathText } from '../untrusted.ts';
 
 export const INDEX_ENV = 'LODESTAR_INDEX';
 export const DEFAULT_INDEX_FILE = join('.lodestar', 'index.yaml');
@@ -147,7 +148,7 @@ export function loadIndex(opts: IndexOptions = {}): IndexLookup {
   const parsed = PortfolioIndex.safeParse(raw);
   if (!parsed.success) {
     // Paths and this module's own reasons only: a schema message never repeats a value.
-    const issues = parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.code === 'custom' ? i.message : issueText(i.code)}`);
+    const issues = parsed.error.issues.map((i) => `${pathText(i.path)}: ${i.code === 'custom' ? i.message : issueText(i.code)}`);
     return error(`is not valid: ${[...new Set(issues)].join('; ')}`);
   }
   return { kind: 'ok', index: parsed.data, location };

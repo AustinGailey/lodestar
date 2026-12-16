@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import YAML from 'yaml';
 import { CONFIG_FILE } from '../autonomy/policy.ts';
 import { day } from './schema.ts';
+import { pathText, quoted } from '../untrusted.ts';
 
 export interface MilestonesResult {
   /** The well-formed entries. Bad ones are left out and reported in `errors`. */
@@ -32,7 +33,7 @@ export function parseMilestones(raw: unknown): MilestonesResult {
     const text = value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString().slice(0, 10) : value;
     const parsed = day.safeParse(text);
     if (parsed.success) milestones[name] = parsed.data;
-    else errors.push(`${CONFIG_FILE}: milestones.${name}: ${typeof text === 'string' ? `"${text}" ${parsed.error.issues[0]!.message}` : 'must be a date like 2027-01-04'}`);
+    else errors.push(`${CONFIG_FILE}: ${pathText(['milestones', name])}: ${typeof text === 'string' ? `${quoted(text)} ${parsed.error.issues[0]!.message}` : 'must be a date like 2027-01-04'}`);
   }
   return { milestones, errors };
 }

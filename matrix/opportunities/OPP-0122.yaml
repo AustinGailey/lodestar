@@ -1,0 +1,44 @@
+id: OPP-0122
+title: reliability fault subtests stop flaking
+type: build
+pillar: security-stability
+status: done
+summary: The reliability fault subtests (test_samples, one subtest per named fault) still turned a journey
+  red now and then after OPP-0054, and a rerun passed. Find the remaining race and fix its cause, without
+  skipping a test, loosening an assert or adding a retry or a sleep.
+source:
+  - quick:builder-e5a6
+  - OPP-0054
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - The cause of the remaining flake is named in the PR, with the evidence that shows it
+  - The fault subtest loop under parallel load fails before the fix and not after; the PR gives the command and both rates
+  - A regression test proves the fixed behaviour; no test is skipped, loosened or wrapped in a retry or sleep
+actuals:
+  effort: 2
+  completed_at: 2026-12-16
+  pr: https://github.com/AustinGailey/lodestar/pull/57
+  notes: The remaining flake was a port race in staging.instance, not a timing budget. free_port() let the port go
+    before the child bound it, and Linux bind(0) hands a just-freed port to another process often (34 of 5,764
+    requests from 6 parallel processes got a port another process had been given in the last 0.3 s). When another
+    lodestar run took the port first, our child failed to bind, but the readiness probe got its 200 from the other
+    run's server, so the check drove a server started with a different fault. Fixed by keeping the port bound
+    (SO_REUSEADDR, never listening) until the child answers, on Linux; the probe also ignores an answer if the child
+    has died and a garbled reply. In this repo's CI history the reliability job has 156 successes and no failures,
+    so no post-OPP-0054 CI failure log was available; the race was reproduced locally under parallel load.
