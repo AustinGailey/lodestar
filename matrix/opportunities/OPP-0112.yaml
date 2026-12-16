@@ -2,7 +2,7 @@ id: OPP-0112
 title: The bare id human counts as a human only when its presence record says so
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: humansOf treats the default id human as a registered human whenever no
   presence record claims that id, so an identity named human that never
   registered passes every human check (claim takeover, Observatory commands, the
@@ -38,7 +38,14 @@ rationale:
     docs/decisions/0048-unknown-role-narrow-refusal.md, src/init."
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "`humansOf` counts the bare id `human` as a human only when a presence
+    record registers it with the human role"
+  - a fresh repo's first human registers with `lodestar hello --role human`
+    (`--id human` for the bare id), and `requireHuman` refusals name
+    `lodestar hello --role human --id <id>`
+  - "`humansOf`, `isHumanActor` and the human-only writers are tested with the
+    bare id unregistered and registered"
 scores:
   value: 4
   time_criticality: 2
@@ -46,3 +53,14 @@ scores:
   feasibility: 6
   effort: 3
   toil_hours_per_week: 0
+actuals:
+  effort: 1
+  completed_at: '2026-12-16'
+  pr: https://github.com/AustinGailey/lodestar/pull/51
+  notes: "Delivered by PR 51 (OPP-0123, decision 0061); this PR records it.
+    humansOf (src/bus/agents.ts) is exactly the ids registered with the human
+    role, so the bare id human needs a presence record like any other;
+    isHumanActor reads that set, and requireHuman refuses unregistered ids in
+    every human-only write with the hello command to register. Tested in
+    test/bare-human.test.ts. Role-only passes that do not read humansOf are
+    the follow-up OPP-0129."
