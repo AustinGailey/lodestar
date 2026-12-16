@@ -30,6 +30,8 @@ channels/<channel>/<ts>-<agent>-<rand>.json   one reading of a public channel by
 signals/<name>/<ts>-<agent>-<period>-<nnnn>.json   one product count for a period, by `signal record` (docs/signals.md)
 autonomy/<ts>-<agent>-<rand>.json  automation level set by a human; the newest wins (docs/autonomy.md)
 dispatch/<OPP-id>.json     a session slot reserved by `lodestar dispatch`, and its failed starts (docs/dispatch.md)
+issued/pr-<n>/<reviewer-id>.json   a reviewer identity `lodestar dispatch` issued for a PR: who issued it, for which request
+issued/plan-<OPP-id>/<request-id>/<reviewer-id>.json   the same for a plan request (docs/dispatch.md, decision 0067)
 spend/<ts>-<agent>-<rand>.json     what a run cost, as the session reported it (docs/autonomy.md)
 spend-control/<ts>-<human>-<rand>.json   a human's cap or pause-lift decision; records from anyone else are ignored
 ```
@@ -100,6 +102,12 @@ locally before merging (authoritative). The `review-gate` workflow mirrors it as
 commit status, refreshed by PR comments and a 15-minute schedule. Bus pushes can't trigger
 workflows.
 
+Who counts as "an agent other than its author" is a repo setting, `review.reviewers` in
+`lodestar.yaml`. With `any`, the default, it is any other identity, and an author may launch the
+reviewer itself. With `issued` it is only a reviewer that `lodestar dispatch` started under an
+identity a human listed, plus any human ([Dispatch: reviewers](dispatch.md#reviewers)).
+`npx lodestar autonomy` prints the mode a repo is in.
+
 Inbox "unread" is tracked by bus commit, not timestamp: `inbox --mark-read` records the bus commit
 you read at, and any message file added after it is unread, regardless of the sender's clock.
 
@@ -165,8 +173,7 @@ opens a gate. So these cases stay closed:
   level, the spend cap, the heading, plan approvals, orders and the publish and legal checks; who
   is a reviewer decides the plan check where it is `auto`. A skipped presence record that still
   shows its `id` and a known `role` keeps both, so nothing changes. One that does not could be a
-  human whose settings would stop counting, a reviewer whose "Not yet" would vanish, or another
-  role registered under the id `human`. A question about an id such a record may be about (its
+  human whose settings would stop counting or a reviewer whose "Not yet" would vanish. A question about an id such a record may be about (its
   `id`, its file name's id, and `human` for `agents/human.json`) refuses with `cannot tell who is a
   human or a reviewer` and the file's path until it is repaired or removed; so does every reader
   that needs the whole list, and every role question while a presence file does not parse or names

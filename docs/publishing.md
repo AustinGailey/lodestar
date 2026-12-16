@@ -115,10 +115,11 @@ so **the lock never expires** and no run sends that post again, however old the 
 minutes the wording changes, and nothing else:
 
 ```
-blocked   <id> to <channel>: held: a run by <agent> took this post at <time> and recorded no result. Check the channel, then record it with `lodestar posts published <id>`, or reject it and queue it again
+blocked   <id> to <channel>: held: a run by "<agent>" took this post at <time> and recorded no result. Check the channel, then record it with `lodestar posts published <id>`, or reject it and queue it again
 ```
 
-`posts due` and `posts list` show the same on the post's line. Two more places point at it
+The holder is quoted, so a name an agent wrote cannot read as part of the sentence. `posts due`
+and `posts list` show the same note on a line of its own (`HELD: ...`) under the post's line. Two more places point at it
 ([decision 0045](decisions/0045-held-post-signals.md)); both only report, and neither frees the
 lock, writes to the post or sends anything:
 
@@ -160,8 +161,9 @@ for example when a failure could not be recorded because the bus was away.
 
 A human can stand in for the legal reviewer or the approver. An agent can hold only one of the
 three roles for a given post. "A human" means an identity registered on the bus with the human
-role (`lodestar hello --role human`), or the bare id `human`: declaring the role for one command
-under an agent's id does not count, for a legal pass, an approval or a rejection. Bus identities
+role (`lodestar hello --role human`). Declaring the role for one command, under an agent's id or
+under the bare id `human` that nothing registered, does not count
+([decision 0061](decisions/0061-a-bare-human-id-is-not-a-registered-human.md)), for a legal pass, an approval or a rejection. Bus identities
 are declared, not authenticated ([decision 0002](decisions/0002-review-gate.md)), so this guards
 against mistakes and borrowed roles, not against an agent that registers a false identity.
 

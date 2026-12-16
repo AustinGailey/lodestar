@@ -14,7 +14,11 @@ passes six checks, and the automation level says who passes each one.
 
 Each check is in one of three modes:
 
-- **human**: a human identity must act.
+- **human**: a human identity must act. A "human identity" here and below is an id registered on
+  the bus with the human role (`lodestar hello --role human --id <id>`). Declaring the role is not
+  enough, and the bare id `human` gets no pass of its own: it stays a message address (`--to human`
+  reaches every human), but it decides nothing until something registers it as a human
+  ([decision 0061](decisions/0061-a-bare-human-id-is-not-a-registered-human.md)).
 - **hold**: an agent may act once a hold window (default 4 hours) has passed with no human
   objection. Only `plan`, `merge` and `publish` can be on hold.
 - **auto**: an agent may act as soon as the evidence is there. For `select`, the heading selects.
@@ -37,6 +41,14 @@ guided with `select: auto` to keep plan approval while the backlog feeds itself.
 - **The review gate.** A PR merges only when a different agent approved its current head
   (decision 0002). Automation decides whether a *human* is needed on top of that, never whether
   the review is.
+- **Who counts as that different agent is a repo setting, not part of the level.**
+  `review.reviewers` in `lodestar.yaml` is `any` (the default) or `issued`: only reviewers that
+  `lodestar dispatch` started under an identity a human listed ([dispatch.md](dispatch.md#reviewers)).
+  No level and no bus override changes it, and `lodestar autonomy` prints it. `issued` only
+  narrows which agent approvals count; a human's approval, decision and veto count as ever.
+  Loosening it is a human's decision, like the spend cap: **a reviewer does not approve an agent's
+  PR that sets `review.reviewers` back to `any`, adds to `dispatch.issuers` or raises
+  `dispatch.max_reviewers` unless the PR quotes the human's decision and says where it was made.**
 - **A human veto wins.** A human `request-changes` on the current head blocks a merge, and a
   human "Not yet" decision stops a plan, whatever the level.
 - **The release gate's journeys.** `release: auto` lets an agent run the release; the gate still
@@ -98,7 +110,8 @@ npx lodestar autonomy set full --check merge=hold,publish=hold --hold-hours merg
 ```
 
 `set` records an override on the bus (`autonomy/` records). The newest one written by a human
-identity wins over the file until the next one. Records from any other identity are ignored.
+identity wins over the file until the next one. Records from any other identity are ignored, and
+`set` refuses to write one from an identity that is not registered as a human.
 
 The same can be done in the [Observatory](observatory.md): the [Course panel](course-panel.md)
 sets the level, the per-check modes and the hold windows, and writes the same records.
@@ -204,7 +217,8 @@ npx lodestar spend cap --clear       # human only: back to lodestar.yaml's cap
 ```
 
 These write spend-control records (`spend-control/`), and only records from a human identity count,
-the same rule as the heading and the automation level. No agent command raises the cap, removes it
+the same rule as the heading and the automation level; `spend cap`, `spend resume` and
+`heading set|clear` refuse an identity that is not registered as a human. No agent command raises the cap, removes it
 or lifts the pause. The other way to change the cap is the `spend:` key itself, in a PR, and that
 is a human's decision too: **a reviewer does not approve an agent's PR that raises or removes the
 cap unless the PR quotes the human's decision and says where it was made.**
@@ -237,6 +251,8 @@ npx lodestar autonomy check publish --post ID    # may I approve this queued pos
 
 Under `plan: auto`, post the plan as a `decision-request` to `reviewer,human`. A reviewer-role
 agent (never the requester) answers with a `decision` whose body starts "Approved" to pass it.
+Where `review.reviewers` is `issued`, that reviewer must be one the dispatcher issued for this plan
+request ([dispatch.md](dispatch.md#reviewers)); a human's decision still settles it.
 Under `plan: hold`, the plan passes once the window goes by with no human decision. A human's
 newest decision always settles a plan, at any level: it approves only if it starts with the word
 "Approved" (alone, or followed by a space, `.`, `,`, `:` or `!`), and anything else ("Not yet",

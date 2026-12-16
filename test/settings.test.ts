@@ -6,7 +6,7 @@ import { hello, identityOf, type Agent } from '../src/bus/agents.ts';
 import { fetchBus, transact } from '../src/bus/bus.ts';
 import { serve } from '../src/warroom/server.ts';
 import { parseHeading, previewHeading, readSettings, readSettingsLive, saveAutonomy, saveHeading, type HeadingPreview, type SaveResult, type SettingsView } from '../src/warroom/settings.ts';
-import { makeRemote, OPP_YAML } from './helpers.ts';
+import { makeRemote, OPP_YAML, registerHuman } from './helpers.ts';
 import { headingUnknownLine, readSteering, steerSetup, type Steering } from '../src/autonomy/steer.ts';
 import type { Fetcher } from '../src/autonomy/verified.ts';
 
@@ -16,6 +16,8 @@ const builder: Agent = { id: 'builder-a', role: 'builder' };
 /** A clone whose matrix has one selected item (OPP-0001) and three scored ones in different pillars. */
 function repoWithItems(): string {
   const { clones: [repo] } = makeRemote(1);
+  // The page's identity is the default id "human": a human only once registered (decision 0061).
+  registerHuman(repo!);
   const item = (id: string, over: Record<string, string>) =>
     Object.entries({ id, status: 'scored', ...over }).reduce((y, [k, v]) => y.replace(new RegExp(`^${k}: .*$`, 'm'), `${k}: ${v}`), OPP_YAML);
   writeFileSync(join(repo!, 'matrix', 'opportunities', 'OPP-0002.yaml'), item('OPP-0002', { title: 'Governance item', pillar: 'governance' }));

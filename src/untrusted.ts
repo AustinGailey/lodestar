@@ -106,3 +106,13 @@ export function safeLine(line: string, max = 1000): string {
   const body = chars.map((ch) => (hidden(ch.codePointAt(0)!) ? escapeChar(ch) : ch)).join('');
   return cut === null ? body : `${body} ... (cut, ${cut} characters)`;
 }
+
+/**
+ * A YAML parse error as error-line text: its first line only (the rest quotes the file), shown
+ * through `safeLine` and bounded. The first line can still hold the file's own text, such as an
+ * unresolved alias name.
+ */
+export const yamlErrorText = (e: unknown): string => safeLine(String(e instanceof Error ? e.message : e).split('\n')[0]!, 200);
+
+/** Loader error lines, each through `safeLine`, for a message that lists them indented one per line. */
+export const errorLines = (errors: readonly string[]): string => errors.map((e) => safeLine(e)).join('\n  ');

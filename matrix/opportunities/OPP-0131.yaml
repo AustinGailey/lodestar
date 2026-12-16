@@ -2,7 +2,7 @@ id: OPP-0131
 title: release --force of a malformed claim needs a human
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: From OPP-0104 (decision 0052). release --force of a malformed claim
   (src/bus/claims.ts release, the MalformedRecord path) removes it for any
   agent, though its holder cannot be read and may be a person. Decision 0047
@@ -14,3 +14,32 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 4
+  feasibility: 8
+  effort: 2
+  toil_hours_per_week: 0
+rationale:
+  value: "Closes the last way an agent drops a claim that may be a person's:
+    decision 0052 left the malformed path open on purpose and named it as the
+    follow-up. Confidence high. Evidence:
+    docs/decisions/0052-release-force-of-a-persons-claim-needs-a-human.md,
+    src/bus/claims.ts."
+  time_criticality: "Follows OPP-0104, which has merged; a malformed claim is rare
+    and nothing waits on this. Confidence high. Evidence: OPP-0104."
+  risk_reduction: "An unreadable holder may be a person, and today any agent can
+    delete the claim and then take the item; assign and recall already refuse
+    this. Confidence medium. Evidence: src/bus/claims.ts,
+    docs/decisions/0047-malformed-single-records.md."
+  feasibility: "claimForTakeover already holds the registered-human check for a
+    malformed claim; release can use it. Decision 0047 says --force keeps its
+    meaning, so the plan must amend it, and an agent then waits on a human for a
+    broken file. Confidence high. Evidence: src/bus/claims.ts,
+    docs/decisions/0047-malformed-single-records.md,
+    test/malformed-single.test.ts."
+  effort: "One branch in release, a refusal that says who can clear it, a note
+    amending 0047 and 0052, and the existing malformed-single test turned around
+    plus a human-passes case. Confidence medium. Evidence: src/bus/claims.ts,
+    test/malformed-single.test.ts, OPP-0104."

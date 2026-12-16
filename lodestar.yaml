@@ -11,6 +11,8 @@ autonomy:
 # Dispatch (docs/dispatch.md) is off: with max_agents at 0 `lodestar dispatch` launches nothing.
 # Turning it on is the human's call: a limit above 0 here, and a launch command on the machine
 # that runs dispatch.
+# It issues no reviewers either (no `issuers`, `max_reviewers` unset), and there is no `review:` key, so
+# reviewers are `any`: a review from any agent other than the author counts, as before.
 dispatch:
   max_agents: 0
 

@@ -16,7 +16,7 @@ import { randomBytes } from 'node:crypto';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { BusConflict, transact, type BusView } from '../bus/bus.ts';
-import { identityOf, RoleUnknown, type Agent } from '../bus/agents.ts';
+import { identityOf, requireHuman, RoleUnknown, type Agent } from '../bus/agents.ts';
 import { stampOf } from '../bus/events.ts';
 import type { Message } from '../bus/messages.ts';
 
@@ -174,7 +174,10 @@ export function setLevel(repo: string, agent: Agent, s: Settings): Override {
   const at = new Date().toISOString();
   const record: Override = { ...parsed, by: agent.id, at };
   const path = `${overrideDir}/${stampOf(at)}-${agent.id}-${randomBytes(2).toString('hex')}.json`;
-  transact(repo, `autonomy: ${parsed.level} by ${agent.id}`, identityOf(agent), () => [{ path, content: JSON.stringify(record, null, 2) + '\n' }]);
+  transact(repo, `autonomy: ${parsed.level} by ${agent.id}`, identityOf(agent), (view) => {
+    requireHuman(view, agent, 'change the automation level');
+    return [{ path, content: JSON.stringify(record, null, 2) + '\n' }];
+  });
   return record;
 }
 

@@ -1,0 +1,45 @@
+id: OPP-0138
+title: posts run blocked reasons show record text uncleaned
+type: build
+pillar: golden-path
+status: scored
+summary: "Found while fixing OPP-0124: the reasons `posts run` gives for a
+  blocked post echo record-written text with only `oneLine` cleaning, so
+  backticks survive. `legalCleared` prints `legal.by` and `legal.note`,
+  `sendVerdict` prints `scheduledFor` and `decidedBy`, and `approveVerdict`
+  prints the channel (src/publish/rules.ts). None of these lines gives a command
+  today, so no fake command sits next to a real one, but a record can still show
+  a code span that looks like one. Also, `posts list` prints a post's body as
+  is, so a body line can look like the held note under it."
+source:
+  - OPP-0124
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "Every record-written field in a `posts run` blocked or failed reason goes
+    through `recordText` (or is quoted data), with a test per reason."
+  - "Decide (and record) whether `posts list` marks the body so a body line
+    cannot pass for a held note."
+scores:
+  value: 3
+  time_criticality: 1
+  risk_reduction: 3
+  feasibility: 8
+  effort: 2
+  toil_hours_per_week: 0
+rationale:
+  value: "Keeps a record-written field from showing a code span in the reasons a
+    human reads before acting on a post; no line offers a command today.
+    Confidence medium. Evidence: src/publish/rules.ts, OPP-0124."
+  time_criticality: "Found while fixing OPP-0124, which has merged; nothing waits
+    on it. Confidence high. Evidence: OPP-0124."
+  risk_reduction: "legalCleared, sendVerdict and approveVerdict echo legal.by,
+    legal.note, scheduledFor, decidedBy and channel with backticks kept; posts
+    list prints a body that can mimic the held note. Confidence medium.
+    Evidence: src/publish/rules.ts, src/cli.ts."
+  feasibility: "recordText already exists and lockView and the held note use it;
+    the posts list marking is a small design call the plan records. Confidence
+    high. Evidence: src/bus/posts.ts, src/publish/rules.ts."
+  effort: "About six interpolations in three verdict functions, one test per
+    reason, and a decision on how posts list marks a body. Confidence medium.
+    Evidence: src/publish/rules.ts, src/cli.ts, OPP-0124."
