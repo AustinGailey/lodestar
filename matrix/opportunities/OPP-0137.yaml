@@ -2,7 +2,7 @@ id: OPP-0137
 title: "Verified mode: evidence that works with GitHub App and Actions tokens"
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: "openEvidence (src/autonomy/verified.ts) calls GET /user to learn the
   token's own login and spot shared credentials. GitHub App installation tokens,
   including the Actions GITHUB_TOKEN, cannot call GET /user, so the read fails,
@@ -18,7 +18,35 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance:
-  - "With a GitHub App installation token (including the Actions GITHUB_TOKEN), verified evidence and steering read GitHub without calling GET /user, and such a token is never treated as a listed login"
-  - "A user token is still checked with GET /user, and a listed login still makes the evidence shared"
-  - "The docs' advice on agent credentials matches what works, and the 'Off, nothing changes' line says a git fetch of main still runs"
+  - "With a GitHub App installation token (including the Actions GITHUB_TOKEN),
+    verified evidence and steering read GitHub without calling GET /user, and
+    such a token is never treated as a listed login"
+  - "A user token is still checked with GET /user, and a listed login still
+    makes the evidence shared"
+  - "The docs' advice on agent credentials matches what works, and the 'Off,
+    nothing changes' line says a git fetch of main still runs"
   - "Tested with fixtures only"
+scores:
+  value: 5
+  time_criticality: 3
+  risk_reduction: 3
+  feasibility: 8
+  effort: 2
+rationale:
+  value: "The docs advise an App token for agents, yet openEvidence calls GET
+    /user, which installation tokens cannot call, so following the advice pauses
+    pickup for good and keeps every hold window shut. Confidence high. Evidence:
+    src/autonomy/verified.ts, docs/autonomy.md."
+  time_criticality: "Blocks the first project that turns verified mode on in
+    GitHub Actions; off in this repo today. Confidence medium. Evidence:
+    lodestar.yaml, docs/autonomy.md."
+  risk_reduction: "Fixes a fail-closed outage, not a hole; the App identity cannot
+    be a listed login since Login rejects bot names. Confidence medium.
+    Evidence: src/autonomy/verified.ts."
+  feasibility: "One function decides the token's identity (openEvidence) and
+    everything reads through a Fetcher, so an App-token branch (GET
+    /installation/repositories) is testable with fixtures; plus two doc lines.
+    Confidence high. Evidence: src/autonomy/verified.ts, docs/autonomy.md."
+  effort: "One branch in openEvidence, fixture tests for user and App tokens, two
+    doc edits. Confidence high. Evidence: src/autonomy/verified.ts,
+    docs/autonomy.md."

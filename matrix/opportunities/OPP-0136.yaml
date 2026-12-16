@@ -2,7 +2,7 @@ id: OPP-0136
 title: "Verified mode: pin the GitHub repository in lodestar.yaml on main"
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: "Verified mode and steering by reply (decision 0050) read GitHub
   evidence from the repository githubSlug returns, and GITHUB_REPOSITORY wins
   over the origin remote. An env var pointing at another repository (a fork, a
@@ -17,7 +17,35 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance:
-  - "lodestar.yaml can name the GitHub repository (owner/name) under humans:, read from main like the rest of verified mode"
-  - "With verified mode on and a pinned repository, every GitHub evidence read (plan, merge, steering) uses the pinned repository; a GITHUB_REPOSITORY or origin that names another one makes the check wait and say why"
-  - "With verified mode on and no pinned repository, `lodestar autonomy` warns; verified mode off stays unchanged"
+  - "lodestar.yaml can name the GitHub repository (owner/name) under humans:,
+    read from main like the rest of verified mode"
+  - "With verified mode on and a pinned repository, every GitHub evidence read
+    (plan, merge, steering) uses the pinned repository; a GITHUB_REPOSITORY or
+    origin that names another one makes the check wait and say why"
+  - "With verified mode on and no pinned repository, `lodestar autonomy` warns;
+    verified mode off stays unchanged"
   - "Tested with fixtures only"
+scores:
+  value: 4
+  time_criticality: 3
+  risk_reduction: 6
+  feasibility: 8
+  effort: 3
+rationale:
+  value: "Every verified-mode read uses githubSlug, where GITHUB_REPOSITORY wins
+    over origin; a wrong env silently points the checks at another repository's
+    issue and reviews. Confidence high. Evidence: src/warroom/sources.ts,
+    src/cli.ts, src/dispatch/dispatch.ts."
+  time_criticality: "Matters as soon as verified mode runs in CI or on a fork
+    runner; off here today. Confidence medium. Evidence: lodestar.yaml."
+  risk_reduction: "A misdirected read misses a real pickup pause, post hold or
+    merge objection, or reads one from a repository its owner controls; pinning
+    fails closed instead. Confidence high. Evidence: src/warroom/sources.ts,
+    src/autonomy/verified.ts."
+  feasibility: "HumansSettings is a strict zod object read from main by
+    effectiveVerified, so a repository field joins it; openEvidence already
+    takes slug, so comparing env and pin there covers plan, merge and steering.
+    Confidence high. Evidence: src/autonomy/verified.ts, src/autonomy/steer.ts."
+  effort: "Schema field, comparison in openEvidence, a warning in lodestar
+    autonomy, docs and fixture tests. Confidence high. Evidence:
+    src/autonomy/verified.ts, src/cli.ts."
