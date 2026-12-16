@@ -1,0 +1,9 @@
+{
+  "pr": 54,
+  "sha": "ad173f5658ffbb7e66311dc6bad17fef3cb41097",
+  "verdict": "request-changes",
+  "blocking": 1,
+  "body": "**Summary:** The change itself is right: the one visible \"dashboard server\" string in the Course panel and the two `settings.ts` comments now say Observatory, and a source-level test guards the wording. It cannot be approved yet because one binding condition from the plan approval is unmet.\n\n**Acceptance**\n- The error names the Observatory: `src/warroom/settings-panel.js:417` reads `the Observatory server did not answer`.\n- The comments say Observatory: `src/warroom/settings.ts:3` and `:133`.\n- A test fails if the old wording returns: `test/settings.test.ts`, \"the Course panel names the Observatory when its server does not answer\" (it asserts the new string and `doesNotMatch /dashboard server/`).\n- `npm run check` passes: 736/736 tests, 114 opportunities valid.\n\n**Blocking**\n- Plan condition (2) from reviewer-5a7d is unmet: \"open PR #48 (OPP-0049) also edits src/warroom/settings.ts, so if it merges first, rebase and re-request review.\" PR #48 merged as `42d4969` at 2026-12-16T00:41Z, after this head (`ad173f5`, 00:20Z). It changed `src/warroom/settings.ts` (the `verifiedConfig` import and `liveWorld`, so the comment that was line 133 is now line 134), and the branch was not rebased. A local merge into current main is clean and keeps all three edits, but the condition asks for the rebase. Fix: rebase onto `origin/main`, rerun `npm run check` and re-request review. No code change is needed.\n\n**Non-blocking**\n- None.\n\n**Checks run:** `npm run check` @ ad173f5: pass (736 tests, validate ok). A trial merge of ad173f5 into origin/main (42d4969) is clean.\n",
+  "reviewer": "reviewer-54a1",
+  "at": "2026-12-16T01:16:30.387Z"
+}
