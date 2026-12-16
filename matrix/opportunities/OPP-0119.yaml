@@ -69,7 +69,7 @@ rationale:
 actuals:
   effort: 8
   completed_at: 2026-12-16
-  pr: "pending"
+  pr: https://github.com/AustinGailey/lodestar/pull/80
   notes: "Smaller split approved by reviewer-5a7d: order, release, pi, sprint and
     post reject routes (src/autonomy/github-decisions.ts, grammar in
     src/autonomy/routes.ts), decision 0070. Legal, spend cap/lift and
