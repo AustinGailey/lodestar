@@ -9,7 +9,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
-import type { AgentRecord } from '../src/bus/agents.ts';
+import { RoleSet, type AgentRecord } from '../src/bus/agents.ts';
 import type { Claim } from '../src/bus/claims.ts';
 import { fitLayout, layoutGraph, MAP_FIT, NODE_H, NODE_W, NODE_WIDTHS, type Layout } from '../src/dashboard/layout.ts';
 import { agentLabels, buildDashboard, coarseAge, type DashboardInputs } from '../src/dashboard/model.ts';
@@ -73,7 +73,10 @@ const ITEMS: Opp[] = [
   opp('OPP-0007'),
   opp('OPP-0008', { status: 'rejected' }),
 ];
+/** No human identities: every claim in these fixtures is an agent's. */
+const NOBODY: ReadonlySet<string> = new Set<string>();
 const BUS = {
+  humans: NOBODY,
   claims: [claim('OPP-0003', 'builder-a1'), claim('OPP-0004', 'builder-b2', 30), claim('OPP-0001', 'builder-a1')],
   agents: [agent('builder-a1', 'builder'), agent('builder-b2', 'builder', 30), agent('reviewer-c3', 'reviewer', 2)],
 };
@@ -143,7 +146,7 @@ test('dashboard: with the bus not read the page still renders and says so; with 
   assert.ok(!noSprint.includes('burndown-title') && noSprint.includes('no sprint to show') && !noSprint.includes('<div class="two">'));
   assert.ok(noSprint.includes('<section class="card solo" id="velocity"') && noSprint.indexOf('id="velocity"') < noSprint.indexOf('id="burndown"'));
   assert.ok(noSprint.includes('<a href="#burndown">'), 'the nav link still lands somewhere');
-  const empty = page({ opps: [], bus: { claims: [], agents: [] }, sprint: { note: 'none' } });
+  const empty = page({ opps: [], bus: { humans: NOBODY, claims: [], agents: [] }, sprint: { note: 'none' } });
   assert.ok(empty.includes('No open items.') && empty.includes('No agent has registered on the bus.'));
   // 90 items in one chain and a wide fan: it renders, and every row is there.
   const many = Array.from({ length: 90 }, (_, i) => opp(`OPP-${String(i + 1).padStart(4, '0')}`, { depends_on: i % 3 === 0 && i > 0 ? [`OPP-${String(i).padStart(4, '0')}`] : [] }));
@@ -174,7 +177,7 @@ test('dashboard: hostile titles, agent ids and goals appear only cleaned and esc
   const hostileSprint = Sprint.parse({ id: 'SPRINT-01', status: 'draft', start: '2026-12-08', end: '2026-12-10', goal: '<svg onload=alert(4)>', items: ['OPP-0001'] });
   const out = page({
     opps,
-    bus: { claims: [claim('OPP-0001', '<i>x</i>"onmouseover="y'), claim('OPP-0002', 'builder-ok')], agents: [agent('<i>x</i>"onmouseover="y', 'builder'), agent('builder-ok', 'builder')] },
+    bus: { humans: NOBODY, claims: [claim('OPP-0001', '<i>x</i>"onmouseover="y'), claim('OPP-0002', 'builder-ok')], agents: [agent('<i>x</i>"onmouseover="y', 'builder'), agent('builder-ok', 'builder')] },
     sprint: { sprint: hostileSprint, burndown: buildBurndown(hostileSprint, { commit: 'a'.repeat(40), shallow: false, items: [{ id: 'OPP-0001', points: 3, doneOn: null }] }, DAY) },
   });
   const b = body(out);
@@ -212,7 +215,7 @@ test('dashboard text: clean() and esc() are the one path, and ids in id= and anc
 test('dashboard: a human is shown as "human", an id with an @ by its role, any other id as it is', () => {
   assert.deepEqual([...agentLabels([agent('zoe', 'human'), agent('adam', 'human'), agent('pat@example.invalid', 'reviewer'), agent('builder-a1', 'builder')], ['lone@example.invalid', 'builder-zz'])], [['adam', 'human 1'], ['zoe', 'human 2'], ['pat@example.invalid', 'reviewer'], ['builder-a1', 'builder-a1'], ['lone@example.invalid', 'agent'], ['builder-zz', 'builder-zz']]);
   assert.equal(agentLabels([agent('zoe', 'human')]).get('zoe'), 'human');
-  const out = page({ bus: { claims: [claim('OPP-0003', 'zoe'), claim('OPP-0006', 'pat@example.invalid')], agents: [agent('zoe', 'human'), agent('pat@example.invalid', 'builder')] } });
+  const out = page({ bus: { humans: NOBODY, claims: [claim('OPP-0003', 'zoe'), claim('OPP-0006', 'pat@example.invalid')], agents: [agent('zoe', 'human'), agent('pat@example.invalid', 'builder')] } });
   assert.ok(!out.includes('zoe') && !out.includes('pat@') && !out.includes('example.invalid') && !body(out).includes('@'));
   assert.ok(out.includes('<span class="agent">human</span>') && out.includes('<span class="agent">builder</span>'));
 });
@@ -220,6 +223,7 @@ test('dashboard: a human is shown as "human", an id with an @ by its role, any o
 test('dashboard: notes, decisions, summaries, sources, branches, commits, cursors and paths are not in the page', () => {
   const out = page({
     bus: {
+      humans: NOBODY,
       claims: [claim('OPP-0003', 'builder-a1', 1, { note: 'CLAIM-NOTE', humanDecision: 'HUMAN-DECISION' })],
       agents: [agent('builder-a1', 'builder', 1, { note: 'AGENT-NOTE' })],
     },
@@ -236,7 +240,7 @@ test('dashboard: with a private-names list, titles, goals, milestones and agent 
   const opps = [opp('OPP-0001', { title: 'Port zephy@ZWSP@rine billing', milestone: 'Zephyrine launch' }), opp('OPP-0002', { title: 'A public title', depends_on: ['OPP-0001'] })];
   opps[0]!.title = opps[0]!.title.replace('@ZWSP@', String.fromCharCode(0x200b));
   const s = Sprint.parse({ id: 'SPRINT-01', status: 'draft', start: '2026-12-08', end: '2026-12-10', goal: 'Win Zephyrine over', items: ['OPP-0001'] });
-  const over: Partial<DashboardInputs> = { opps, bus: { claims: [claim('OPP-0001', 'zephyrine-bot')], agents: [agent('zephyrine-bot', 'builder')] }, sprint: { sprint: s, burndown: buildBurndown(s, { commit: 'a'.repeat(40), shallow: false, items: [{ id: 'OPP-0001', points: 3, doneOn: null }] }, DAY) } };
+  const over: Partial<DashboardInputs> = { opps, bus: { humans: NOBODY, claims: [claim('OPP-0001', 'zephyrine-bot')], agents: [agent('zephyrine-bot', 'builder')] }, sprint: { sprint: s, burndown: buildBurndown(s, { commit: 'a'.repeat(40), shallow: false, items: [{ id: 'OPP-0001', points: 3, doneOn: null }] }, DAY) } };
   const masked = page({ ...over, privacy: matcher });
   assert.ok(!/zephy/i.test(masked), 'the name is gone, even when a zero-width character was hidden inside it');
   assert.ok(masked.includes('***') && masked.includes('A public title'));
@@ -268,6 +272,55 @@ test('dashboard: one `now` drives every age and state, ages are coarse, and the 
   // Minutes do not change the page.
   const earlier = NOW - 5 * 3600_000;
   assert.equal(page({}, earlier + 20 * 60_000), page({}, earlier));
+});
+
+test('dashboard: a person\'s quiet claim is never marked stale, an agent\'s still is (decision 0043)', () => {
+  const quiet = (humans: ReadonlySet<string> | 'unreadable', holder = 'zoe') => ({
+    humans,
+    claims: [claim('OPP-0004', holder, 48), claim('OPP-0003', 'builder-a1', 30)],
+    agents: [agent('zoe', 'human', 48), agent('builder-a1', 'builder', 30)],
+  });
+  const flags = (out: string) => count(out, /class="flag">stale</g);
+  const mapTag = (out: string, id: string) => new RegExp(`<text class="n-id" x="12" y="25">${id}</text>[\\s\\S]*?<g class="tag">[\\s\\S]*?>(stale|claimed)</text>`).exec(out)?.[1];
+
+  // A person (role human) holds OPP-0004, quiet for two days; an agent holds OPP-0003, quiet for 30 hours.
+  const model = buildDashboard(inputs({ bus: quiet(new Set(['zoe', 'human'])) }), NOW);
+  assert.equal(model.rows.find((r) => r.id === 'OPP-0004')!.holder!.stale, false, 'the row');
+  assert.equal(model.map.nodes.find((n) => n.id === 'OPP-0004')!.holder!.stale, false, 'the map node');
+  assert.deepEqual(model.agents.find((a) => a.role === 'human')!.holds, [{ id: 'OPP-0004', age: '2 days', stale: false }], 'the agents table');
+  assert.equal(model.rows.find((r) => r.id === 'OPP-0003')!.holder!.stale, true, 'an agent\'s quiet claim is still stale');
+  const out = renderDashboard(model);
+  assert.equal(flags(out), 3, 'only the agent\'s claim is flagged: its row, phone line and agents table');
+  assert.ok(out.includes('1 stale'), 'the Claimed tile counts the agent\'s claim only');
+  assert.equal(mapTag(out, 'OPP-0004'), 'claimed');
+  assert.equal(mapTag(out, 'OPP-0003'), 'stale');
+  assert.ok(out.includes('<g class="node p-security-stability s-scored claimed">'), 'the map node is not drawn stale');
+
+  // The bare id "human" counts as a person with no presence record at all (humansOf's rule).
+  const bare = buildDashboard(inputs({ bus: { humans: new Set(['human']), claims: [claim('OPP-0004', 'human', 48)], agents: [] } }), NOW);
+  assert.equal(bare.rows.find((r) => r.id === 'OPP-0004')!.holder!.stale, false);
+  assert.ok(renderDashboard(bare).includes('none stale'));
+
+  // Without the person among the humans, the same quiet claim is stale.
+  assert.equal(buildDashboard(inputs({ bus: quiet(NOBODY) }), NOW).rows.find((r) => r.id === 'OPP-0004')!.holder!.stale, true);
+});
+
+test('dashboard: a holder whose role cannot be read does not break the page and is not marked stale', () => {
+  // humansOf throws RoleUnknown for an id whose presence record has an unreadable role.
+  const unknown = RoleSet.of(['human'], new Map([['zoe', ['agents/zoe.json']]]));
+  assert.throws(() => unknown.has('zoe'));
+  const bus = { humans: unknown, claims: [claim('OPP-0004', 'zoe', 48), claim('OPP-0003', 'builder-a1', 30)], agents: [agent('builder-a1', 'builder', 30)] };
+  let model!: ReturnType<typeof buildDashboard>;
+  assert.doesNotThrow(() => (model = buildDashboard(inputs({ bus }), NOW)));
+  assert.equal(model.rows.find((r) => r.id === 'OPP-0004')!.holder!.stale, false, 'possibly a person: not stale');
+  assert.equal(model.map.nodes.find((n) => n.id === 'OPP-0004')!.holder!.stale, false, 'the map agrees');
+  assert.equal(model.rows.find((r) => r.id === 'OPP-0003')!.holder!.stale, true, 'a known agent is still stale');
+  const out = renderDashboard(model);
+  assert.ok(out.includes('<g class="node p-security-stability s-scored claimed">') && out.includes('<g class="node p-golden-path s-selected stale">'));
+  // No readable roles at all: no claim is marked stale, and the page still builds.
+  const unreadable = buildDashboard(inputs({ bus: { ...bus, humans: 'unreadable' } }), NOW);
+  assert.ok(unreadable.rows.every((r) => !r.holder?.stale) && unreadable.map.nodes.every((n) => !n.holder?.stale));
+  assert.ok(renderDashboard(unreadable).includes('none stale'));
 });
 
 // ── Phone and accessibility ────────────────────────────────────────────────────────────────────
@@ -323,7 +376,7 @@ test('dashboard: long values and long unbroken words wrap instead of widening th
   const who = 'builder-' + 'x'.repeat(60);
   const out = page({
     opps: [opp('OPP-0003', { title: `T-${token}`, milestone: `M-${token}` }), opp('OPP-0004', { depends_on: ['OPP-0003'] })],
-    bus: { claims: [claim('OPP-0003', who)], agents: [agent(who, 'builder')] },
+    bus: { humans: NOBODY, claims: [claim('OPP-0003', who)], agents: [agent(who, 'builder')] },
     sprint: { sprint: longSprint, burndown: buildBurndown(longSprint, { commit: 'a'.repeat(40), shallow: false, items: [{ id: 'OPP-0003', points: 3, doneOn: null }] }, DAY) },
   });
   assert.ok(new RegExp(`<p class="note">[^<]*Goal: Ship ${token} soon</p>`).test(out));
@@ -497,7 +550,7 @@ test('dashboard layout: arrows keep to the gutters, long ones get waypoints, cro
   assert.ok(out.includes('A → B: B depends on A') && out.includes('<g class="tag"><rect') && />claimed<\/text>/.test(out) && />stale<\/text>/.test(out));
   assert.ok(/\.node\.s-done>rect,\.node\.s-rejected>rect\{[^}]*fill:color-mix\(in srgb,var\(--fill\) \d+%,var\(--surface\)\)/.test(CSS) && !/\.node[^{]*\{[^}]*opacity/.test(CSS), 'finished boxes are muted, not see-through');
   // A claimed, blocked node still shows its status, its score and "blocked".
-  const claimed = page({ bus: { claims: [claim('OPP-0004', 'builder-a1')], agents: [agent('builder-a1', 'builder')] } });
+  const claimed = page({ bus: { humans: NOBODY, claims: [claim('OPP-0004', 'builder-a1')], agents: [agent('builder-a1', 'builder')] } });
   const node4 = /<g class="node p-security-stability s-scored claimed">[\s\S]*?<\/g><\/g>/.exec(claimed)![0];
   assert.ok(node4.includes('>scored</text>') && node4.includes('>WSJF 5.00</text>') && node4.includes('>blocked</text>') && node4.includes('>claimed</text>'));
 });

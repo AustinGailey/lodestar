@@ -2,7 +2,7 @@ id: OPP-0106
 title: "Matrix dashboard: a human's quiet claim is not marked stale"
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: From OPP-0090 (decision 0043). The static Matrix dashboard
   (src/dashboard/model.ts holderOf and its claims list) marks a human's quiet
   claim stale with isStale alone. Pass the human identities (humansOf) and use
@@ -11,7 +11,14 @@ source:
   - OPP-0090
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - The static Matrix dashboard never marks a claim held by a human identity
+    (humansOf) stale, in the table, map, phone list, agents table or Claimed
+    tile.
+  - An agent's quiet claim is still marked stale.
+  - An unreadable role does not break the page build (a holder whose role
+    cannot be read is not marked stale).
+  - docs/dashboard.md says so; `npm run check` passes.
 scores:
   value: 2
   time_criticality: 1
@@ -34,3 +41,11 @@ rationale:
     Confidence high. Evidence: src/dashboard/model.ts, src/bus/claims.ts."
   effort: "Two call sites and a test in test/dashboard.test.ts. Confidence high.
     Evidence: src/dashboard/model.ts, test/dashboard.test.ts."
+actuals:
+  effort: 1
+  completed_at: 2026-12-15
+  pr: PRNUM
+  notes: "DashboardInputs.bus carries humans (humansOf, or 'unreadable'); the
+    model wraps it in a check that never throws (an unknown-role holder counts
+    as possibly a person) and uses it for the row, map (buildGraph), phone list,
+    agents table and Claimed tile alike. Decision 0043 left to OPP-0105."
