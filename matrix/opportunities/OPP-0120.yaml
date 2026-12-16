@@ -70,7 +70,7 @@ rationale:
 actuals:
   effort: 8
   completed_at: 2026-12-15
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/79
   notes: "Staged scope per the plan approval (decision 0071): policy (autonomy:
     and humans:) from one fetched origin/main commit plus lodestar.yaml
     provenance (route A signature by a listed login via GraphQL, not signed by
