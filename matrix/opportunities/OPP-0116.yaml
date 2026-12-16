@@ -2,7 +2,7 @@ id: OPP-0116
 title: "RoleSet: no way around unknown roles, guarded by a lint check"
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: "The review of PR 44 reproduced ways to read a RoleSet that skip its
   unknown-role refusal: Set.prototype.has.call, structuredClone, the
   Set.prototype size getter through getOwnPropertyDescriptor, and
@@ -31,7 +31,17 @@ rationale:
     medium. Evidence: src/bus/agents.ts, package.json."
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "`RoleSet.unknown` returns a copy (each file list copied and frozen);
+    changing it does not change what the set refuses."
+  - "`npm run check` fails when src reads a role set through Set.prototype,
+    structuredClone, a Set.prototype property descriptor,
+    Object.keys/values/entries/assign/getOwnProperty* or object spread (for
+    values returned by a RoleSet function, directly or through a local name),
+    and names the file and line. A line ending `// roleset-guard: allowed:
+    <reason>` with a non-empty reason is skipped."
+  - "The guard's own fixtures prove each banned pattern is caught and ordinary
+    code passes; src passes today with no allow comments."
 scores:
   value: 2
   time_criticality: 1
@@ -39,3 +49,16 @@ scores:
   feasibility: 7
   effort: 2
   toil_hours_per_week: 0
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  pr: PENDING
+  notes: "RoleSet.of and RoleSet.unknown copy the id-to-files map (unknown freezes
+    each list), so a caller cannot lift the refusal by clearing what unknown
+    returns. New test/roleset-guard.test.ts scans src (comments, strings,
+    templates and regexes blanked) for Set.prototype and structuredClone
+    outside src/bus/agents.ts, and for Object.* reads or object spread of
+    RoleSet-returning calls (found by their `): RoleSet` declarations, import
+    aliases included) and names assigned from them. Aliasing through
+    parameters or fields is not tracked; the test header says so. No decision
+    record (extends 0048)."

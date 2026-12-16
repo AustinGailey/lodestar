@@ -223,13 +223,17 @@ export class RoleSet extends Set<string> {
 
   static of(members: Iterable<string>, unknown: Map<string, string[]>): RoleSet {
     const out = new RoleSet(members);
-    out.#unknown = new Map(unknown);
+    out.#unknown = new Map([...unknown].map(([id, paths]) => [id, [...paths]]));
     return out;
   }
 
-  /** The ids whose role cannot be read, with their files. Empty when every presence record is readable. */
+  /**
+   * The ids whose role cannot be read, with their files. Empty when every presence record is
+   * readable. A fresh copy on every read (each file list copied and frozen): changing what it
+   * returns never changes what this set refuses.
+   */
   get unknown(): ReadonlyMap<string, readonly string[]> {
-    return this.#unknown;
+    return new Map([...this.#unknown].map(([id, paths]) => [id, Object.freeze([...paths])]));
   }
 
   #whole(): void {
