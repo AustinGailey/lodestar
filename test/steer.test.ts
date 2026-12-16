@@ -272,6 +272,15 @@ test('reading: off and inert make no GitHub call; a failed read is missing; a li
   assert.match(broken.read!.reason!, /502/);
   const shared = await readSteering(ON, { token: 't', slug: 'acme/app', fetcher: () => fixtures({ '/user': { login: 'OctoCat' }, '/repos/acme/app/issues/7/comments': [] }) });
   assert.equal(shared.read!.state, 'shared');
+  const appCalls: string[] = [];
+  const app = await readSteering(ON, {
+    token: 'ghs_app',
+    slug: 'acme/app',
+    fetcher: () => fixtures({ '/installation/repositories?per_page=1': { total_count: 1, repositories: [] }, '/user': { login: 'OctoCat' }, '/repos/acme/app/issues/7/comments': [rawComment(c)] }, appCalls),
+  });
+  assert.equal(app.read!.state, 'ok', 'an App installation token reads the issue');
+  assert.equal(pickupPause(app)!.paused, true);
+  assert.deepEqual(appCalls, ['/installation/repositories?per_page=1', '/repos/acme/app/issues/7/comments?per_page=100&page=1'], 'and never calls /user');
 });
 
 test('setup: verified mode comes from main; no decisions issue is inert; main unknown fails closed only when the checkout has it on', () => {
