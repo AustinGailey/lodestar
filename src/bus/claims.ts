@@ -276,9 +276,9 @@ export function assign(repo: string, human: Agent, opp: string, target: string, 
   if (human.role !== 'human') throw new BusConflict('only a human can assign work to another agent');
   let result!: Claim;
   transact(repo, `assign: ${opp} to ${target} by ${human.id}`, identityOf(human), (view) => {
-    requireHuman(view, human, 'assign work to another agent');
     const now = new Date().toISOString();
     const { held, malformed } = claimForTakeover(view, human, opp);
+    requireHuman(view, human, 'assign work to another agent');
     const was = malformed ? ` (over the unreadable claim ${malformed.path})` : held && held.agent !== target ? ` (was ${held.agent})` : '';
     result = {
       opp,
@@ -302,9 +302,9 @@ export function recall(repo: string, human: Agent, opp: string, expected?: strin
   if (human.role !== 'human') throw new BusConflict('only a human can recall another agent\'s claim');
   let removed: Claim | null = null;
   transact(repo, `recall: ${opp} by ${human.id}`, identityOf(human), (view) => {
-    requireHuman(view, human, 'recall another agent\'s claim');
     removed = null;
     const { held, malformed } = claimForTakeover(view, human, opp);
+    requireHuman(view, human, 'recall another agent\'s claim');
     if (malformed) {
       // Its holder cannot be read, so it cannot be told to be `expected`'s.
       if (expected) throw new BusConflict(`${malformed.message}. Its holder cannot be read, so it is not recalled as ${expected}'s; left in place`);

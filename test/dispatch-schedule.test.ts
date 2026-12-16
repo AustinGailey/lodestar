@@ -21,7 +21,7 @@ import { DEFAULT_DISPATCH, dispatchState, type DispatchConfig } from '../src/dis
 import { PASS_LINE_MAX, dispatchPass, passLine, type PassResult } from '../src/dispatch/dispatch.ts';
 import { DISPATCH_CMD_ENV, type Launcher } from '../src/dispatch/launcher.ts';
 import { listSlots, type DispatchPlan } from '../src/dispatch/plan.ts';
-import { makeRemote } from './helpers.ts';
+import { makeRemote, registerHuman } from './helpers.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
@@ -151,6 +151,7 @@ test('workflow: dry runs only, main only, inert until the variable is on, no sec
 test('a live pass launches nothing and writes nothing: at max_agents 0, under a spend pause, at manual with no order', async () => {
   const { clones: [a] } = makeRemote(1);
   // A bus with something on it, so "unchanged" means the same commit, not just "still empty".
+  registerHuman(a!);
   setCap(a!, human, { weekly_cap: 500, unit: 'usd' });
   const check = async (label: string, config: DispatchConfig, blocked: RegExp | null) => {
     const before = fetchBus(a!).commit;

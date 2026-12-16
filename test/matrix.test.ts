@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OPP_YAML, makeRemote } from './helpers.ts';
+import { OPP_YAML, makeRemote, registerHuman } from './helpers.ts';
 
 const opp = (over: Record<string, unknown>) =>
   Opportunity.parse({
@@ -133,6 +133,7 @@ test('heading source: lodestar.yaml sets it; a human record on the bus wins; cle
   const { clones: [a, b] } = makeRemote(2);
   const HUMANS = new Set(['austin']);
   const human = { id: 'austin', role: 'human' as const };
+  registerHuman(a!, 'austin');
   assert.equal(currentHeading(a!, fetchBus(a!), HUMANS).source, 'none');
   assert.match(describeHeading(currentHeading(a!, null, HUMANS)), /open water/);
   writeFileSync(join(a!, 'lodestar.yaml'), 'autonomy:\n  level: autopilot\nheading:\n  note: ship the intake\n  pillars: [governance]\n');
