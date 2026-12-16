@@ -369,14 +369,26 @@ line; the keyword ignores case, and anything else in the comment is ignored:
 | --- | --- |
 | `post <ID>: hold` | Stops a queued post. Any text after the colon other than `Approved` holds it. |
 | `post <ID>: Approved` | Passes the post's hold window and the publish check (the author and legal rules still apply). |
+| `post <handle>: hold` / `Approved` | The same, naming the post by its 6-character handle (decision 0067). |
 | `pickup: pause` | Agents pick up no new work in this project, like the spend pause, with the same carve-outs. |
 | `pickup: resume` | Ends a pause set this way. It never lifts the spend pause, and `spend resume` never lifts this one. |
 | `heading: pillar=a,b type=x theater=y milestone=m max-effort=N` | Sets the heading (any of the keys). `heading: clear` goes back to `lodestar.yaml`. |
 | `plan OPP-XXXX: Approved` | The plan check, as above. |
 
 The morning log (`lodestar report`) ends with the lines that apply that day, filled in and ready to
-copy: one `post <ID>: hold` per queued post, one `plan ...: Approved` per plan waiting, `pickup:
-pause` (or `resume` while paused) and the current heading. Post ids are long; copy them from the log.
+copy: one `post <handle>: hold` per queued post, one `plan ...: Approved` per plan waiting, `pickup:
+pause` (or `resume` while paused) and the current heading.
+
+**Short post handles** (decision 0067). A post's handle is the first 6 hex characters of the
+sha256 of its id, so `post 3fa9c2: hold` is easy to type on a phone; any case works. The log prints
+the handle (beside the id in "needs you", in place of it in the footer) when no other post on the
+bus shares it, and the full id otherwise; the full id always works. A handle is matched against
+every post on the bus in any state, unreadable records included, never only the queued ones:
+- one match: it counts exactly as the full id would, under every rule below;
+- no match, or a match that is no longer queued: refused, nothing changes;
+- more than one match: an `Approved` approves nothing, and a hold holds every queued match written
+  before the line. A hold only narrows, so a record added later with the same handle can't release
+  it. `steer pull` answers that the full id is needed.
 
 - **The checks read GitHub, every time.** `next`, `claim`, `quick`, the `work`, `select` and
   `publish` checks, `posts approve`, `heading`, `dispatch` and `report` read the issue themselves.

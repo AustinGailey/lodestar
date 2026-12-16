@@ -4,6 +4,7 @@
  *
  *   post <ID>: hold                 stops a queued post (any text but "Approved" holds it)
  *   post <ID>: Approved             passes a queued post's hold window or publish check
+ *   post <handle>: hold | Approved  the same by the post's 6-hex handle (decision 0067, `resolvePostRef`)
  *   pickup: pause | pickup: resume  pauses agent pickup in this project, or ends that pause
  *   heading: pillar=a,b type=x ...  sets the heading; `heading: clear` goes back to lodestar.yaml
  *   plan OPP-XXXX: Approved | stop  the plan check, unchanged from decision 0049
@@ -23,9 +24,10 @@ import { holdHoursFor, type PublishConfig } from '../publish/config.ts';
 import { approveVerdict } from '../publish/rules.ts';
 import type { CurrentHeading, Heading } from '../matrix/heading.ts';
 import type { Agent } from '../bus/agents.ts';
-import type { QueuedPost } from '../bus/posts.ts';
+import { listPosts, type QueuedPost } from '../bus/posts.ts';
+import type { BusView } from '../bus/bus.ts';
 import type { Policy, Verdict } from './policy.ts';
-import { commandLines, headingLine, oneLineText, POST_ID, REFUSALS, routeName, widens, type CommandLine, type Refusal, type Route } from './routes.ts';
+import { commandLines, headingLine, oneLineText, POST_ID, postHandle, REFUSALS, routeName, widens, type CommandLine, type Refusal, type Route } from './routes.ts';
 import { issueComments, openEvidence, type EvidenceEnv, verifiedAtMain, verifiedConfig, VERIFIED_NOTE, type Comment, type Fetcher, type VerifiedConfig } from './verified.ts';
 
 const CONFIG = 'lodestar.yaml';
@@ -203,11 +205,74 @@ export const headingUnknownLine = (why: string) => `heading: unknown (${why}). U
 // ---------------------------------------------------------------------------------------------
 // Posts
 
-/** The newest counted line about this post, written after it was queued. */
-export function postSay(s: Steering, post: Pick<QueuedPost, 'id' | 'queuedAt'>): Said | undefined {
+/**
+ * Every post id a handle is matched against (decision 0067): the name of every file under posts/
+ * shaped like a post id, readable or not, plus the id of every readable record. A malformed record
+ * still counts, so it makes a handle ambiguous instead of letting the handle resolve to another post.
+ *
+ * Assumes post records are never deleted from posts/ (true today: nothing removes one). An archive,
+ * if one is ever added, must keep its ids in this set, or a handle could move to a newer post.
+ */
+export function postIdsOf(paths: string[], posts: Pick<QueuedPost, 'id'>[] = []): string[] {
+  const ids = new Set<string>();
+  for (const path of paths) {
+    const m = /^posts\/([^/]+)\.json$/.exec(path);
+    if (m && POST_ID.test(m[1]!)) ids.add(m[1]!);
+  }
+  for (const p of posts) ids.add(p.id);
+  return [...ids].sort();
+}
+
+/** `postIdsOf` for a bus view: every file name under posts/ and every readable record. */
+export const busPostIds = (view: BusView): string[] => postIdsOf(view.list('posts'), listPosts(view));
+
+type PostRoute = Extract<Route, { kind: 'post' }>;
+
+/** What a `post` line names: one post, several (an ambiguous handle), or nothing it can name. */
+export type PostRef = { ids: string[]; ambiguous: boolean } | { refused: 'unknownId' };
+
+/**
+ * Resolve a post line (decision 0067). A full id names itself. A handle is matched against every post
+ * id on the bus (`postIdsOf`: any state, malformed records included), never only the queued ones, so a
+ * handle that once named a post can't silently move to a newer post: that makes it ambiguous. No ids
+ * (no list given) or no match: unknown. The caller still applies every check after this (still
+ * queued, written after queuedAt, the edit rule, a listed login, newest wins).
+ * Post records are assumed never deleted from posts/; an archive must keep handles ambiguous.
+ */
+export function resolvePostRef(route: PostRoute, ids: readonly string[] | undefined): PostRef {
+  if ('id' in route) return { ids: [route.id], ambiguous: false };
+  if (!ids) return { refused: 'unknownId' };
+  const matches = [...new Set(ids)].filter((id) => postHandle(id) === route.handle);
+  if (!matches.length) return { refused: 'unknownId' };
+  return { ids: matches, ambiguous: matches.length > 1 };
+}
+
+/**
+ * Does this post line apply to this post? A full id or a unique handle: yes, hold or approval. An
+ * ambiguous handle: a hold holds every match (a hold only narrows, so holding more changes nothing
+ * wrongly, and a colliding record added later can't release it); an approval approves none.
+ */
+export function namesPost(route: PostRoute, id: string, ids: readonly string[] | undefined): boolean {
+  const ref = resolvePostRef(route, ids && [...ids, id]);
+  if ('refused' in ref || !ref.ids.includes(id)) return false;
+  return !(ref.ambiguous && route.approve);
+}
+
+/** The short name the log prints for a post: its handle when that is unique among `ids`, otherwise the full id. */
+export function postName(id: string, ids: readonly string[] | undefined): string {
+  if (!ids) return id;
+  const ref = resolvePostRef({ kind: 'post', handle: postHandle(id), approve: false }, [...ids, id]);
+  return 'ids' in ref && !ref.ambiguous ? postHandle(id) : id;
+}
+
+/**
+ * The newest counted line about this post, written after it was queued. `ids` is every post id on the
+ * bus (`busPostIds`); without it a handle line never counts (fail closed), a full id still does.
+ */
+export function postSay(s: Steering, post: Pick<QueuedPost, 'id' | 'queuedAt'>, ids?: readonly string[]): Said | undefined {
   if (!s.read) return undefined;
   return counted(s.read)
-    .filter((x) => x.route.kind === 'post' && x.route.id === post.id && x.at > post.queuedAt)
+    .filter((x) => x.route.kind === 'post' && namesPost(x.route, post.id, ids) && x.at > post.queuedAt)
     .at(-1);
 }
 
@@ -219,11 +284,15 @@ export function postSay(s: Steering, post: Pick<QueuedPost, 'id' | 'queuedAt'>):
  *    and legal rules still apply (`approveVerdict`).
  *  - silence after a successful read (`ok`): the hold window may pass, as without verified mode.
  */
-export function steeredPublish(s: Steering, input: { policy: Policy; config: PublishConfig; agent: Agent; post: QueuedPost; now?: number; humans?: Set<string> }, base: () => Verdict): Verdict {
-  const { policy, config, agent, post, now = Date.now(), humans } = input;
+export function steeredPublish(
+  s: Steering,
+  input: { policy: Policy; config: PublishConfig; agent: Agent; post: QueuedPost; postIds: readonly string[]; now?: number; humans?: Set<string> },
+  base: () => Verdict,
+): Verdict {
+  const { policy, config, agent, post, postIds, now = Date.now(), humans } = input;
   if (s.setup.state !== 'on' && s.setup.state !== 'unknown') return base();
   if (post.state !== 'queued' || !s.read || s.read.state === 'missing') return base();
-  const say = postSay(s, post);
+  const say = postSay(s, post, postIds);
   if (say?.route.kind === 'post' && !say.route.approve) return { ok: false, reason: `held on GitHub: \`post ${post.id}: ...\` by ${say.login} (${say.url}), so it is not published. ${VERIFIED_NOTE}` };
   if (s.read.state !== 'ok') return base();
   if (say?.route.kind === 'post' && say.route.approve) {
@@ -260,7 +329,16 @@ export const FOOTER_MAX = 8;
  */
 export function steerFooter(
   s: Steering,
-  input: { posts: Pick<QueuedPost, 'id' | 'state' | 'queuedAt'>[]; plans: string[]; heading: Heading; paused: boolean; since: number; until: number },
+  input: {
+    posts: Pick<QueuedPost, 'id' | 'state' | 'queuedAt'>[];
+    /** Every post id on the bus (`busPostIds`): a handle is printed only when it is unique there. Absent: full ids. */
+    postIds?: readonly string[];
+    plans: string[];
+    heading: Heading;
+    paused: boolean;
+    since: number;
+    until: number;
+  },
 ): SteerFooter | undefined {
   if (s.setup.state === 'off') return undefined;
   if (s.setup.state === 'inert') return { commands: [], note: s.setup.reason, steered: [] };
@@ -270,7 +348,7 @@ export function steerFooter(
     .filter((x) => Date.parse(x.at) >= input.since && Date.parse(x.at) <= input.until)
     .map((x) => `\`${x.text}\` by ${x.login} (${x.url})`);
   if (r.state === 'shared') return { issue: r.issue, commands: [], note: `steering by reply can't be used now: ${r.reason}`, steered };
-  const posts = input.posts.filter((p) => p.state === 'queued' && POST_ID.test(p.id)).map((p) => `post ${p.id}: hold`);
+  const posts = input.posts.filter((p) => p.state === 'queued' && POST_ID.test(p.id)).map((p) => `post ${postName(p.id, input.postIds)}: hold`);
   const plans = input.plans.map((opp) => `plan ${opp}: Approved`);
   const fixed = [input.paused ? 'pickup: resume' : 'pickup: pause', headingLine(input.heading) ?? 'heading: pillar=PILLAR'];
   const room = Math.max(0, FOOTER_MAX - fixed.length - Math.min(plans.length, 2));
@@ -315,6 +393,8 @@ export interface Receipt {
 /** The live state a line's id is checked against. */
 export interface PullState {
   posts: Pick<QueuedPost, 'id' | 'state' | 'queuedAt'>[];
+  /** Every post id on the bus (`busPostIds`), malformed records included: what a handle is matched against. */
+  ids: readonly string[];
   /** Items with a plan waiting for a decision. */
   plans: Set<string>;
 }
@@ -326,7 +406,10 @@ export function judgeComment(c: Comment, readState: 'ok' | 'shared', live: PullS
     const command = routeName(l.route);
     const refuse = (why: Refusal): LineOutcome => ({ text: l.text, outcome: 'refused', command, why });
     if (l.route.kind === 'post') {
-      const id = l.route.id;
+      const ref = resolvePostRef(l.route, live.ids);
+      if ('refused' in ref) return refuse(ref.refused);
+      if (ref.ambiguous) return refuse(l.route.approve ? 'ambiguous' : 'ambiguousHold');
+      const id = ref.ids[0]!;
       const p = live.posts.find((x) => x.id === id);
       if (!p || p.state !== 'queued') return refuse('unknownId');
       if (!(c.createdAt > p.queuedAt)) return refuse('beforeAnchor');
@@ -341,7 +424,7 @@ export function judgeComment(c: Comment, readState: 'ok' | 'shared', live: PullS
 /** The answer posted on GitHub: fixed words, validated command names and the comment's number only. */
 export function answerText(r: Pick<Receipt, 'comment' | 'lines' | 'outcome'>): string {
   if (r.outcome === 'not listed') return `lodestar: ${REFUSALS.notListed}; nothing changed (comment ${r.comment})`;
-  const parts = (r.lines ?? []).map((l) => (l.outcome === 'carried' ? `carried ${l.command}` : `refused ${l.command ?? 'a line'}: ${REFUSALS[l.why!]}, nothing changed`));
+  const parts = (r.lines ?? []).map((l) => (l.outcome === 'carried' ? `carried ${l.command}` : `refused ${l.command ?? 'a line'}: ${REFUSALS[l.why!]}${l.why === 'ambiguousHold' ? '' : ', nothing changed'}`));
   return oneLineText(`lodestar: ${parts.join('; ')} (comment ${r.comment}); the next log confirms it`, 400);
 }
 
