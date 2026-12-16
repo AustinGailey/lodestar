@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import { request } from 'node:http';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { posix } from 'node:path';
+import { join, posix } from 'node:path';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import type { Agent } from '../src/bus/agents.ts';
 import { DemoWorld } from '../src/warroom/demo.ts';
@@ -111,7 +112,7 @@ test('cli: observatory is the command, warroom stays an alias', () => {
   assert.match(help.stdout + help.stderr, /observatory \[--port N\]/);
   assert.doesNotMatch(help.stdout + help.stderr, /battle map|War Table/);
   for (const cmd of ['observatory', 'warroom']) {
-    const out = `/tmp/lodestar-obs-${process.pid}-${cmd}.html`;
+    const out = join(tmpdir(), `lodestar-obs-${process.pid}-${cmd}.html`);
     const r = run(cmd, '--demo', '--out', out);
     assert.equal(r.status, 0, r.stderr);
     assert.match(readFileSync(out, 'utf8'), /Lodestar · Observatory/);

@@ -1,0 +1,26 @@
+id: OPP-0085
+title: Route every version-control call through the audited credential helper
+type: build
+pillar: governance
+status: candidate
+summary: >-
+  Ten calls take a version-control token straight from the environment, with
+  no grant and no audit row. Five write, `review gate-all` in src/cli.ts (commit
+  statuses), `branches prune` in src/cli.ts (branch deletion), `issues sync` in
+  src/cli.ts (issues), `steer pull` in src/cli.ts (answer comments) and the
+  dashboard's merge action in src/warroom/commands.ts (merge and branch
+  deletion). Five read, the dashboard's pull request list in
+  src/warroom/sources.ts, `discover vcs` in src/discovery/cli.ts (GITHUB_TOKEN
+  or the variable --token-env names), verified-mode evidence (`autonomy check`)
+  and steering by reply (`steer`) in src/cli.ts, and the dispatch sweep's
+  steering read in src/dispatch/dispatch.ts. Route all ten through `credential()` in src/vault/credential.ts, as the channel
+  adapters, the posting adapters and the docs connector already are, each with
+  a scope that tells a read from a write. Empty the table of unaudited calls in
+  docs/vault.md as each one is routed (the test in test/vault.test.ts that
+  holds that table equal to the code must end with no rows), so that every
+  connector call is recorded when a vault is open.
+source:
+  - OPP-0016
+depends_on: []
+agent_mode: agent+review
+acceptance: []

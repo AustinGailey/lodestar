@@ -3,7 +3,7 @@ import { request } from 'node:http';
 import assert from 'node:assert/strict';
 import { fetchBus, transact } from '../src/bus/bus.ts';
 import { identityOf, type Agent } from '../src/bus/agents.ts';
-import { requestReview, submitReview } from '../src/review/review.ts';
+import { requestReview, submitReview, unreadableRequestGate } from '../src/review/review.ts';
 import { assign, claim, listClaims, recall } from '../src/bus/claims.ts';
 import { listMessages, post, type Message } from '../src/bus/messages.ts';
 import { listEvents, logEvent } from '../src/bus/events.ts';
@@ -135,12 +135,12 @@ test('review gate entries: merge is offered only when another agent approved the
   const review = (reviewer: string) => ({ pr: 7, sha: head, reviewer, verdict: 'approve' as const, blocking: 0, at: hoursAgo(1), body: 'ok' });
   const base = { opportunities: [opp('OPP-0001')], claims: [{ opp: 'OPP-0001', agent: 'builder-a', branch: 'opp/x', claimedAt: hoursAgo(3), heartbeatAt: hoursAgo(1) }] };
 
-  const self = buildSnapshot(input({ ...base, prs: [{ request, reviews: [review('builder-a')], head }] }));
+  const self = buildSnapshot(input({ ...base, prs: [{ pr: 7, request, reviews: [review('builder-a')], head }] }));
   const entry = self.gates.find((g) => g.id === 'review')!.entries[0]!;
   assert.equal(entry.state, 'waiting');
   assert.match(entry.actions.find((x) => x.cmd === 'merge')!.disabled ?? '', /pending/);
 
-  const ok = buildSnapshot(input({ ...base, prs: [{ request, reviews: [review('reviewer-r')], head }] }));
+  const ok = buildSnapshot(input({ ...base, prs: [{ pr: 7, request, reviews: [review('reviewer-r')], head }] }));
   const merge = ok.gates.find((g) => g.id === 'review')!.entries[0]!.actions.find((x) => x.cmd === 'merge')!;
   assert.equal(merge.disabled, undefined);
   assert.ok(merge.confirm && merge.danger, 'merging asks for confirmation');
@@ -153,7 +153,7 @@ test('review gate entries: an unreadable review record keeps an approved head wa
   const reviews = [{ pr: 7, sha: head, reviewer: 'reviewer-r', verdict: 'approve' as const, blocking: 0, at: hoursAgo(1), body: 'ok' }];
   const base = { opportunities: [opp('OPP-0001')] };
   const entryOf = (unreadable?: string[]) =>
-    buildSnapshot(input({ ...base, prs: [{ request, reviews, head, ...(unreadable ? { unreadable } : {}) }] })).gates.find((g) => g.id === 'review')!.entries[0]!;
+    buildSnapshot(input({ ...base, prs: [{ pr: 7, request, reviews, head, ...(unreadable ? { unreadable } : {}) }] })).gates.find((g) => g.id === 'review')!.entries[0]!;
 
   const held = entryOf(['reviews/pr-7/bad.json']);
   assert.equal(held.state, 'waiting');
@@ -470,14 +470,40 @@ test('live reads skip hand-broken bus files instead of failing', async () => {
     { path: 'messages/zzzz-broken.md', content: '---\nfrom: x\nto: human\nkind: fyi\n---\n\nno timestamp, to is not a list' },
     { path: 'messages/aaaa-garbage.md', content: 'no front matter at all' },
     { path: 'reviews/pr-9/request.json', content: '{oops' },
+    // A review with no request at all: not a PR anyone asked to review, so not shown.
+    { path: 'reviews/pr-10/x.json', content: JSON.stringify({ pr: 10, sha: 'a'.repeat(40), reviewer: 'r', verdict: 'approve', blocking: 0, body: '', at: '2027-01-01T00:00:00Z' }) },
   ]);
-  const input = await readLive(a!, human, { reliability: false });
+  const saved = process.env.GITHUB_TOKEN;
+  delete process.env.GITHUB_TOKEN;
+  const input = await readLive(a!, human, { reliability: false }).finally(() => {
+    if (saved !== undefined) process.env.GITHUB_TOKEN = saved;
+  });
   assert.deepEqual(input.claims.map((c) => c.opp), ['OPP-0001']);
   assert.equal(input.messages.length, 1);
   assert.ok(input.warnings.some((w) => /malformed record\(s\) under messages/.test(w)));
-  assert.ok(input.warnings.some((w) => /PR #9/.test(w)));
+  // A PR whose request cannot be read is shown as pending, not skipped (as `review status` says).
+  assert.ok(input.warnings.includes('review request for PR #9 is unreadable; shown as pending'));
+  assert.deepEqual(input.prs.map((p) => [p.pr, p.request]), [[9, undefined]]);
   const s = buildSnapshot(input);
   assert.equal(s.gates.find((g) => g.id === 'plan')!.waiting, 1);
+  assert.deepEqual(s.gates.find((g) => g.id === 'review')!.entries.map((e) => e.ref), ['pr-9']);
+});
+
+test('review gate entries: a PR whose review request is unreadable waits, with no action and no item', () => {
+  const head = 'a'.repeat(40);
+  const reviews = [{ pr: 9, sha: head, reviewer: 'reviewer-r', verdict: 'approve' as const, blocking: 0, at: hoursAgo(1), body: 'ok' }];
+  const s = buildSnapshot(input({ opportunities: [opp('OPP-0001')], prs: [{ pr: 9, reviews, head }] }));
+  const gate = s.gates.find((g) => g.id === 'review')!;
+  const entry = gate.entries[0]!;
+  assert.equal(entry.state, 'waiting');
+  assert.equal(entry.label, 'PR #9 · review request unreadable');
+  assert.equal(entry.detail, unreadableRequestGate(9).description);
+  assert.deepEqual([entry.opp, entry.since, entry.theater], [null, null, 'platform']);
+  // Nothing that writes to the bus: no merge (gateOf refuses it) and no reviewer to send (no item).
+  assert.deepEqual(entry.actions, []);
+  assert.ok(!s.oracle.needsYou.some((n) => n.kind === 'merge'));
+  // Its reviews have no known author to address, so the ledger leaves them out.
+  assert.ok(!s.ledger.some((e) => e.type === 'review'));
 });
 
 test('model: items carry due, owner and days left; overdue and undated human-led items need the human', () => {

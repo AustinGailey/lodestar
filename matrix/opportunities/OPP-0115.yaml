@@ -2,7 +2,7 @@ id: OPP-0115
 title: "Release gate: an abort during mark_go is not undone"
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: mark_go in reliability/lodestar/gate.py reads the release lock and
   writes it back with os.replace. An --abort with the token (visible in --status
   during the checks) that lands between the read and the replace leaves the lock
@@ -31,7 +31,11 @@ rationale:
     reliability/lodestar/gate.py."
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "An --abort that runs at any point while mark_go runs leaves no lock behind and its aborted row stands; a later
+    --done with that token is refused."
+  - "mark_go never brings back a lock an --abort removed."
+  - "A test injects the abort inside mark_go deterministically."
 scores:
   value: 3
   time_criticality: 1
@@ -39,3 +43,12 @@ scores:
   feasibility: 7
   effort: 2
   toil_hours_per_week: 0
+actuals:
+  effort: 1
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/71
+  notes: "The race itself was closed by PR 53 (OPP-0121, decision 0064: mark_go, release_lock and unlock read, check
+    and write under one flock on the locks folder), which merged while this plan waited. So the approved GO-file
+    design was dropped rather than layered on top, and no new decision was written (0064 already covers it). This PR
+    adds the one acceptance check PR 53 did not test: after either order of the race, --done with the aborted token
+    is refused ('this token already finished: aborted'), only the aborted row exists and no lock file is left."

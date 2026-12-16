@@ -47,6 +47,7 @@
  */
 import { LINKEDIN_API_ORIGIN, LINKEDIN_API_VERSION, organizationUrn } from '../channels/linkedin.ts';
 import { kindOf } from '../bus/posts.ts';
+import { credential } from '../vault/credential.ts';
 import type { AdapterConfig, PostingAdapter } from '../channels/types.ts';
 
 const TIMEOUT_MS = 30_000;
@@ -111,9 +112,7 @@ export function linkedinPostingAdapter(config: AdapterConfig, deps: { fetch?: ty
       if (NOT_TEXT.has(kindOf(post).trim().toLowerCase())) throw new Error('the linkedin adapter sends text posts only; this post is of a kind it cannot send, so nothing was sent');
       if (typeof post.body !== 'string' || !post.body.trim()) throw new Error('the post has no text; nothing was sent');
 
-      // Only a variable the environment itself holds: never one inherited from Object (`__proto__`, `constructor`).
-      const held = Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined;
-      const token = typeof held === 'string' ? held.trim() : '';
+      const token = ((await credential(ctx, { connector: 'linkedin', scope: 'publish', name })) ?? '').trim();
       if (!token) throw new Error(`environment variable ${name} is not set; a human connects the account by setting it where \`lodestar posts run\` runs`);
       if (!/^[\x21-\x7e]+$/.test(token)) throw new Error(`the value of ${name} does not look like a LinkedIn access token; a human creates a new one and sets ${name} again`);
 

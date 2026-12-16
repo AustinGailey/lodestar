@@ -26,7 +26,7 @@ import type { Agent } from '../bus/agents.ts';
 import type { QueuedPost } from '../bus/posts.ts';
 import type { Policy, Verdict } from './policy.ts';
 import { commandLines, headingLine, oneLineText, POST_ID, REFUSALS, routeName, widens, type CommandLine, type Refusal, type Route } from './routes.ts';
-import { issueComments, openEvidence, verifiedAtMain, verifiedConfig, VERIFIED_NOTE, type Comment, type Fetcher, type VerifiedConfig } from './verified.ts';
+import { issueComments, openEvidence, type EvidenceEnv, verifiedAtMain, verifiedConfig, VERIFIED_NOTE, type Comment, type Fetcher, type VerifiedConfig } from './verified.ts';
 
 const CONFIG = 'lodestar.yaml';
 
@@ -81,11 +81,7 @@ export interface Steering {
   read?: SteerRead;
 }
 
-export interface SteerEnv {
-  token?: string;
-  slug?: string | null;
-  fetcher?: (token: string) => Fetcher;
-}
+export type SteerEnv = EvidenceEnv;
 
 /** Read the decisions issue once, for every check this command decides. Makes no call unless steering is on. */
 export async function readSteering(setup: SteerSetup, env: SteerEnv): Promise<Steering> {

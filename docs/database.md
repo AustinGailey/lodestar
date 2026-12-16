@@ -29,6 +29,7 @@ first and is gone when the command ends. With it, the database lives in that loc
 | `doc_flags` | Candidates for a human to look at among imported documents: possibly stale, possible conflict, possible duplicate |
 | `systems`, `connections` | What Discovery finds ([discovery.md](discovery.md)): a system has a `kind` (`version-control`, `repository`, `ci`, `deploy`), a `source` and an `external_id`; a connection is a directed link from one system (`data-feed`, `hosted-on`, `built-by`, `deployed-with`). Filled only by `lodestar discover`, never from the matrix |
 | `skills`, `automations`, `runs` | Stubs for the rest of the chain: id, name, `attrs`, timestamps, foreign keys |
+| `vault_secrets`, `vault_grants`, `audit_log` | The credential vault and the audit log ([vault](vault.md)). Not derived from files: keep them in a database folder of their own, which cannot be thrown away and rebuilt |
 | `schema_migrations` | Which migration files were applied, with their checksums |
 
 ## Import, export, check

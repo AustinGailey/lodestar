@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { transact, type Change } from '../src/bus/bus.ts';
 import { identityOf } from '../src/bus/agents.ts';
-import { errorLines, issueLine, nameText, pathText, quoted, safeLine, yamlErrorText } from '../src/untrusted.ts';
+import { errorLines, hidden, issueLine, nameText, pathText, quoted, safeLine, yamlErrorText } from '../src/untrusted.ts';
 import { OPP_YAML, makeRemote } from './helpers.ts';
 
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
@@ -70,6 +70,13 @@ test('issueLine: an unknown key is quoted and bounded; the schema message is kep
 test('safeLine: plain lines unchanged; hidden characters escaped; long lines cut', () => {
   assert.equal(safeLine('OPP-0001.yaml: title: Required'), 'OPP-0001.yaml: title: Required');
   assert.equal(safeLine(`a\nb${ESC}c${RLO}`), 'a\\nb\\u001bc\\u202e');
+  assert.equal(
+    safeLine('tag\u{E0001}\u{E0069} vs\ufe0f\u{E0100}\u180b fill\u115f\u3164\uffa0\u034f cf\u0600\u{1D173} lone\ud800'),
+    'tag\\u{e0001}\\u{e0069} vs\\ufe0f\\u{e0100}\\u180b fill\\u115f\\u3164\\uffa0\\u034f cf\\u0600\\u{1d173} lone\\ud800',
+    'tag characters, variation selectors, fillers, any format character and lone surrogates are escaped',
+  );
+  assert.equal(hidden(0x41), false);
+  assert.equal(hidden(0x65e5), false, 'ordinary text is not hidden');
   assert.equal(safeLine(LONG, 20), `${'k'.repeat(20)} ... (cut, 5000 characters)`);
 });
 

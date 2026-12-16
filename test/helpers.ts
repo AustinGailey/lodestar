@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { git } from '../src/git.ts';
@@ -23,9 +23,20 @@ agent_mode: autonomous
 acceptance: [it works]
 `;
 
+// Temporary folders: make them with mkdtempSync(join(tmpdir(), 'lodestar-...')), never a fixed path.
+// `npm test` (scripts/test.mjs) points tmpdir() at one run folder and removes it when the run ends, and
+// fails under CI if a run leaves a lodestar-* entry anywhere else in the system temp folder.
+
+/** The roots makeRemote made in this process; removed on exit, for runs that bypass `npm test`. */
+const remoteRoots: string[] = [];
+process.on('exit', () => {
+  for (const root of remoteRoots) rmSync(root, { recursive: true, force: true });
+});
+
 /** A bare "origin" with one commit on main, plus `n` independent clones of it. */
 export function makeRemote(n: number): { origin: string; clones: string[] } {
   const root = mkdtempSync(join(tmpdir(), 'lodestar-test-'));
+  remoteRoots.push(root);
   const origin = join(root, 'origin.git');
   git(root, ['init', '--quiet', '--bare', '-b', 'main', origin]);
   const seed = join(root, 'seed');

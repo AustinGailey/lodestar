@@ -166,18 +166,24 @@ test('report: open PR state follows the review gate (any request-changes blocks;
   const request = { pr: 7, author: 'builder-a', branch: 'b', opp: 'OPP-0001', at: hoursAgo(5) };
   const rv = (reviewer: string, verdict: 'approve' | 'request-changes' | 'comment', h: number) => ({ pr: 7, sha: head, reviewer, verdict, blocking: verdict === 'request-changes' ? 1 : 0, at: hoursAgo(h), body: '' });
   const state = (reviews: ReturnType<typeof rv>[]) =>
-    buildReport(input({ prs: [{ request, reviews, head }] }), resolve({ level: 'guided' }, 'file'), HUMANS).openPrs[0]!.state;
+    buildReport(input({ prs: [{ pr: 7, request, reviews, head }] }), resolve({ level: 'guided' }, 'file'), HUMANS).openPrs[0]!.state;
   assert.equal(state([]), 'waiting for review');
   assert.equal(state([rv('r1', 'request-changes', 3), rv('r2', 'approve', 2)]), 'changes requested');
   assert.equal(state([rv('r1', 'approve', 3), rv('r2', 'comment', 2)]), 'approved, ready to merge');
   assert.equal(state([rv('builder-a', 'approve', 2)]), 'waiting for review', 'the author cannot approve');
-  assert.equal(buildReport(input({ prs: [{ request, reviews: [], head: null }] }), resolve({ level: 'guided' }, 'file'), HUMANS).openPrs[0]!.state, 'head unknown');
+  assert.equal(buildReport(input({ prs: [{ pr: 7, request, reviews: [], head: null }] }), resolve({ level: 'guided' }, 'file'), HUMANS).openPrs[0]!.state, 'head unknown');
   // As `review status` decides: an unreadable review record keeps an approval waiting. A count only, never a path.
   const held = (reviews: ReturnType<typeof rv>[]) =>
-    buildReport(input({ prs: [{ request, reviews, head, unreadable: ['reviews/pr-7/bad.json'] }] }), resolve({ level: 'guided' }, 'file'), HUMANS).openPrs[0]!.state;
+    buildReport(input({ prs: [{ pr: 7, request, reviews, head, unreadable: ['reviews/pr-7/bad.json'] }] }), resolve({ level: 'guided' }, 'file'), HUMANS).openPrs[0]!.state;
   assert.equal(held([rv('r1', 'approve', 3)]), 'waiting for review (1 review record(s) unreadable)');
   assert.equal(held([rv('r1', 'request-changes', 3)]), 'changes requested');
   assert.equal(held([]), 'waiting for review');
+  // A PR whose review request cannot be read waits, with the reason, no item and no bus path (decision 0021).
+  const broken = buildReport(input({ prs: [{ pr: 9, reviews: [rv('r1', 'approve', 3)], head }] }), resolve({ level: 'guided' }, 'file'), HUMANS);
+  assert.deepEqual(broken.openPrs, [{ pr: 9, state: 'waiting for review (review request unreadable)' }]);
+  const shown = renderReport([broken]);
+  assert.match(shown, /#9: waiting for review \(review request unreadable\)/);
+  assert.doesNotMatch(shown, /reviews\/pr-9/);
 });
 
 test('report: renders one markdown log for several repos', () => {

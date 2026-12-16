@@ -1,5 +1,6 @@
 import { transact, BusConflict, type BusView } from './bus.ts';
 import { humansOf, identityOf, type Agent } from './agents.ts';
+import { isHumanActor } from '../publish/rules.ts';
 import { OPP_ID } from '../matrix/schema.ts';
 import { MalformedRecord, missingString, parseJson, readOne, readRecords, type Skipped } from './malformed.ts';
 
@@ -40,6 +41,15 @@ export function isStaleFor(claim: Claim, humans: ReadonlySet<string>, now = Date
 /** Why a claim held by a person cannot be taken, with or without `--steal` (decision 0043). */
 export function humanClaimRefusal(held: Claim): string {
   return `${held.opp} is claimed by ${held.agent}, a person (last heartbeat ${held.heartbeatAt}). Claims held by people never go stale; ask them, or another human, to release it.`;
+}
+
+/** Why an agent's `release --force` cannot remove a claim held by a person (decision 0052). */
+export function humanReleaseRefusal(held: Claim): string {
+  return (
+    `${held.opp} is claimed by ${held.agent}, a person (last heartbeat ${held.heartbeatAt}). ` +
+    `release --force cannot remove a person's claim; ask them, or another human, to release it ` +
+    `(\`lodestar release ${held.opp} --force\` run by a human, or Release in the Observatory).`
+  );
 }
 
 const CLAIM_FIELDS = ['opp', 'agent', 'branch', 'claimedAt', 'heartbeatAt'] as const;
@@ -243,7 +253,8 @@ export function heartbeat(repo: string, agent: Agent, opp?: string, note?: strin
 }
 
 /**
- * Release a claim. Your own, or any with `force`. A malformed claim cannot be told to be yours, so
+ * Release a claim. Your own, or another's with `force`; a claim held by a person only by a
+ * registered human (decision 0052). A malformed claim cannot be told to be yours, so
  * it is released only with `force`, which removes it as it removes any claim; the result says so.
  */
 export function release(repo: string, agent: Agent, opp: string, { force = false } = {}): { malformed?: string } {
@@ -259,8 +270,13 @@ export function release(repo: string, agent: Agent, opp: string, { force = false
       return [{ path: claimPath(opp), delete: true }];
     }
     if (!held) return [];
-    if (held.agent !== agent.id && !force) {
-      throw new BusConflict(`${opp} is claimed by ${held.agent}, not you (use --force to override)`);
+    if (held.agent !== agent.id) {
+      if (!force) throw new BusConflict(`${opp} is claimed by ${held.agent}, not you (use --force to override)`);
+      // A person's claim is dropped only by a registered human (decision 0052). Read only on this
+      // path, so releasing your own claim never depends on presence records; an unreadable record
+      // that may be about the holder or the caller throws RoleUnknown, which refuses and names it.
+      const humans = humansOf(view);
+      if (humans.has(held.agent) && !isHumanActor(agent, humans)) throw new BusConflict(humanReleaseRefusal(held));
     }
     return [{ path: claimPath(opp), delete: true }];
   });

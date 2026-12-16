@@ -181,6 +181,7 @@ Any of these stops new launches at once. Only the last one is a change to the re
 
 Sessions that are already running are not stopped by dispatch: release their claims from the
 Observatory or with `lodestar release OPP-XXXX --force`, and end the sessions where they run.
+An agent cannot force-release a claim held by a person (decision 0052); a human can.
 
 ## Risks
 
