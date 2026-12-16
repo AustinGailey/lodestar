@@ -3,7 +3,7 @@ title: "Publishing: a dry run of posts run reports a send-held post as held, not
   as a dry run"
 type: build
 pillar: golden-path
-status: scored
+status: done
 summary: "In runDue (src/publish/run.ts) the dry-run branch runs before the
   send-hold check, so `posts run --dry-run` reports an approved post with
   `sendHeld` (or a local held marker) as `dry run ... nothing sent` and writes
@@ -15,7 +15,14 @@ source:
   - OPP-0091
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "`posts run --dry-run` reports an approved post with `sendHeld` or a local
+    held marker as blocked with the held note and `held: true`, and exits 3, as
+    a real run does."
+  - The dry run writes no outbox file for that post and nothing to the bus.
+  - Posts that are not held are reported exactly as before in a dry run.
+  - Tests cover the record hold and the local-marker hold; `npm run check`
+    passes.
 scores:
   value: 2
   time_criticality: 1
@@ -38,3 +45,8 @@ rationale:
     Confidence high. Evidence: src/publish/run.ts."
   effort: "Reorder one check in runDue and add a dry-run test for a held post.
     Confidence high. Evidence: src/publish/run.ts."
+actuals:
+  effort: 1
+  completed_at: '2026-12-15'
+  pr: TBD
+  notes: "runDue's dry-run branch now asks the same hold question as a real run, after the gate re-check and before the lock note, on the re-read record: a post with `sendHeld` or this machine's held marker is blocked with heldNote and `held: true`, the dry-run adapter is not called (no outbox file), and `posts run --dry-run` exits 3. The real-run check and the dry run share a small local helper named heldAtOf (not heldSince, so open PR #49, which adds an exported heldSince in src/bus/posts.ts, rebases cleanly). docs/publishing.md says so in the send-lock section and under the dry-run adapter. No decision record (the behaviour follows the existing real-run rule, OPP-0091)."
