@@ -1,0 +1,17 @@
+id: OPP-0127
+title: "release gate: a no-verify --done ended by SIGTERM exits 143, not 0"
+type: build
+pillar: golden-path
+status: candidate
+summary: "On the `--done` path with no verify configured, a SIGTERM that arrives mid-call still returns 0
+  rather than 143: the verdict (`published`) is right, only the exit code is unusual. Raised as non-blocking by
+  reviewer-b28b and again by reviewer-c28c on PR 28 (bus messages 20261215T172010609Z and 20261215T173424041Z);
+  code in reliability/lodestar/gate.py `_done`, the `if not verify` branch."
+source:
+  - OPP-0121
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "A no-verify `--done` that receives SIGTERM or SIGHUP before it returns records its verdict once and exits
+    128 + the signal, as the verify path does; without a signal it still exits 0."
+  - "A test in reliability/tests/test_external.py sends the signal at a fixed point (a hook, not a sleep)."

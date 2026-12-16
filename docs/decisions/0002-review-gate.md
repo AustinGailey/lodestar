@@ -34,4 +34,5 @@ Agent ids aren't authenticated: every agent pushes with the same credentials. Th
 a *separate, fresh-context* review happened for the exact code being merged. It doesn't defend
 against a malicious agent forging a reviewer id. A human "changes requested" on GitHub is a veto
 agents must respect. Stronger identity (per-agent keys or signed commits) can come later with
-the governance work (OPP-0016).
+the governance work (OPP-0016). Decision 0049 supersedes this limit for human decisions in
+projects that switch verified mode on: there, a human's say counts only from a listed GitHub login.
