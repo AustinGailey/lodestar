@@ -2,7 +2,7 @@ id: OPP-0114
 title: "Publishing: a send lock's holder is printed without backticks"
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: A send lock's by field is agent-written text with control characters
   stripped, but backticks stay, and it is printed inside the instruction
   sentence of a held post's line (src/publish/rules.ts lockView/lockNote, shown
@@ -27,7 +27,11 @@ rationale:
     src/publish/rules.ts, test/publish.test.ts."
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - a send lock's holder (`by`) shown by `posts list` and `posts due` can hold
+    no backtick, so it cannot fake a command in a held post's line
+  - the holder is quoted apart from the instruction sentence
+  - a test with a backticked holder covers the lock and held lines
 scores:
   value: 2
   time_criticality: 1
@@ -35,3 +39,14 @@ scores:
   feasibility: 10
   effort: 1
   toil_hours_per_week: 0
+actuals:
+  effort: 1
+  completed_at: '2026-12-16'
+  pr: https://github.com/AustinGailey/lodestar/pull/49
+  notes: "Delivered by PR 49 (OPP-0124); this PR records it. lockView
+    (src/publish/rules.ts) cleans the holder with recordText
+    (src/bus/posts.ts), an allowlist that turns backticks, quotes and
+    look-alikes into spaces, and lockNote and rejectedLockNote show it in
+    double quotes as data. Tested in test/publish.test.ts (send lock: text a
+    record holds cannot fake a command in a held or lock line). Remaining
+    record text on blocked or failed reasons is OPP-0138."
