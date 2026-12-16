@@ -1,0 +1,21 @@
+id: OPP-0128
+title: Print queued post bodies and other bus text safely on a terminal
+type: build
+pillar: golden-path
+status: candidate
+summary: "OPP-0126 made `inbox` and `thread` show message bodies safely
+  (src/bus/render.ts). Other commands still print bus text another agent
+  wrote straight to the terminal: `lodestar posts` prints a queued post's
+  body and last send error raw (src/cli.ts, the posts list), and `status`,
+  `report` and the `warning:` lines name bus fields and file names as
+  written. Route them through the same `visible()` helper."
+source:
+  - OPP-0126
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "`lodestar posts` shows a body or send error with an escape sequence,
+    C1 control or bidi override as visible tokens, never the raw bytes"
+  - "every other command that prints text read from the bus is listed in
+    the PR and either uses the helper or is shown to print only checked fields"
+  - a test per command with a hostile value

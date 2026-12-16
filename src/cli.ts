@@ -10,6 +10,7 @@ import { ensureRegistered, readAgent, hello, humansOf, identityOf, reviewersOf, 
 import { branchFor, claim, claimRefusal, readClaim, claimsHeld, heartbeat, unnamedClaimRefusal, isStaleFor, listClaims, release, type Claim } from './bus/claims.ts';
 import { inbox, listMessages, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
+import { renderMessage } from './bus/render.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
 import { crossCheckExternal, loadMatrix, MATRIX_DIR } from './matrix/load.ts';
 import { resolveExternal } from './matrix/external.ts';
@@ -328,10 +329,9 @@ function tryBus(repo: string): BusView | null {
   }
 }
 
+/** A message on stdout, with its bytes made safe for a terminal and its body framed (src/bus/render.ts). */
 function printMessage(m: Message) {
-  const meta = [m.kind, m.opp, m.replyTo ? `re ${m.replyTo}` : ''].filter(Boolean).join(' · ');
-  console.log(`── ${m.id}\n   from ${m.from} → ${m.to.join(', ')}  [${meta}]  ${ago(m.at)}\n`);
-  console.log(m.body.replace(/^/gm, '   ') + '\n');
+  console.log(renderMessage(m, { when: ago(String(m.at)), columns: process.stdout.isTTY ? process.stdout.columns : undefined }));
 }
 
 function readBody(positionals: string[]): string {
