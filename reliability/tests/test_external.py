@@ -893,6 +893,71 @@ print("MARKER", os.path.exists(gate.marker_path("shop", token)), "LOCK", gate.re
         self.assertFalse(os.path.exists(self.path("verified")))
         self.assertEqual(self.releases(), [])
 
+    # ---- the GO mark and --abort cannot interleave (decision 0064)
+    ABORT = """
+import json, os, subprocess, sys
+def abort(token):                   # the real CLI, in its own process, like a second CI job
+    return subprocess.Popen([sys.executable, %r, "release", "shop", "--who", "ci", "--abort", token], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+""" % CLI[1]
+
+    def test_abort_inside_the_mark_go_window_waits_and_leaves_no_lock(self):
+        r = self.py(self.ABORT + '''
+from lodestar import gate
+token = gate.acquire("shop", "ci", "n")
+seen = {}
+def window(point):                  # mark_go has read the lock and written its temp file, and not yet renamed it: --abort lands here
+    if point != "mark_go":
+        return
+    p = seen["p"] = abort(token)
+    try:
+        p.wait(timeout=3)           # without the lane it finishes here and the rename below brings the lock back
+    except subprocess.TimeoutExpired:
+        pass
+    seen["finished_in_window"] = p.poll() is not None
+gate._in_lane = window
+gate.mark_go("shop", token)
+out, err = seen["p"].communicate(timeout=60)
+print(json.dumps({"rc": seen["p"].returncode, "err": err, "in_window": seen["finished_in_window"], "lock": gate.read_lock("shop"),
+                  "files": sorted(os.listdir(gate.LOCKS))}))
+''')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertFalse(out["in_window"], "--abort ran while mark_go held the lane")
+        self.assertEqual((out["rc"], out["err"]), (0, ""))
+        self.assertIsNone(out["lock"])                                          # the abort came second and removed the GO lock
+        self.assertEqual([f for f in out["files"] if f != "shop.run.lock"], [])  # no .tmp, no extra file
+        self.assertEqual([v for v, _ in self.releases()], ["aborted"])
+
+    def test_abort_that_wins_the_race_means_no_go_and_exit_1(self):
+        r = self.py(self.ABORT + '''
+from lodestar import gate
+real, seen = gate.evaluate, {}
+def checks_then_abort(app):         # the checks are green; --abort <token> (seen in --status) lands before the GO mark
+    res = real(app)
+    p = abort(gate.read_lock("shop")["token"])
+    seen["out"] = p.communicate(timeout=60) + (p.returncode,)
+    return res
+gate.evaluate = checks_then_abort
+try:
+    rc = gate.release("shop", "ci", "a note")
+    print(json.dumps({"rc": rc}))
+except SystemExit as e:
+    print(json.dumps({"exit": str(e), "abort": seen["out"], "lock": gate.read_lock("shop"), "files": sorted(os.listdir(gate.LOCKS))}))
+''')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertNotIn("rc", out, "GO was printed after the abort")
+        self.assertIn("was released while the gate ran (aborted elsewhere); not printing GO", out["exit"])
+        self.assertNotIn("GO ", r.stdout)
+        self.assertEqual(out["abort"][2], 0, out["abort"])
+        self.assertIsNone(out["lock"])
+        self.assertEqual([f for f in out["files"] if f != "shop.run.lock"], [])
+        self.assertEqual([v for v, _ in self.releases()], ["aborted"])
+        r = self.cli("release", "shop", "--who", "ci", "--note", "n")           # the lane is free for the next release
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.strip().splitlines()[-1].startswith("GO "))
+
     # ---- release: a timeout for each of the three commands, and the whole process group goes
     BG = "sleep 300 & echo $! > bg.pid; "              # a fake command that leaves a child behind and writes its pid down
 
