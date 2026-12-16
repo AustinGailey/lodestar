@@ -53,7 +53,7 @@ rationale:
 actuals:
   effort: 2
   completed_at: '2026-12-16'
-  pr: PRNUM
+  pr: https://github.com/AustinGailey/lodestar/pull/66
   notes: "openEvidence routes a token on an exact, case-sensitive `ghs_` prefix: an App
     installation token (Actions' GITHUB_TOKEN among them) is proven with GET
     /installation/repositories and never calls GET /user; a failed or wrongly shaped probe is
