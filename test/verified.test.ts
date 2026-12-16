@@ -197,13 +197,14 @@ test('off means no network: the CLI gives the same answer with humans absent and
   writeFileSync(join(a!, 'lodestar.yaml'), 'autonomy: { level: manual }\nhumans:\n  github: [octocat]\n  verified: true\n  decisions_issue: 7\n');
   const plan = run(['autonomy', 'check', 'plan', '--opp', 'OPP-0001']);
   assert.equal(plan.code, 1);
-  assert.match(plan.out, /^WAIT \(plan: human, level manual\): no GITHUB_TOKEN is set.*verified mode is on/);
+  // On in this checkout only: main has no lodestar.yaml to prove, so every check waits (decision 0071).
+  assert.match(plan.out, /^WAIT \(plan\): main has no lodestar\.yaml.*not proven.*verified mode is on/);
   const set = run(['autonomy', 'set', 'full'], { LODESTAR_AGENT: 'austin', LODESTAR_ROLE: 'human' });
   assert.notEqual(set.code, 0);
   assert.match(set.out, /verified mode is on.*`autonomy:` key of lodestar\.yaml on main/);
   const release = run(['autonomy', 'check', 'release'], { LODESTAR_AGENT: 'austin', LODESTAR_ROLE: 'human' });
   assert.equal(release.code, 1, 'a bus human is judged as an agent');
-  assert.match(release.out, /a human ships releases here\. verified mode is on.*OPP-0119/);
+  assert.match(release.out, /^WAIT \(release\): main has no lodestar\.yaml.*not proven.*verified mode is on/);
   const show = run(['autonomy']);
   assert.match(show.out, /verified mode: on\. Human decisions count only from GitHub logins octocat/);
   assert.match(show.out, /WARNING: no GITHUB_TOKEN/);
@@ -513,6 +514,17 @@ test('verified mode when the fetch of main fails: main as last fetched decides, 
   assert.equal(out.trim().split('\n').length, 1, out);
 });
 
+/** GitHub routes proving lodestar.yaml on main (decision 0071): `sha` is the squash merge of PR #40, which octocat approved. */
+const PROVEN_HEAD = '4040404040404040404040404040404040404040';
+const provenRoutes = (sha: string) => ({
+  [`/repos/o/r/commits?path=lodestar.yaml&sha=main&per_page=1`]: [{ sha }],
+  [`/repos/o/r/commits/${sha}/pulls`]: [{ number: 40, merged_at: '2026-12-01T00:00:00Z', merge_commit_sha: sha, head: { sha: PROVEN_HEAD } }],
+  '/repos/o/r/pulls/40/reviews': [{ id: 40, user: { login: 'octocat' }, state: 'APPROVED', commit_id: PROVEN_HEAD, submitted_at: '2026-12-01T00:00:00Z' }],
+  '/repos/o/r/issues/40/comments': [],
+  '/repos/o/r/issues/40/events': [],
+  [`/repos/o/r/compare/main...${PROVEN_HEAD}`]: { merge_base_commit: { sha: 'base40' } },
+});
+
 test('merge check: a PR whose checkout sets verified: false is still judged in verified mode when main has it on', () => {
   const { origin, clones: [a] } = makeRemote(1);
   const base = 'autonomy: { level: full }\nhumans:\n  github: [octocat]\n  verified: true\n';
@@ -521,6 +533,7 @@ test('merge check: a PR whose checkout sets verified: false is still judged in v
   execFileSync('git', ['add', 'lodestar.yaml'], { cwd: a! });
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '--quiet', '-m', 'verified on'], { cwd: a! });
   execFileSync('git', ['push', '--quiet', 'origin', 'HEAD:main'], { cwd: a! });
+  const mainSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: a!, encoding: 'utf8' }).trim();
   writeFileSync(join(a!, 'lodestar.yaml'), head);
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '--quiet', '-am', 'switch it off'], { cwd: a! });
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: a!, encoding: 'utf8' }).trim();
@@ -529,6 +542,7 @@ test('merge check: a PR whose checkout sets verified: false is still judged in v
 
   const dir = mkdtempSync(join(tmpdir(), 'lodestar-ghstub-'));
   const routes = {
+    ...provenRoutes(mainSha),
     '/user': { login: 'lodestar-bot' },
     '/repos/o/r/pulls/48/reviews': [],
     '/repos/o/r/issues/48/comments': [],
@@ -956,17 +970,20 @@ test('plan check through the CLI under plan: auto: a reviewer approval passes; a
     execFileSync('git', ['add', 'lodestar.yaml'], { cwd: a! });
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '--quiet', '-m', 'verified on'], { cwd: a! });
     execFileSync('git', ['push', '--quiet', 'origin', 'HEAD:main'], { cwd: a! });
+    const mainSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: a!, encoding: 'utf8' }).trim();
     hello(a!, 'builder', 'builder-a');
     hello(a!, 'reviewer', 'reviewer-r');
     const plan = post(a!, { id: 'builder-a', role: 'builder' }, { to: ['reviewer'], kind: 'decision-request', opp: 'OPP-0001', body: 'the plan' });
     post(a!, { id: 'reviewer-r', role: 'reviewer' }, { to: ['builder-a'], kind: 'decision', opp: 'OPP-0001', body: 'Approved', replyTo: plan.id });
     const dir = mkdtempSync(join(tmpdir(), 'lodestar-ghstub-'));
-    const routes = { '/user': { login: 'lodestar-bot' }, '/repos/o/r/issues/7/comments': [], '/graphql': graphql };
+    const routes = { ...provenRoutes(mainSha), '/user': { login: 'lodestar-bot' }, '/repos/o/r/issues/7/comments': [], '/graphql': graphql };
     const stub = join(dir, 'github.mjs');
+    // PR #40 (the one that proves lodestar.yaml on main) has no deletions, whatever the plan's issue has.
     writeFileSync(
       stub,
-      `const routes = ${JSON.stringify(routes)};\n` +
-        `globalThis.fetch = async (u) => { const p = new URL(String(u)); const key = (p.pathname + p.search).replace(/[?&]per_page=100&page=\\d+$/, ''); ` +
+      `const routes = ${JSON.stringify(routes)};\nconst none = ${JSON.stringify(deletionPage([]))};\n` +
+        `globalThis.fetch = async (u, init) => { const p = new URL(String(u)); const key = (p.pathname + p.search).replace(/[?&]per_page=100&page=\\d+$/, ''); ` +
+        `if (key === '/graphql' && JSON.parse(init.body).variables.number === 40) return new Response(JSON.stringify(none), { status: 200 }); ` +
         `return key in routes ? new Response(JSON.stringify(routes[key]), { status: 200 }) : new Response('not found', { status: 404 }); };\n`,
     );
     const env = { ...process.env, LODESTAR_AGENT: 'builder-a', LODESTAR_ROLE: 'builder', GITHUB_TOKEN: 't', GITHUB_REPOSITORY: 'o/r' };

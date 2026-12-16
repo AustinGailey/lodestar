@@ -55,7 +55,8 @@ import { approveVerdict, duePosts, heldNote, isHumanActor, legalCleared, legalGa
 import { describeResult, heldSummary, runDue, runExitCode, shownChannel, shownId } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
 import { githubSlugSources, readLive } from './warroom/sources.ts';
-import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, oneLineText, openEvidence, publishInVerified, planEvidence, planWaits, repositoryPinWarning, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
+import { asMainConfig, mainSnapshot, trustedPolicy, verifiedMaybeOn } from './autonomy/provenance.ts';
+import { effectiveVerified, humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, oneLineText, openEvidence, publishInVerified, planEvidence, planWaits, repositoryPinWarning, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
 import { buildReport, indexSafeWarnings, renderReport } from './report/report.ts';
 import { init, pinWarning } from './init/init.ts';
 import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
@@ -532,14 +533,49 @@ async function describeVerified(repo: string): Promise<string | null> {
   return lines.join('\n');
 }
 
+/**
+ * The policy a check uses (OPP-0120, decision 0071). Verified mode off, in this checkout and in main
+ * as last fetched: exactly as before (the checkout's policy and the bus), with no fetch and no GitHub
+ * call, unless `atMain` (the plan and merge checks, which always read verified mode from main).
+ * Verified mode on: `autonomy:` and `humans:` come from one fetched origin/main commit, and count
+ * only when that lodestar.yaml's provenance is proven; otherwise the check waits, saying why.
+ */
+type Gated = { wait: string } | { wait?: undefined; verified: ReturnType<typeof verifiedConfig>; policy: Policy; humans: Set<string>; provenance?: string };
+async function gatedPolicy(repo: string, bus: BusView | null | (() => BusView | null), atMain = false): Promise<Gated> {
+  const viewOf = () => (typeof bus === 'function' ? bus() : bus);
+  const off = (verified: ReturnType<typeof verifiedConfig>): Gated => {
+    const view = viewOf();
+    const humans = decidingHumans(repo, view, verified);
+    return { verified, policy: currentPolicy(repo, view, humans), humans };
+  };
+  if (!atMain && !verifiedMaybeOn(() => verifiedConfig(repo), mainSnapshot(repo, { fetch: false }))) return off(null);
+  const snap = mainSnapshot(repo);
+  let verified: ReturnType<typeof verifiedConfig>;
+  try {
+    verified = effectiveVerified(() => verifiedConfig(repo), asMainConfig(snap));
+  } catch (e) {
+    return { wait: (e as Error).message.split('\n')[0]! };
+  }
+  if (!verified) return off(null);
+  const cfg = verified;
+  const trusted = await trustedPolicy(snap, () => githubAccess(repo, cfg));
+  if (!trusted.ok) return { wait: `${trusted.reason}. ${VERIFIED_NOTE}` };
+  return { verified, policy: trusted.policy, humans: decidingHumans(repo, viewOf(), verified), provenance: trusted.reason };
+}
+
 async function autonomy(repo: string, sub: string | undefined, positionals: string[], flags: Record<string, string | boolean | undefined>) {
   switch (sub ?? 'show') {
     case 'show': {
-      console.log(describe(policyOf(repo, tryBus(repo))));
+      const view = tryBus(repo);
+      const gated = await gatedPolicy(repo, view);
+      console.log(describe(gated.wait === undefined ? gated.policy : policyOf(repo, view)));
       // Which reviewer mode the repo is in (docs/dispatch.md): a repo setting, not part of the level.
       console.log(describeReviewers(shownReviewSettings(repo), maxAgentsOf(repo)).join('\n'));
       const verified = await describeVerified(repo);
       if (verified) console.log(verified);
+      // Verified mode: whether lodestar.yaml on main is proven, and so whether its policy counts (OPP-0120).
+      if (gated.wait !== undefined) console.log(`  provenance: NOT proven, every check waits: ${gated.wait}`);
+      else if (gated.provenance) console.log(`  provenance: proven: ${gated.provenance}`);
       return;
     }
     case 'set': {
@@ -563,21 +599,22 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
     case 'check': {
       const check = positionals[0] as Check;
       if (!(CHECKS as readonly string[]).includes(check)) fail(`autonomy check needs one of: ${CHECKS.join(', ')}`);
-      // The plan and merge checks read verified mode from main, so a branch can't switch it off for
-      // itself (decision 0049); the other checks still read this checkout (OPP-0120).
-      // When main can't be read at all, the check refuses rather than let the checkout decide.
-      let verified: ReturnType<typeof verifiedConfig>;
-      try {
-        verified = check === 'plan' || check === 'merge' ? verifiedAtMain(repo) : verifiedConfig(repo);
-      } catch (e) {
-        console.log(`WAIT (${check}): ${(e as Error).message.split('\n')[0]}`);
+      // Verified mode is read from main for every check, so a branch can't switch it off for itself
+      // (decisions 0049, 0071); the plan and merge checks always fetch main. With verified mode on, the
+      // policy is lodestar.yaml's on main, counted only once its provenance is proven (OPP-0120).
+      // When main can't be read, or the provenance isn't proven, the check refuses.
+      // The bus is fetched after main is read, so a check whose main can't be read refuses first.
+      let busView: BusView | undefined;
+      const bus = () => (busView ??= fetchBus(repo));
+      const gated = await gatedPolicy(repo, bus, check === 'plan' || check === 'merge');
+      if (gated.wait !== undefined) {
+        console.log(`WAIT (${check}): ${gated.wait}`);
         process.exit(1);
       }
+      const { verified, policy, humans } = gated;
+      const view = bus();
       // In verified mode a bus identity with the human role is judged as an agent (decision 0049).
       const agent = deciderOf(repo, requireAgent(repo), verified);
-      const view = fetchBus(repo);
-      const humans = decidingHumans(repo, view, verified);
-      const policy = currentPolicy(repo, view, humans);
       let v: { ok: boolean; reason: string };
       switch (check) {
         case 'work':
@@ -1135,8 +1172,9 @@ async function main(argv: string[]) {
       const view = fetchBus(repo);
       // Who is a person, for a claim's staleness (decision 0043); who decides, for the checks (decision 0049).
       const humans = humansOf(view);
-      const deciding = decidingHumans(repo, view);
-      const policy = currentPolicy(repo, view, deciding);
+      const gated = await gatedPolicy(repo, view);
+      if (gated.wait !== undefined) return console.log(`WAIT: ${gated.wait}`);
+      const { policy, humans: deciding } = gated;
       const selectAuto = policy.checks.select === 'auto';
       // In verified mode with a decisions issue, the heading and a pickup pause come from GitHub (decision 0050).
       const steer = await steering(repo);
@@ -1521,9 +1559,11 @@ async function main(argv: string[]) {
       const view = fetchBus(repo);
       // The same work check as `claim`, before anything is written. A quick item is new, so no human
       // `order` can name it yet: where a human assigns work, the human creates the item and orders it.
-      const humans = decidingHumans(repo, view);
-      const who = deciderOf(repo, currentAgent(repo) ?? { id: 'unregistered', role: 'builder' as const });
-      const work = withVerifiedNote(repo, workVerdict(currentPolicy(repo, view, humans), who, { humans }));
+      const gated = await gatedPolicy(repo, view);
+      if (gated.wait !== undefined) fail(`${gated.wait} \`quick\` cannot take work while the policy is unproven.`);
+      const { humans, policy: quickPolicy } = gated;
+      const who = deciderOf(repo, currentAgent(repo) ?? { id: 'unregistered', role: 'builder' as const }, gated.verified);
+      const work = withVerifiedNote(repo, workVerdict(quickPolicy, who, { humans }));
       if (!work.ok) fail(`${work.reason} \`quick\` cannot take work on its own here: ask the human to create the item and send you an \`order\` for it, then \`lodestar claim\` it.`);
       // A quick item is a pickup like any other, so the spend pause stops it too.
       const pickup = pickupVerdict(spendStatus(repo, view, humans), who, { steer: pickupPause(await steering(repo)) });
@@ -1602,10 +1642,12 @@ async function main(argv: string[]) {
       const refusal = claimRefusal(oppId, opp.agent_mode, agent, { forHuman, note: flags.note });
       if (refusal) fail(refusal);
       const view = tryBus(repo);
-      const humans = decidingHumans(repo, view);
-      const policy = currentPolicy(repo, view, humans);
+      const gated = await gatedPolicy(repo, view);
+      if (gated.wait !== undefined && !forHuman) fail(gated.wait);
+      const humans = gated.wait === undefined ? gated.humans : decidingHumans(repo, view);
+      const policy = gated.wait === undefined ? gated.policy : currentPolicy(repo, view, humans);
       // In verified mode a bus identity with the human role is judged as an agent here (decision 0049).
-      const decider = deciderOf(repo, agent);
+      const decider = deciderOf(repo, agent, gated.wait === undefined ? gated.verified : undefined);
       const work = withVerifiedNote(repo, workVerdict(policy, decider, { opp: oppId, messages: view ? thread(view, oppId) : [], humans }), 'a work order has no GitHub route yet (OPP-0119)');
       if (!work.ok && !forHuman) fail(work.reason);
       // The weekly spend cap: no new self-claim while pickup is paused, `--steal` included. A claim

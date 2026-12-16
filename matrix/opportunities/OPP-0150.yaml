@@ -1,0 +1,26 @@
+id: OPP-0150
+title: "Verified mode: proven main policy in the dispatch planner, posts
+  approve/publish and Observatory settings"
+type: build
+pillar: governance
+status: candidate
+summary: "The rest of OPP-0120, staged out by its plan approval (decision 0071).
+  OPP-0120 reads the automation policy from lodestar.yaml on main, counted only
+  when its provenance is proven, in every `lodestar autonomy check`, in the work
+  check inside next, claim and quick, and in `lodestar autonomy`. The dispatch
+  planner, `posts approve` and `posts publish`, the score command's work check,
+  `heading show` and the Observatory settings view still read the policy
+  synchronously from the checkout (currentPolicy). Route them through the same
+  proven main policy (an async preflight), so with verified mode on they wait,
+  saying why, when lodestar.yaml on main is not proven."
+source:
+  - OPP-0120
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "With verified mode on, the dispatch planner plans nothing and logs why
+    when lodestar.yaml on main is not proven; posts approve and publish, the
+    score command, heading show and the Observatory settings view use the policy
+    from main, and wait or say so when it is not proven"
+  - "Verified mode off: unchanged, with no fetch and no GitHub call (a test)"
+  - "Tests use fixtures only"

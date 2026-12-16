@@ -480,10 +480,12 @@ test('CLI wiring: with verified mode and a decisions issue but no token, pickup 
   assert.match(run(['report']).out, /Steering by reply\*\*\n- steering by reply is off: verified mode is on but humans\.decisions_issue is not set/);
 
   writeFileSync(join(a!, 'lodestar.yaml'), 'autonomy: { level: autopilot }\nhumans:\n  github: [octocat]\n  verified: true\n  decisions_issue: 7\n');
-  assert.match(run(['next']).out, /^PAUSED: pickup is paused: no GITHUB_TOKEN is set/);
+  // Verified mode is on in this checkout only: main has no lodestar.yaml to prove, so the policy
+  // doesn't count and pickup waits before steering is consulted (OPP-0120, decision 0071).
+  assert.match(run(['next']).out, /^WAIT: main has no lodestar\.yaml.*not proven/);
   const claim = run(['claim', 'OPP-0001']);
   assert.notEqual(claim.code, 0);
-  assert.match(claim.out, /pickup is paused: no GITHUB_TOKEN/);
+  assert.match(claim.out, /main has no lodestar\.yaml.*not proven/);
   assert.match(run(['heading']).out, /^heading: unknown \(no GITHUB_TOKEN is set/);
   const pull = run(['steer', 'pull']);
   assert.notEqual(pull.code, 0);
