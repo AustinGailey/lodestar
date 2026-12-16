@@ -40,7 +40,7 @@ acceptance:
 actuals:
   effort: 1
   completed_at: '2026-12-15'
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/49
   notes: "Added `recordText` and `heldSince` in src/bus/posts.ts. `lockView` cleans `by` with
     `recordText`; the lock lines quote it. `heldNote` cleans `since`; the take's refusal,
     `posts run` and `heldPosts` pass `heldSince`, never the raw `sendHeld.at`. Existing tests now
