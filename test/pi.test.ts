@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 import { git } from '../src/git.ts';
-import { NOT_FITTING_LIMIT, NOT_FITTING_REASONS, NOTE_MAX, PI_ID, PI_STATUSES, Pi, buildProposal, checkPis, describeProposal, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from '../src/matrix/pi.ts';
+import { NOT_FITTING_LIMIT, NOT_FITTING_REASONS, NOTE_MAX, PI_ID, PI_STATUSES, Pi, buildProposal, checkPis, describeProposal, multiLine, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from '../src/matrix/pi.ts';
 import { Opportunity } from '../src/matrix/schema.ts';
 import { MIN_SAMPLES } from '../src/matrix/velocity.ts';
 import { makeRemote } from './helpers.ts';
@@ -500,6 +500,16 @@ test('pi notes: one line, no control or direction-changing characters, bounded',
   assert.equal(oneLine('  a\r\nb\tc\u0000d\u2028e\u202ef\u200bg  '), 'a b c d e f g');
   assert.equal(oneLine('x'.repeat(NOTE_MAX + 50)).length, NOTE_MAX);
   assert.equal(oneLine('`npx lodestar pi select PI-01`'), '`npx lodestar pi select PI-01`');
+});
+
+test('multiLine: keeps line breaks, removes control, zero-width and direction-changing characters', () => {
+  assert.equal(multiLine('a\r\nb\rc\nd'), 'a\nb\nc\nd', 'CRLF and a lone CR become one newline');
+  assert.equal(multiLine('x\u001b[2Jy\u0007z\u007f\u009bw\u0085v'), 'x [2Jy z w v');
+  assert.equal(multiLine('a\u2028b\u2029c\u202ed\u2066e\u200bf\ufeffg\th'), 'a b c d e f g h');
+  assert.equal(multiLine('  lead kept  \n\u001b\n\nend\t'), '  lead kept\n\n\nend', 'trailing spaces go, blank lines stay');
+  assert.equal(multiLine('x'.repeat(5000)).length, 5000, 'not bounded by default');
+  assert.equal(multiLine('abcdef', 3), 'abc');
+  assert.equal(oneLine('a\nb'), 'a b', 'oneLine is unchanged');
 });
 
 // ── The commands ───────────────────────────────────────────────────────────────────────────────

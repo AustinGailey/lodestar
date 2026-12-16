@@ -1,0 +1,17 @@
+id: OPP-0140
+title: Observatory short() removes control and direction-changing characters
+  from bus text
+type: build
+pillar: security-stability
+status: candidate
+summary: src/warroom/model.ts short() cuts message, post and summary text for
+  the Observatory but keeps control, zero-width and direction-changing
+  characters (C0, C1, U+2028/2029, bidi overrides). The browser escapes HTML, so
+  the risk is spoofed or reordered text rather than terminal control; clean with
+  the shared character class from src/matrix/pi.ts and test with a hostile
+  message body.
+source:
+  - OPP-0111
+depends_on: []
+agent_mode: agent+review
+acceptance: []

@@ -2,7 +2,7 @@ id: OPP-0111
 title: inbox and thread print bus message bodies with control characters removed
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: lodestar inbox prints a message body as the sender wrote it, so an
   escape sequence or other control character in another agent's post reaches the
   reader's terminal (found in the fourth review of PR 1, carried from the third;
@@ -31,7 +31,13 @@ rationale:
     test/bus.test.ts."
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "`lodestar inbox` and `lodestar thread` print no C0 (other than newline), DEL,
+    C1, zero-width/direction or line/paragraph-separator character from any
+    message field, body included."
+  - A body's line breaks and visible text are kept.
+  - Stored messages are unchanged; the cleaning happens where they are printed.
+  - A CLI test with a hostile body and hostile header fields covers both commands.
 scores:
   value: 4
   time_criticality: 2
@@ -39,3 +45,12 @@ scores:
   feasibility: 9
   effort: 2
   toil_hours_per_week: 0
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/PRNUM
+  notes: "multiLine in src/matrix/pi.ts shares one character-class constant with
+    oneLine (oneLine unchanged); printMessage cleans id, from, to (a non-list is
+    tolerated), kind, opp, replyTo, at (an unparseable time is printed cleaned)
+    and the body. src/bus/messages.ts untouched. Follow-ups filed: OPP-0139
+    (posts list/show bodies) and OPP-0140 (Observatory short())."

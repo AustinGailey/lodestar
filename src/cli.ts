@@ -33,7 +33,7 @@ import { buildDashboard, type DashboardInputs, type Privacy } from './dashboard/
 import { renderDashboard } from './dashboard/render.ts';
 import { HistoryError, SPRINT_DIR, SPRINT_ID, buildBurndown, checkSprints, loadSprints, nextSprintId, planAcceptance, planDraft, readHistory, renderBurndown } from './matrix/sprint.ts';
 import { nameText, safeLine } from './untrusted.ts';
-import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
+import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, multiLine, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, matrixOnMain, statusOnMain } from './matrix/durable.ts';
 import { gateOf, prHead, requestReview, submitReview, VERDICTS, type Verdict } from './review/review.ts';
@@ -325,10 +325,19 @@ function tryBus(repo: string): BusView | null {
   }
 }
 
+/**
+ * Prints a bus message. Every field is another agent's text (or a hand edit's), so each is cleaned
+ * here, where it reaches the terminal: header fields to one line, the body keeping its line breaks.
+ */
 function printMessage(m: Message) {
-  const meta = [m.kind, m.opp, m.replyTo ? `re ${m.replyTo}` : ''].filter(Boolean).join(' · ');
-  console.log(`── ${m.id}\n   from ${m.from} → ${m.to.join(', ')}  [${meta}]  ${ago(m.at)}\n`);
-  console.log(m.body.replace(/^/gm, '   ') + '\n');
+  const field = (v: unknown) => (v === undefined || v === null ? '' : oneLine(String(v)));
+  const to = (Array.isArray(m.to) ? m.to : [m.to]).map(field).filter(Boolean).join(', ');
+  const replyTo = field(m.replyTo);
+  const meta = [field(m.kind), field(m.opp), replyTo ? `re ${replyTo}` : ''].filter(Boolean).join(' · ');
+  const at = String(m.at);
+  const when = Number.isNaN(Date.parse(at)) ? field(at) : ago(at);
+  console.log(`── ${field(m.id)}\n   from ${field(m.from)} → ${to}  [${meta}]  ${when}\n`);
+  console.log(multiLine(String(m.body ?? '')).replace(/^/gm, '   ') + '\n');
 }
 
 function readBody(positionals: string[]): string {

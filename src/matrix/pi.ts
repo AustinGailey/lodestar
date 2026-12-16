@@ -361,12 +361,29 @@ export function checkPis(pis: LoadedPi[], known: Iterable<string>): string[] {
   return errors;
 }
 
+/** C0 (tab and newline included), DEL, C1, zero-width, direction-changing and line/paragraph-separator characters. */
+const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g;
+
 /** Caller's text made safe to store and show: one line, no control or direction-changing characters, bounded. */
 export function oneLine(text: string, max = NOTE_MAX): string {
   return text
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g, ' ')
+    .replace(UNSAFE_TEXT, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+    .slice(0, max);
+}
+
+/**
+ * Caller's text made safe to print, keeping its line breaks: CRLF and a lone CR become a newline,
+ * every other character `oneLine` removes (tabs included) becomes a space, and trailing spaces go.
+ * Not bounded unless `max` is given.
+ */
+export function multiLine(text: string, max = Infinity): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(UNSAFE_TEXT, ' ').trimEnd())
+    .join('\n')
     .slice(0, max);
 }
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git } from '../src/git.ts';
@@ -9,7 +9,7 @@ import { BusConflict, fetchBus, isRetryable, transact } from '../src/bus/bus.ts'
 import { claim, claimRefusal, heartbeat, listClaims, release } from '../src/bus/claims.ts';
 import { inbox, listMessages, markRead, post, thread } from '../src/bus/messages.ts';
 import { reserveId } from '../src/bus/ids.ts';
-import { identityOf, type Agent } from '../src/bus/agents.ts';
+import { hello, identityOf, type Agent } from '../src/bus/agents.ts';
 import { makeRemote } from './helpers.ts';
 
 const alice: Agent = { id: 'builder-a', role: 'builder' };
@@ -184,4 +184,41 @@ test('claim: only main decides done; a branch marking its own item done can stil
   const res = await claimCli();
   assert.equal(res.code, 1);
   assert.match(res.out, /is done on main/);
+});
+
+test('inbox and thread print no control, zero-width or direction-changing character from any message field', () => {
+  const { clones: [a, b] } = makeRemote(2);
+  hello(b!, 'builder', 'builder-b');
+  const hostile = 'line one \u001b[2J\u001b]8;;https://x.example\u0007link\u001b]8;;\u0007 bell\u0007 c1\u009b31m\r\nline \u202etwo\u2066 sep\u2028par\u2029end\rline three';
+  post(a!, alice, { to: ['builder-b'], kind: 'fyi', opp: 'OPP-0001', body: hostile });
+  // A hand edit can put anything in the front matter: none of it may reach the terminal either.
+  const planted = [
+    '---',
+    'from: "evil\\e[31m\\u202e"',
+    'to: ["all", "OPP-0001", "builder-b\\u0007"]',
+    'kind: "fyi\\u009b2J"',
+    'opp: "OPP-0001\\u2028x"',
+    'replyTo: "\\e]0;title\\u0007prev"',
+    'at: "2026-01-01T00:00:00.000Z\\e[2J"',
+    '---',
+    '',
+    'planted \u001b[1mbody\u001b[0m\r\nsecond',
+    '',
+  ].join('\n');
+  transact(a!, 'hand edit', identityOf(alice), () => [{ path: 'messages/20260101T000000000Z-evil-0001.md', content: planted }]);
+
+  const env = { ...process.env, LODESTAR_AGENT: 'builder-b', LODESTAR_ROLE: 'builder' };
+  const run = (...args: string[]) => spawnSync(process.execPath, ['--import', tsx, cli, ...args], { cwd: b!, encoding: 'utf8', env });
+  const unsafe = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
+  for (const args of [['inbox', '--all'], ['thread', 'OPP-0001']]) {
+    const r = run(...args);
+    assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+    assert.doesNotMatch(r.stdout, unsafe, `${args.join(' ')} printed an unsafe character: ${JSON.stringify(r.stdout)}`);
+    assert.match(r.stdout, /from builder-a → builder-b {2}\[fyi · OPP-0001\]/);
+    assert.ok(r.stdout.includes('\n   line one  [2J ]8;;https://x.example link ]8;;  bell  c1 31m\n   line  two  sep par end\n   line three\n'), 'words and line breaks are kept');
+    assert.ok(r.stdout.includes('from evil [31m → all, OPP-0001, builder-b  [fyi 2J · OPP-0001 x · re ]0;title prev]  2026-01-01T00:00:00.000Z [2J\n'), `hand-edited header fields are cleaned: ${JSON.stringify(r.stdout)}`);
+    assert.ok(r.stdout.includes('\n   planted  [1mbody [0m\n   second\n'));
+  }
+  // Stored messages are unchanged: the cleaning happens where they are printed.
+  assert.ok(listMessages(fetchBus(b!)).some((m) => m.body === hostile.trim()));
 });

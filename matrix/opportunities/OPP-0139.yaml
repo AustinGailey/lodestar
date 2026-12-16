@@ -1,0 +1,15 @@
+id: OPP-0139
+title: posts list and posts show print post bodies with control characters removed
+type: build
+pillar: security-stability
+status: candidate
+summary: The posts subcommands print a queued post's body as its author wrote it
+  (the show helper used by posts list), so an escape sequence or other control
+  character in an agent's post reaches the reviewing human's terminal, as bus
+  message bodies did before OPP-0111. Print post bodies and header fields
+  through multiLine/oneLine (src/matrix/pi.ts) and test with a hostile body.
+source:
+  - OPP-0111
+depends_on: []
+agent_mode: agent+review
+acceptance: []
