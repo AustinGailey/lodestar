@@ -101,9 +101,18 @@ export function gateOf(view: BusView, pr: number, sha: string): PrGate {
   } else if (gate.state === 'success' && unread.length) {
     gate = withUnreadable(gate, pr, unread);
   } else if (!request && skipped.some((s) => s.path.endsWith('/request.json'))) {
-    gate = { state: 'pending', description: `The review request is unreadable (${requestPath(pr)}); a human must repair or remove it on the bus` };
+    gate = unreadableRequestGate(pr);
   }
   return { request, reviews, gate, skipped };
+}
+
+/**
+ * gateOf's gate for a PR whose review request (request.json) cannot be read: pending until a human
+ * repairs or removes it. Shared with every place that shows the gate (the Observatory), so the
+ * wording lives in one place.
+ */
+export function unreadableRequestGate(pr: number): Gate {
+  return { state: 'pending', description: `The review request is unreadable (${requestPath(pr)}); a human must repair or remove it on the bus` };
 }
 
 /**

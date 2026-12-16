@@ -113,7 +113,7 @@ test('Observatory and report: an unreadable review record shows the gate as gate
   const policy = resolve({ level: 'autopilot' }, 'file');
 
   const live = await readLive(repo, hank, { reliability: false });
-  assert.deepEqual(live.prs.map((p) => [p.request.pr, p.head, p.unreadable]), [[7, head, [bad]]]);
+  assert.deepEqual(live.prs.map((p) => [p.pr, p.head, p.unreadable]), [[7, head, [bad]]]);
   assert.ok(live.warnings.includes('review records for PR #7 are malformed; skipped'), 'the warning stays');
   const cli = gateOf(fetchBus(repo), 7, head).gate;
   assert.equal(cli.state, 'pending');
