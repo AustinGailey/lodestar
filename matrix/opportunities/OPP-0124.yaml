@@ -37,11 +37,22 @@ acceptance:
     of the code's own."
   - "Tests cover the reviewer's reproduction and variants (closing quotes, code fences, shell and
     markdown characters, curly quotes) in the unit functions and in `posts run` end to end."
+  - "Every other record-written field on a held line (the post's channel and id in `posts run` and
+    `reap`, and channel, id, ref, author, opp, schedule and the last send error in `posts list` and
+    `posts due`) goes through `recordText`, or the held note sits on a line of its own with no
+    record text on it. `recordText` keeps an allowlist of safe characters, so look-alikes of a
+    backtick or quote cannot mimic a code span. Tests cover a channel queued through the real CLI."
 actuals:
-  effort: 1
-  completed_at: '2026-12-15'
+  effort: 2
+  completed_at: '2026-12-16'
   pr: https://github.com/AustinGailey/lodestar/pull/49
   notes: "Added `recordText` and `heldSince` in src/bus/posts.ts. `lockView` cleans `by` with
     `recordText`; the lock lines quote it. `heldNote` cleans `since`; the take's refusal,
     `posts run` and `heldPosts` pass `heldSince`, never the raw `sendHeld.at`. Existing tests now
-    expect the quoted holder; one new test holds the reviewer's reproduction and five variants."
+    expect the quoted holder; one new test holds the reviewer's reproduction and five variants.
+    After review: `recordText` keeps only letters, digits, spaces and `.-_:/@+,` (no look-alikes).
+    `describeResult` (blocked, failed) and the `reap` held line show id and channel through it
+    (`shownId`, `shownChannel`). `posts list`/`due` print the held or sending note on a line of
+    its own under the post's first line, and that first line goes through `recordText` too when
+    a note follows. A new test queues the reviewer's channel through the CLI and spoofs the id,
+    ref, author, opp, schedule and send error, checked in `posts run`, `reap`, `posts list`/`due`."

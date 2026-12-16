@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BusConflict, fetchBus } from '../bus/bus.ts';
 import { RoleUnknown, type Agent } from '../bus/agents.ts';
-import { heldSince, listPosts, markPublished, newSendRun, publishedCommand, recordAttempt, SendLocked, takeSendLock, type QueuedPost } from '../bus/posts.ts';
+import { heldSince, listPosts, markPublished, newSendRun, publishedCommand, recordAttempt, recordText, SendLocked, takeSendLock, type QueuedPost } from '../bus/posts.ts';
 import { oneLine } from '../matrix/pi.ts';
 import { adapterFor, type PublishConfig } from './config.ts';
 import type { PostingAdapter } from '../channels/types.ts';
@@ -257,6 +257,10 @@ const LINK_MAX = 500;
  * and from errors: each part is cut to one bounded line without control or direction-changing
  * characters, on its own, so a long part cannot push the instruction at the end out of the line.
  */
+/** A post's id or channel, for a line that may carry an instruction: `recordText`, or words of this code's own. */
+export const shownId = (id: unknown) => recordText(id, PART_MAX) || 'a post whose id cannot be shown';
+export const shownChannel = (channel: unknown) => recordText(channel, PART_MAX) || 'a channel that cannot be shown';
+
 export function describeResult(r: RunResult): string {
   const id = oneLine(r.id, PART_MAX);
   const channel = oneLine(r.channel, PART_MAX);
@@ -271,10 +275,13 @@ export function describeResult(r: RunResult): string {
     case 'dry-run':
       // Only the built-in dry run writes the outbox file; another adapter that sends nothing (mock) just says so.
       return adapter && adapter !== 'dry-run' ? `dry run   ${id} to ${channel}${via}: nothing sent` : `dry run   ${id} to ${channel}: nothing sent, written to .lodestar/outbox/${id}.json`;
+    // These lines can carry an instruction (a held post, a lock that could not be taken), so the
+    // record-written id and channel in front of it go through `recordText`: no code span, quote or
+    // command characters, so they cannot fake the command the instruction gives.
     case 'blocked':
-      return `blocked   ${id} to ${channel}: ${detail}`;
+      return `blocked   ${shownId(r.id)} to ${shownChannel(r.channel)}: ${detail}`;
     case 'failed':
-      return `failed    ${id} to ${channel}${via}: ${detail}`;
+      return `failed    ${shownId(r.id)} to ${shownChannel(r.channel)}${via}: ${detail}`;
   }
 }
 

@@ -243,18 +243,23 @@ export function publishedCommand(id: unknown): string {
 const RECORD_TEXT_MAX = 100;
 
 /**
- * Text an agent wrote into a record (who holds a send lock, when a send was held), made safe to sit
- * next to an instruction: one bounded line with no control or direction-changing characters, and
- * none of the characters that make a code span, a quote, markdown or a shell command
- * (`` ` " ' $ | ; & < > \ ( ) [ ] { } * # ~ ``). So it cannot fake the command a held line
- * suggests, or close the quotes it is shown in; only `publishedCommand` puts a command on screen.
+ * Text an agent wrote into a record (who holds a send lock, a post's id or channel, when a send was
+ * held), made safe to sit on a line with an instruction: one bounded line that keeps only letters,
+ * digits, spaces and `. - _ : / @ + ,`. Everything else becomes a space: control and
+ * direction-changing characters, and every character that could make a code span, a quote, markdown
+ * or a shell command, look-alikes included (a fullwidth or modifier grave, other quotes, primes),
+ * and letters that show as nothing.
+ * A list of characters to keep, not to drop, so no look-alike gets through. So it cannot fake the
+ * command a held line suggests, or close the quotes it is shown in; only `publishedCommand` puts a
+ * command on screen.
  */
 export function recordText(text: unknown, max = RECORD_TEXT_MAX): string {
   if (typeof text !== 'string') return '';
   return text
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g, ' ')
-    .replace(/[`"'$|;&<>\\()[\]{}*#~\u2018\u2019\u201c\u201d]+/g, ' ')
-    .replace(/\s+/g, ' ')
+    .replace(/[^A-Za-z0-9\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{Nd} .\-_:/@+,]+/gu, ' ')
+    // Letters that show as nothing (Hangul fillers) could pass for spaces.
+    .replace(/[\u115f\u1160\u3164\uffa0]+/g, ' ')
+    .replace(/ +/g, ' ')
     .trim()
     .slice(0, max)
     .trim();
