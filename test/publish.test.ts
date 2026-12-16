@@ -15,7 +15,9 @@ import { approveVerdict, duePosts, heldPosts, isDue, legalCleared, legalGateFor,
 import { modulePath } from '../src/channels/adapters.ts';
 import { dryRunAdapter, loadAdapter, signatureOf, UncertainSendError, webhookAdapter } from '../src/publish/adapters.ts';
 import type { PostingAdapter } from '../src/channels/types.ts';
-import { describeResult, heldSummary, runDue, runExitCode, type RunResult } from '../src/publish/run.ts';
+import { describeResult, heldSummary, runDue, runExitCode, type RunResult, type SendCheck } from '../src/publish/run.ts';
+import { busPostIds, sendHold, type Steering } from '../src/autonomy/steer.ts';
+import type { Comment } from '../src/autonomy/verified.ts';
 import { makeRemote } from './helpers.ts';
 
 const author: Agent = { id: 'herald-a', role: 'builder' };
@@ -1234,4 +1236,113 @@ test('posts run on the command line: exit 0, 3 and 1, and a held post is left by
   assert.match(failed.out, /^failed    plain to plain/m);
   assert.match(failed.out, /^1 post\(s\) held: /m, 'the held line is still printed');
   assert.equal(raw('old'), before);
+});
+
+// Steering by reply at the send step (decision 0069). Fixture reads only: nothing here calls GitHub.
+const steerAt = (comments: Comment[], state: 'ok' | 'shared' | 'missing' = 'ok'): Steering => ({
+  setup: { state: 'on', cfg: { logins: new Set(['octocat']), decisionsIssue: 7 }, issue: 7 },
+  read: { issue: 7, state, slug: 'acme/app', logins: new Set(['octocat']), comments: state === 'missing' ? [] : comments, ...(state === 'missing' ? { reason: 'no GITHUB_TOKEN is set' } : state === 'shared' ? { reason: 'agents use a listed account' } : {}) },
+});
+let steerComment = 5000;
+const line = (body: string, after: string, minutes: number, edited = false): Comment => ({ id: steerComment++, login: 'octocat', body, createdAt: new Date(Date.parse(after) + minutes * 60_000).toISOString(), edited });
+/** A `steer` option over a list of reads, one per call (the last repeats); a thrown Error stands for a failed read. */
+const steerOf = (dir: string, reads: (Steering | Error)[], calls = { n: 0 }) => async (): Promise<SendCheck> => {
+  const s = reads[Math.min(calls.n++, reads.length - 1)]!;
+  if (s instanceof Error) throw s;
+  const ids = busPostIds(fetchBus(dir));
+  return (p) => sendHold(s, p, ids);
+};
+
+test('posts run (0069): a GitHub hold stops an approved post before the adapter; others still go; nothing is written', async () => {
+  const { clones: [a, b] } = makeRemote(2);
+  const c = cfg({});
+  const fake = counting();
+  const ready = (body: string) => {
+    const p = queuePost(a!, author, { channel: 'linkedin', body });
+    decidePost(b!, human, p.id, 'approve');
+    return p;
+  };
+  const held = ready('a human holds this one after it was approved');
+  const free = ready('nobody says anything about this one');
+  const s = steerAt([line(`post ${held.id}: hold`, held.queuedAt, 30)]);
+  const before = stored(a!, held.id);
+  const results = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => fake.adapter, steer: steerOf(b!, [s]) });
+  const by = new Map(results.map((r) => [r.id, r]));
+  assert.deepEqual(fake.sent, [free.id], 'the held post never reaches the adapter');
+  assert.equal(by.get(held.id)!.outcome, 'blocked');
+  assert.match(by.get(held.id)!.detail!, /^held on GitHub: `post .*` by octocat \(https:\/\/github\.com\/acme\/app\/issues\/7#issuecomment-\d+\), so it is not sent\. A listed login's unedited comment line `post \S+: Approved` on issue #7 releases it$/);
+  assert.equal(by.get(held.id)!.held, undefined, 'not a send hold: no exit 3');
+  assert.equal(by.get(free.id)!.outcome, 'published');
+  assert.equal(runExitCode(results), 0);
+  assert.deepEqual(stored(a!, held.id), before, 'no attempt, no lock, no send hold on the bus');
+  assert.ok(!existsSync(join(b!, '.lodestar', 'held', `${held.id}.json`)));
+  assert.match(describeResult(by.get(held.id)!), /^blocked   \S+ to linkedin: held on GitHub/);
+
+  // A newer unedited Approved in ok releases it; under shared it stays held.
+  const approvedAgain = steerAt([line(`post ${held.id}: hold`, held.queuedAt, 30), line(`post ${held.id}: Approved`, held.queuedAt, 40)]);
+  const shared = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => fake.adapter, steer: steerOf(b!, [steerAt(approvedAgain.read!.comments, 'shared')]) });
+  assert.equal(shared[0]!.outcome, 'blocked');
+  assert.match(shared[0]!.detail!, /the hold stands until verified mode is turned off/);
+  const released = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => fake.adapter, steer: steerOf(b!, [approvedAgain]) });
+  assert.deepEqual(released.map((r) => [r.id, r.outcome]), [[held.id, 'published']]);
+});
+
+test('posts run (0069): unreadable GitHub blocks every due post, writes nothing, keeps exit 0; the next run tries again', async () => {
+  const { clones: [a, b] } = makeRemote(2);
+  const c = cfg({});
+  const fake = counting();
+  const p = queuePost(a!, author, { channel: 'linkedin', body: 'GitHub is down' });
+  decidePost(b!, human, p.id, 'approve');
+  const q = queuePost(a!, author, { channel: 'linkedin', body: 'so is this one' });
+  decidePost(b!, human, q.id, 'approve');
+  const commit = fetchBus(a!).commit;
+  for (const reads of [[steerAt([], 'missing')], [new Error('GitHub answered 502')], [steerAt([]), new Error('bus fetch failed')]] as (Steering | Error)[][]) {
+    const results = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => fake.adapter, steer: steerOf(b!, reads) });
+    assert.deepEqual(results.map((r) => r.outcome), ['blocked', 'blocked'], 'each due post is judged and blocked');
+    for (const r of results) {
+      assert.match(r.detail!, /^not sent: .*(no GITHUB_TOKEN is set|could not be read \((GitHub answered 502|bus fetch failed)\))/);
+      assert.match(r.detail!, /The next run tries again/);
+      assert.equal(r.held, undefined);
+    }
+    assert.equal(runExitCode(results), 0);
+    assert.deepEqual(fake.sent, [], 'the adapter is never called');
+    assert.equal(fetchBus(a!).commit, commit, 'nothing is written to the bus');
+    assert.ok(!existsSync(join(b!, '.lodestar', 'held')));
+  }
+  // GitHub is back: the next run sends.
+  const back = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => fake.adapter, steer: steerOf(b!, [steerAt([])]) });
+  assert.deepEqual(back.map((r) => r.outcome), ['published', 'published']);
+});
+
+test('posts run (0069): a hold that lands after the early check is caught in the take; a dry run reports it; the sent-marker path ignores it', async () => {
+  const { clones: [a, b] } = makeRemote(2);
+  const c = cfg({});
+  const fake = counting();
+  const p = queuePost(a!, author, { channel: 'linkedin', body: 'held between the early check and the take' });
+  decidePost(b!, human, p.id, 'approve');
+  const hold = steerAt([line(`post ${p.id}: hold`, p.queuedAt, 1)]);
+  const calls = { n: 0 };
+  const [late] = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => fake.adapter, steer: steerOf(b!, [steerAt([]), hold], calls) });
+  assert.equal(calls.n, 2, 'read once at the start, once again right before the take');
+  assert.equal(late!.outcome, 'blocked');
+  assert.match(late!.detail!, /^held on GitHub/);
+  assert.deepEqual(fake.sent, []);
+  assert.equal(stored(a!, p.id).sending, undefined, 'the take refused: no lock');
+
+  // A dry run says what a real run would.
+  const [dry] = await runDue(b!, approver, { config: c, env: {}, dryRun: true, steer: steerOf(b!, [steerAt([]), hold]) });
+  assert.equal(dry!.outcome, 'blocked');
+  assert.match(dry!.detail!, /^held on GitHub/);
+  assert.ok(!existsSync(join(b!, '.lodestar', 'outbox', `${p.id}.json`)));
+
+  // Without steer, the same run sends: the option is the only change.
+  const plain = await runDue(b!, approver, { config: c, env: {}, dryRun: true });
+  assert.equal(plain[0]!.outcome, 'dry-run');
+
+  // The sent marker: the post is already out and is only recorded, whatever GitHub says now.
+  mkdirSync(join(b!, '.lodestar', 'sent'), { recursive: true });
+  writeFileSync(join(b!, '.lodestar', 'sent', `${p.id}.json`), JSON.stringify({ id: p.id, at: new Date().toISOString() }) + '\n');
+  const [recorded] = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => fake.adapter, steer: steerOf(b!, [hold]) });
+  assert.equal(recorded!.outcome, 'published');
+  assert.deepEqual(fake.sent, []);
 });

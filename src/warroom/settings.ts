@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { humansOf, type Agent } from '../bus/agents.ts';
 import { verifiedConfig } from '../autonomy/verified.ts';
+import { headingUnknownLine, steeredHeading, type Steering } from '../autonomy/steer.ts';
 import { BusConflict, fetchBus, type BusView } from '../bus/bus.ts';
 import { claimsHeld, type Claim } from '../bus/claims.ts';
 import {
@@ -75,6 +76,8 @@ export interface SettingsView {
     setBy?: string;
     setAt?: string;
     line: string;
+    /** Why the heading the checks read is unknown (decision 0069), when it is: source is then `none` and the heading `{}`. Not `unknown`, which lists unknown item ids. */
+    headingUnknown?: string;
     /** lodestar.yaml's heading: what "clear" goes back to. */
     file: Heading | null;
     unknown: string[];
@@ -133,6 +136,12 @@ export interface SettingsContext {
   send?: (code: number, body: string, type?: string) => void;
   /** Called after a successful save, so the Observatory can rebuild its snapshot. */
   onChange?: () => unknown;
+  /**
+   * Steering by reply's read (decision 0069), for `GET /api/settings` only: `lodestar observatory`
+   * passes the CLI's own read, which calls nothing unless verified mode on main is on. Absent: the
+   * checkout's heading, as before. Tests inject fixtures.
+   */
+  steering?: (repo: string) => Promise<Steering>;
 }
 
 /** A request the panel got wrong (400), or one this identity may not make (403). */
@@ -152,6 +161,8 @@ interface World {
   /** The human identities (`humansOf`): a claim one of them holds is never stale, so its item is not a pick (decision 0043). */
   humans: Set<string>;
   heading: CurrentHeading;
+  /** Set when steering can't read the heading (decision 0069): it then selects nothing. */
+  headingUnknown?: string;
   fileHeading: Heading | null;
   policy: Policy;
   fileLevel: Level | null;
@@ -172,7 +183,7 @@ const quiet = <T>(read: () => T | null): T | null => {
   }
 };
 
-function liveWorld(ctx: SettingsContext): World {
+function liveWorld(ctx: SettingsContext, steering?: Steering): World {
   let view: BusView | null = null;
   let unreachable = '';
   try {
@@ -198,11 +209,15 @@ function liveWorld(ctx: SettingsContext): World {
         : !humans.has(ctx.me.id)
           ? `Read-only: "${ctx.me.id}" is not registered as a human on the bus, so anything it set would be ignored. Run \`npx lodestar hello --role human --id ${ctx.me.id}\` first, then reload.`
           : undefined;
+  // The heading the checks read (`next`, dispatch, `heading show`): GitHub's in verified mode with a
+  // decisions issue, or unknown. Without a steering read (preview, save): the checkout's, as before.
+  const steered = steering ? steeredHeading(steering, () => currentHeading(ctx.repo, view, deciding)) : { current: currentHeading(ctx.repo, view, deciding) };
   return {
     opportunities,
     claims: view ? claimsHeld(view).claims : [],
     humans,
-    heading: currentHeading(ctx.repo, view, deciding),
+    heading: steered.current,
+    ...('unknown' in steered && steered.unknown !== undefined ? { headingUnknown: steered.unknown } : {}),
     fileHeading: quiet(() => fileHeading(ctx.repo)),
     policy: currentPolicy(ctx.repo, view, deciding),
     fileLevel: quiet(() => fileSettings(ctx.repo))?.level ?? null,
@@ -285,12 +300,14 @@ function viewOf(ctx: SettingsContext, w: World): SettingsView {
       source: heading.source,
       ...(heading.setBy ? { setBy: heading.setBy } : {}),
       ...(heading.setAt ? { setAt: heading.setAt } : {}),
-      line: describeHeading(heading),
+      line: w.headingUnknown !== undefined ? headingUnknownLine(w.headingUnknown) : describeHeading(heading),
+      ...(w.headingUnknown !== undefined ? { headingUnknown: w.headingUnknown } : {}),
       file: w.fileHeading,
       unknown: unknownIds(heading.heading, w.opportunities.map((o) => o.id)),
       selectAuto,
     },
-    picks: picksOf(w, heading.heading, selectAuto),
+    // An unknown heading selects nothing: only a human's selections, as `next` does.
+    picks: picksOf(w, heading.heading, selectAuto && w.headingUnknown === undefined),
     offCourse: offCourseOf(w, heading.heading),
     autonomy: {
       level: policy.level,
@@ -317,6 +334,16 @@ function viewOf(ctx: SettingsContext, w: World): SettingsView {
 }
 
 export const readSettings = (ctx: SettingsContext): SettingsView => viewOf(ctx, worldOf(ctx));
+
+/**
+ * `GET /api/settings`: the view with the heading the checks read (decision 0069). The one path that
+ * reads GitHub, once per request, and only with verified mode on main on (or unknown). Demo, preview
+ * and save keep the synchronous `readSettings`.
+ */
+export async function readSettingsLive(ctx: SettingsContext): Promise<SettingsView> {
+  if (ctx.demo || !ctx.steering) return readSettings(ctx);
+  return viewOf(ctx, liveWorld(ctx, await ctx.steering(ctx.repo)));
+}
 
 const issues = (e: { issues: { path: PropertyKey[]; message: string }[] }) => e.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ');
 
@@ -431,7 +458,7 @@ export async function settingsRoutes(req: IncomingMessage, res: ServerResponse, 
       } else if (path === '/settings/panel.js') {
         if (existsSync(PANEL)) send(200, readFileSync(PANEL, 'utf8'), 'text/javascript');
         else refuse(404, 'the course panel script is missing from this build');
-      } else if (path === '/api/settings') send(200, JSON.stringify(readSettings(ctx)));
+      } else if (path === '/api/settings') send(200, JSON.stringify(await readSettingsLive(ctx)));
       else refuse(404, 'not found');
       return true;
     }

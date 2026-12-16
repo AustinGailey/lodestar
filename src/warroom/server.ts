@@ -21,6 +21,7 @@ import { DemoWorld } from './demo.ts';
 import { fingerprint, readLive } from './sources.ts';
 import { isCommand, LiveCommander, type Commander } from './commands.ts';
 import { settingsRoutes } from './settings.ts';
+import type { Steering } from '../autonomy/steer.ts';
 import type { Snapshot } from './types.ts';
 import { importMap, loadVendor, VENDOR_PREFIX, vendorFile } from './vendor.ts';
 
@@ -67,6 +68,8 @@ export interface WarroomOptions {
   three?: boolean;
   /** A portfolio file listing sibling projects for the sky (see docs/observatory.md). */
   portfolio?: string;
+  /** Steering by reply's read, for the course panel's GET (decision 0069). Absent: the panel reads the checkout, as before. */
+  steering?: (repo: string) => Promise<Steering>;
 }
 
 export async function snapshotOnce(opts: Omit<WarroomOptions, 'port'>): Promise<Snapshot> {
@@ -139,7 +142,7 @@ export async function serve(opts: WarroomOptions): Promise<{ url: string; close:
     if (!localHost(req)) return send(403, JSON.stringify({ ok: false, message: 'local only' }));
     const path = new URL(req.url ?? '/', 'http://localhost').pathname;
     try {
-      if (await settingsRoutes(req, res, { repo: opts.repo, me: opts.me, demo: opts.demo, token, onChange: rebuild })) return;
+      if (await settingsRoutes(req, res, { repo: opts.repo, me: opts.me, demo: opts.demo, token, onChange: rebuild, ...(opts.steering ? { steering: opts.steering } : {}) })) return;
       if (req.method === 'GET' && (path === '/' || path === '/index.html')) {
         const nonce = randomBytes(16).toString('base64');
         // The Host header already passed localHost(), so it is a loopback name and port.

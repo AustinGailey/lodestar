@@ -411,7 +411,21 @@ every post on the bus in any state, unreadable records included, never only the 
   Only a listed login's lines count. A line that widens what agents may do (`Approved`, `resume`, a
   heading) counts only from an unedited comment while agents have their own GitHub account; a hold
   or a pause counts from an edited comment and under shared credentials too. The newest line that
-  counts wins. A post line counts only after the post was queued and only while it is still queued.
+  counts wins. A post line counts only after the post was queued. While the post is queued it
+  decides the publish check; once it is approved, a hold still stops it at the send step.
+- **A hold stops an approved post before it is sent** (decision 0069). `posts run` reads the issue
+  for every due post: a hold written after the post was queued, that no newer counted `Approved`
+  released, stops it before the adapter is called (a hold that raced the agent's approval counts
+  too). It is reported as `blocked` with the login and a link, writes nothing to the bus and does
+  not change the exit code. In `ok` an unedited `post <ID>: Approved` newer than the hold releases
+  it; under shared credentials no approval counts, so the hold stands until verified mode is turned
+  off. If the issue can't be read, no post is sent and the next run tries again. The read happens
+  right before the send lock is taken, so a hold written in the seconds between that read and the
+  take is missed.
+- **The Observatory shows the same heading.** The course panel's `GET /api/settings` reads the
+  issue once per request and shows the heading the checks read: GitHub's (`set on GitHub by ...`),
+  or unknown with why, in which case it picks only what a human selected. Previews and saves keep
+  reading the checkout, as before.
 - **Unreadable means stopped.** If the issue can't be read (no token, GitHub down), pickup is paused
   and says why, no hold window passes, and the heading is *unknown*: it selects nothing (items a
   human selected still come first) and never falls back to a wider heading. Under shared

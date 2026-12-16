@@ -55,7 +55,7 @@ All routes answer on localhost only, with the same checks as the Observatory's c
 
 | Route | Body | Returns |
 |---|---|---|
-| `GET /api/settings` | | The whole view: `me`, `canSet`, `heading`, `picks`, `offCourse`, `autonomy`, `options`, `demo` |
+| `GET /api/settings` | | The whole view: `me`, `canSet`, `heading`, `picks`, `offCourse`, `autonomy`, `options`, `demo`. In verified mode with a decisions issue it reads GitHub once per request and shows the heading the checks read (decision 0069): source `github`, or source `none` with `heading.headingUnknown` and only human-selected picks when it can't be read. Previews, saves and demo mode don't read GitHub |
 | `POST /api/settings/preview` | `{ heading }` | `{ ok, picks, offCourse, line, unknown }`. No write |
 | `POST /api/settings/heading` | `{ heading }`, a heading object or `null` to clear | `{ ok, message, settings }` |
 | `POST /api/settings/autonomy` | `{ level, checks?, hold_hours? }` | `{ ok, message, settings }` |

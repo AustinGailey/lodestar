@@ -77,6 +77,23 @@ blocked   <id> to <channel>: another run is sending it (by <agent>, since <time>
 taken only for a post that is already approved, past the legal gate and due, and it lets nobody
 skip either gate.
 
+**A hold on GitHub** (verified mode with a decisions issue, decision 0069). For each due post
+`posts run` reads the decisions issue, and the post ids its handles resolve against, right before
+it takes the lock; the take then judges the post against that read inside the bus transaction,
+without calling GitHub. A listed login's `post <ID>: hold` written after the post was queued stops
+it there, and the adapter is never called:
+
+```
+blocked   <id> to <channel>: held on GitHub: `post <id>: ...` by <login> (<link>), so it is not sent. ...
+```
+
+This is not a send hold: nothing is written to the bus and the exit code stays 0. If the issue
+can't be read the post is `blocked` the same way (`not sent: ...`) and the next run tries again.
+The early check and a dry run say the same; a post with a sent marker is only recorded. **The gap:**
+GitHub can't be part of the bus transaction, so a hold written after that read and before the take
+(seconds) is missed, and the post ids may be stale by as much. With verified mode off or without a
+decisions issue nothing is read and `posts run` behaves as before.
+
 **When the lock goes away.** In the same bus commit that records the result:
 
 - the post is recorded as published (by the run, or by `posts published`);

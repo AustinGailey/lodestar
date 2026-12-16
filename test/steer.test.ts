@@ -29,6 +29,7 @@ import {
   steerFooter,
   steeredHeading,
   steeredPublish,
+  sendHold,
   steerSetup,
   type Receipt,
   type SteerRead,
@@ -658,4 +659,55 @@ test('handles in the log: the footer and the needs-you line print the handle whe
   assert.match(renderReport([on]), new RegExp(`- \`post ${H}: hold\``));
   assert.equal(buildReport(input, policy, new Set(), { steering: steering([]), postIds: [POST_ID, TWIN] }).needsYou[0]!.what, `post ${POST_ID} to linkedin`);
   assert.equal(buildReport(input, policy, new Set(), { postIds: [POST_ID] }).needsYou[0]!.what, `post ${POST_ID} to linkedin`, 'steering off: no handle');
+});
+
+test('send hold (decision 0069): a hold since queuing stops an approved post; only an unedited ok approval releases it', () => {
+  const approved = post({ state: 'approved', queuedAt: hoursAgo(4), decidedAt: hoursAgo(2), decidedBy: 'builder-b' } as Partial<QueuedPost>);
+  const ids = [POST_ID];
+  const held = (s: Steering, p: QueuedPost = approved, i: string[] | undefined = ids) => sendHold(s, p, i);
+  // Off, inert, silence, and a post not at the send step: nothing to say.
+  assert.equal(held(OFF), undefined);
+  assert.equal(held({ setup: { state: 'inert', reason: 'x' } }), undefined);
+  assert.equal(held(steering([])), undefined);
+  const hold = comment('octocat', `post ${POST_ID}: hold`, hoursAgo(1));
+  assert.equal(held(steering([hold]), post({ state: 'queued' })), undefined, 'a queued post is the publish check\'s');
+  // (a) a hold written after queuing but before the approval: it raced the approval, and still holds.
+  const raced = comment('octocat', `post ${POST_ID}: hold`, hoursAgo(3));
+  const v = held(steering([raced]))!;
+  assert.equal(v.ok, false);
+  assert.match(v.reason, /^held on GitHub: `post .*` by octocat \(https:\/\/github\.com\/acme\/app\/issues\/7#issuecomment-\d+\), so it is not sent/);
+  assert.match(v.reason, /unedited comment line `post 20261215T080000000Z-builder-a-1a2b: Approved` on issue #7 releases it/);
+  // (b) a hold written after the approval.
+  assert.equal(held(steering([hold]))!.ok, false);
+  // (c) ok: an unedited Approved newer than the hold sends.
+  const approve = comment('octocat', `post ${POST_ID}: Approved`, hoursAgo(0.5));
+  assert.equal(held(steering([hold, approve])), undefined);
+  // (d) shared, or an edited Approved: the hold stands, and the words say what ends it.
+  const shared = held(steering([hold, approve], 'shared'))!;
+  assert.equal(shared.ok, false);
+  assert.match(shared.reason, /an approval can't count and rejecting on the bus is refused in verified mode: the hold stands until verified mode is turned off/);
+  assert.doesNotMatch(shared.reason, /releases it/);
+  assert.equal(held(steering([hold, comment('octocat', `post ${POST_ID}: Approved`, hoursAgo(0.5), true)]))!.ok, false, 'an edited approval does not count');
+  // An edited hold still holds, and a hold under shared holds.
+  assert.equal(held(steering([comment('octocat', `post ${POST_ID}: hold`, hoursAgo(1), true)]))!.ok, false);
+  assert.equal(held(steering([hold], 'shared'))!.ok, false);
+  // (e) handles: a hold by handle holds; an ambiguous handle's hold holds every match; its approval releases nothing.
+  assert.equal(held(steering([comment('octocat', `post ${H}: hold`, hoursAgo(1))]))!.ok, false);
+  assert.equal(sendHold(steering([comment('octocat', `post ${H}: hold`, hoursAgo(1))]), approved, undefined), undefined, 'no id list: a handle line never counts');
+  const twin = post({ id: TWIN, state: 'approved', queuedAt: hoursAgo(4) });
+  const ambHold = comment('octocat', `post ${H}: hold`, hoursAgo(1));
+  assert.equal(held(steering([ambHold]), approved, [POST_ID, TWIN])!.ok, false);
+  assert.equal(held(steering([ambHold]), twin, [POST_ID, TWIN])!.ok, false);
+  assert.equal(held(steering([hold, comment('octocat', `post ${H}: Approved`, hoursAgo(0.5))]), approved, [POST_ID, TWIN])!.ok, false, 'an ambiguous approval does not release');
+  assert.equal(held(steering([hold, comment('octocat', `post ${H}: Approved`, hoursAgo(0.5))]), approved, [POST_ID]), undefined, 'a unique handle approval does');
+  // (f) a hold written before queuedAt is ignored; (g) a login not listed is ignored.
+  assert.equal(held(steering([comment('octocat', `post ${POST_ID}: hold`, hoursAgo(5))])), undefined);
+  assert.equal(held(steering([comment('mallory', `post ${POST_ID}: hold`, hoursAgo(1))])), undefined);
+  // Unreadable (no token, failed read, setup unknown): refused, fail closed, and says the next run tries again.
+  const missing = held(steering([], 'missing'))!;
+  assert.equal(missing.ok, false);
+  assert.match(missing.reason, /^not sent: no GITHUB_TOKEN is set\. verified mode is on .* The next run tries again$/);
+  assert.doesNotMatch(missing.reason, /^held/);
+  const unknown: Steering = { setup: { state: 'unknown', reason: 'main unreadable' }, read: { issue: 0, state: 'missing', reason: 'whether verified mode is on is unknown (main unreadable)', logins: new Set(), comments: [] } };
+  assert.match(held(unknown)!.reason, /^not sent: whether verified mode is on is unknown/);
 });

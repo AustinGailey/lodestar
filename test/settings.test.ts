@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import { hello, identityOf, type Agent } from '../src/bus/agents.ts';
 import { fetchBus, transact } from '../src/bus/bus.ts';
 import { serve } from '../src/warroom/server.ts';
-import { parseHeading, previewHeading, readSettings, saveAutonomy, saveHeading, type HeadingPreview, type SaveResult, type SettingsView } from '../src/warroom/settings.ts';
+import { parseHeading, previewHeading, readSettings, readSettingsLive, saveAutonomy, saveHeading, type HeadingPreview, type SaveResult, type SettingsView } from '../src/warroom/settings.ts';
 import { makeRemote, OPP_YAML } from './helpers.ts';
+import { headingUnknownLine, readSteering, steerSetup, type Steering } from '../src/autonomy/steer.ts';
+import type { Fetcher } from '../src/autonomy/verified.ts';
 
 const human: Agent = { id: 'human', role: 'human' };
 const builder: Agent = { id: 'builder-a', role: 'builder' };
@@ -297,4 +299,44 @@ test('the Course panel names the Observatory when its server does not answer', (
   const panel = readFileSync(new URL('../src/warroom/settings-panel.js', import.meta.url), 'utf8');
   assert.match(panel, /the Observatory server did not answer/);
   assert.doesNotMatch(panel, /dashboard server/);
+});
+
+test('settings (0069): GET reads the heading the checks read: GitHub\'s, or unknown with why and only human picks; off is unchanged', async () => {
+  const repo = repoWithItems();
+  writeFileSync(join(repo, 'lodestar.yaml'), 'autonomy:\n  level: autopilot\n');
+  const ctx = { repo, me: human, demo: false, token: 'x' };
+  const on = { state: 'on' as const, cfg: { logins: new Set(['octocat']), decisionsIssue: 7 }, issue: 7 };
+  const fixture = (read: Steering['read']) => async () => ({ setup: on, read }) as Steering;
+
+  // ok: a listed login's heading line, as `next` and `heading show` read it.
+  const gh = await readSettingsLive({
+    ...ctx,
+    steering: fixture({ issue: 7, state: 'ok', slug: 'acme/app', logins: new Set(['octocat']), comments: [{ id: 1, login: 'octocat', body: 'heading: pillar=governance', createdAt: '2026-12-15T10:00:00Z', edited: false }] }),
+  });
+  assert.deepEqual([gh.heading.source, gh.heading.setBy, gh.heading.heading], ['github', 'octocat', { pillars: ['governance'] }]);
+  assert.match(gh.heading.line, /set on GitHub by octocat at 2026-12-15T10:00:00Z/);
+  assert.equal(gh.heading.headingUnknown, undefined);
+  assert.deepEqual(ids(gh.picks), ['OPP-0001', 'OPP-0002']);
+
+  // missing: unknown, never a wider heading; only what a human selected.
+  const reason = 'no GITHUB_TOKEN is set';
+  const unknown = await readSettingsLive({ ...ctx, steering: fixture({ issue: 7, state: 'missing', reason, logins: new Set(['octocat']), comments: [] }) });
+  assert.deepEqual([unknown.heading.source, unknown.heading.heading, unknown.heading.unknown], ['none', {}, []], '`unknown` still lists unknown item ids only');
+  assert.equal(unknown.heading.line, headingUnknownLine(reason));
+  assert.equal(unknown.heading.headingUnknown, reason);
+  assert.deepEqual(unknown.picks.map((p) => [p.id, p.via]), [['OPP-0001', 'selected']]);
+  assert.ok(readSettings(ctx).picks.length > 1, 'the sync path (preview, save) is unchanged and selects with the open heading');
+
+  // Off: the view equals today's, and GitHub is never called.
+  const calls: string[] = [];
+  const trap: Fetcher = async (path) => {
+    calls.push(path);
+    throw new Error('no network in these tests');
+  };
+  const off = await readSettingsLive({ ...ctx, steering: (r) => readSteering(steerSetup(r), { token: 't', slug: 'acme/app', fetcher: () => trap }) });
+  assert.deepEqual(off, readSettings(ctx));
+  assert.deepEqual(await readSettingsLive(ctx), readSettings(ctx), 'the default read, off: the same');
+  assert.deepEqual(calls, []);
+  // Demo never reads GitHub either.
+  assert.deepEqual(await readSettingsLive({ ...ctx, demo: true, steering: async () => { throw new Error('not called'); } }), readSettings({ ...ctx, demo: true }));
 });

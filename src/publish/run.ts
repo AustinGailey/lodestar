@@ -55,7 +55,17 @@ export interface RunOptions {
   humans?: Set<string>;
   /** Tests: stand in for the configured adapters. */
   adapterOf?: (post: QueuedPost) => Promise<PostingAdapter> | PostingAdapter;
+  /**
+   * Steering by reply at the send step (decision 0069). Given only when verified mode on main is on
+   * or unknown; absent, the run behaves exactly as without it. Each call reads the decisions issue
+   * (and the post ids) once and returns a pure check over that read, AND-ed with `sendVerdict`. It
+   * may throw: that post is then blocked, nothing is written, and the next run tries again.
+   */
+  steer?: () => Promise<SendCheck>;
 }
+
+/** A check over one steering read: a refusal, or undefined when it has nothing to say. Pure: no I/O. */
+export type SendCheck = (post: QueuedPost) => { ok: boolean; reason: string } | undefined;
 
 /** A local note that a post was sent, in case recording it on the bus fails: it is never sent twice from here. */
 const sentMarker = (repo: string, id: string) => join(repo, '.lodestar', 'sent', `${id}.json`);
@@ -78,6 +88,26 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
   const due = duePosts(all, now).slice(0, opts.limit ?? Infinity);
   // An approved post whose schedule cannot be read would otherwise wait forever, unseen.
   const out: RunResult[] = stuckPosts(all).map((p) => ({ id: p.id, channel: p.channel, outcome: 'blocked' as const, detail: scheduleProblem(p)! }));
+  // The latest steering read (decision 0069): undefined without `steer`; an Error when it failed.
+  let check: SendCheck | Error | undefined;
+  const refresh = async () => {
+    if (!opts.steer) return;
+    try {
+      check = await opts.steer();
+    } catch (e) {
+      check = e instanceof Error ? e : new Error(String(e));
+    }
+  };
+  const unread = (e: Error) => `not sent: the decisions issue could not be read (${firstLine(e)}). The next run tries again`;
+  // The send gate on one record: `sendVerdict`, then the steering hold. Synchronous over the last read.
+  const gate = (p: QueuedPost): { ok: boolean; reason: string } => {
+    const v = sendVerdict(opts.config, p, now, opts.humans);
+    if (!v.ok || check === undefined) return v;
+    if (check instanceof Error) return { ok: false, reason: unread(check) };
+    const h = check(p);
+    return h && !h.ok ? h : v;
+  };
+  if (due.length) await refresh();
   for (const listed of due) {
     const base = { id: listed.id, channel: listed.channel };
     // The id becomes a file name (the sent marker, the outbox) and it comes from a record agents write.
@@ -87,7 +117,8 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
     }
     let early: { ok: boolean; reason: string };
     try {
-      early = sendVerdict(opts.config, listed, now, opts.humans);
+      // A post with a sent marker is already out and is only recorded: the steering hold is not checked for it.
+      early = existsSync(sentMarker(repo, listed.id)) ? sendVerdict(opts.config, listed, now, opts.humans) : gate(listed);
     } catch (e) {
       // A role nobody can read (decision 0048): this post is blocked; the others are judged as usual.
       if (!(e instanceof RoleUnknown)) throw e;
@@ -106,10 +137,13 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
         // Nothing is sent on these two paths, so no lock is taken. The list above is a snapshot, and
         // earlier sends took time: a human may have pulled this post, or legal failed it, since.
         // Read it again and decide on what the bus says now.
+        // A dry run says what a real run would, so it reads steering again first; the sent-marker
+        // path does not: that post is already out and is only recorded.
+        if (adapter.dryRun) await refresh();
         const post = listPosts(fetchBus(repo)).find((p) => p.id === listed.id);
-        const gate = post ? sendVerdict(opts.config, post, now, opts.humans) : { ok: false, reason: `post ${listed.id} is no longer on the bus` };
-        if (!post || !gate.ok) {
-          out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: gate.reason });
+        const verdict = !post ? { ok: false, reason: `post ${listed.id} is no longer on the bus` } : adapter.dryRun ? gate(post) : sendVerdict(opts.config, post, now, opts.humans);
+        if (!post || !verdict.ok) {
+          out.push({ ...base, outcome: 'blocked', adapter: adapter.name, detail: verdict.reason });
           continue;
         }
         if (adapter.dryRun) {
@@ -160,11 +194,23 @@ export async function runDue(repo: string, agent: Agent, opts: RunOptions): Prom
     }
     const via = adapter.name;
 
+    // Read steering again as late as it can be (decision 0069): GitHub can't be part of the bus
+    // transaction, so the take judges this read. A hold written after this read and before the take
+    // (seconds) is missed, and the post ids it resolves handles against may be stale by as much.
+    if (opts.steer) {
+      await refresh();
+      if (check instanceof Error) {
+        out.push({ ...base, outcome: 'blocked', adapter: via, detail: unread(check) });
+        continue;
+      }
+    }
+
     // The take. It replaces "read again and check": the whole send gate, the hold and the lock are
     // decided on the record as it is inside one bus transaction, and the write is a compare-and-set.
     let post: QueuedPost;
     try {
-      post = takeSendLock(repo, agent, listed.id, run, (p) => sendVerdict(opts.config, p, now, opts.humans));
+      // `gate` is pure over the read above: no network while the take runs, and safe to run again on a retry.
+      post = takeSendLock(repo, agent, listed.id, run, gate);
     } catch (e) {
       // No take, no send: whatever went wrong, the adapter is not called.
       if (e instanceof SendLocked) {

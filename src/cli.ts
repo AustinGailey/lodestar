@@ -69,7 +69,7 @@ import { DOCS_HELP, docsCommand } from './docs/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS, DEFAULT_SIGNAL_DAYS, MIN_SIGNAL_DAYS, KEEP_PERIODS } from './bus/reaper.ts';
 import { dispatchState, effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
 import { dispatchPass, passLine, resetSlot } from './dispatch/dispatch.ts';
-import { busPostIds, headingUnknownLine, pickupPause, steerSetup, steeredHeading, steeredPublish, steeringFor, type Steering } from './autonomy/steer.ts';
+import { busPostIds, headingUnknownLine, pickupPause, sendHold, steerSetup, steeredHeading, steeredPublish, steeringFor, type Steering } from './autonomy/steer.ts';
 import { describePull, plansWaiting, pullRefusal, steerPull } from './autonomy/steer-pull.ts';
 import { DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher } from './dispatch/launcher.ts';
 import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, planVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
@@ -1824,7 +1824,8 @@ async function main(argv: string[]) {
         writeSnapshot(flags.out, await snapshotOnce(opts));
         return console.log(`wrote ${flags.out} (read-only snapshot${opts.demo ? ', demo data' : ''})`);
       }
-      const { url } = await serve({ ...opts, port: Number(flags.port ?? 4680), three: !flags['2d'] });
+      // The course panel shows the heading the checks read (decision 0069): the same steering read.
+      const { url } = await serve({ ...opts, port: Number(flags.port ?? 4680), three: !flags['2d'], steering });
       console.log(`Observatory ${opts.demo ? '(DEMO, fictional data) ' : ''}at ${url}  commands given as ${me.id}. Ctrl-C to stop.`);
       return new Promise<void>(() => {});
     }
@@ -2027,7 +2028,20 @@ async function main(argv: string[]) {
           const limit = flags.limit === undefined ? undefined : Number(flags.limit);
           if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) fail('--limit must be a positive whole number');
           // With LODESTAR_VAULT_DIR set, credentials go through the vault and each use is recorded (docs/vault.md).
-          const results = await withCredentials(process.env, agent.id, (credentials) => runDue(repo, agent, { config, dryRun: flags['dry-run'], limit, humans: decidingHumans(repo, fetchBus(repo)), credentials }));
+          // Steering by reply (decision 0069): only with verified mode on main on (or unknown, fail
+          // closed). Off or inert: no option, no GitHub call, the run is as before.
+          const setup = steerSetup(repo);
+          const steer =
+            setup.state === 'on' || setup.state === 'unknown'
+              ? async () => {
+                  const s = await steering(repo);
+                  const ids = busPostIds(fetchBus(repo));
+                  return (p: QueuedPost) => sendHold(s, p, ids);
+                }
+              : undefined;
+          const results = await withCredentials(process.env, agent.id, (credentials) =>
+            runDue(repo, agent, { config, dryRun: flags['dry-run'], limit, humans: decidingHumans(repo, fetchBus(repo)), credentials, ...(steer ? { steer } : {}) }),
+          );
           if (!results.length) return console.log('Nothing is due.');
           for (const r of results) console.log(describeResult(r));
           const summary = heldSummary(results);

@@ -3,7 +3,7 @@ title: "Steering by reply: hold an approved post before it is sent, and show the
   GitHub heading in the Observatory"
 type: build
 pillar: governance
-status: scored
+status: done
 summary: OPP-0052 reads a post line only while the post is queued, and the
   Observatory's settings panel still shows the checkout's heading in verified
   mode. Let a listed login's post hold also stop an approved post before the
@@ -45,3 +45,16 @@ rationale:
   effort: "Two independent changes (send-time hold and Observatory heading), each
     with fixture tests. Confidence medium. Evidence: src/publish/run.ts,
     src/warroom/settings.ts."
+actuals:
+  effort: 5
+  completed_at: '2026-12-16'
+  pr: TBD
+  notes: "sendHold (steer.ts) is AND-ed with sendVerdict in posts run at the early check, the dry-run
+    re-read and inside the send-lock take, only for approved posts and never on the sent-marker
+    path. Anchor is queuedAt, so a hold that raced the approval counts; an unedited ok Approved
+    newer than the hold releases it, shared never does. An unreadable GitHub (or a throw building
+    the check) blocks without held, exit 3 or any bus write. Steering and post ids are re-read right
+    before the take; the check inside the transaction is pure. Observatory GET /api/settings
+    (readSettingsLive) shows steeredHeading's value, unknown as source none plus headingUnknown and
+    human-only picks; the panel front end is untouched and OPP-0147 asks the human for its wording.
+    Decision 0069."
