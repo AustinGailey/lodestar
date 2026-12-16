@@ -1,8 +1,0 @@
-{
-  "opp": "OPP-0122",
-  "agent": "builder-e5a6",
-  "branch": "opp/OPP-0122-reliability-fault-subtests-stop-flaking",
-  "claimedAt": "2026-12-15T23:05:46.685Z",
-  "heartbeatAt": "2026-12-16T00:25:13.468Z",
-  "note": "quick: reliability fault subtests stop flaking"
-}
