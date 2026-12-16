@@ -42,7 +42,8 @@ acceptance:
   - "`humansOf` counts the bare id `human` as a human only when a presence
     record registers it with the human role"
   - a fresh repo's first human registers with `lodestar hello --role human`
-    (`--id human` for the bare id), and every refusal names that command
+    (`--id human` for the bare id), and `requireHuman` refusals name
+    `lodestar hello --role human --id <id>`
   - "`humansOf`, `isHumanActor` and the human-only writers are tested with the
     bare id unregistered and registered"
 scores:
