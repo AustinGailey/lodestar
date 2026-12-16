@@ -52,7 +52,7 @@ scores:
 actuals:
   effort: 2
   completed_at: '2026-12-15'
-  pr: PENDING
+  pr: https://github.com/AustinGailey/lodestar/pull/72
   notes: "RoleSet.of and RoleSet.unknown copy the id-to-files map (unknown freezes
     each list), so a caller cannot lift the refusal by clearing what unknown
     returns. New test/roleset-guard.test.ts scans src (comments, strings,
