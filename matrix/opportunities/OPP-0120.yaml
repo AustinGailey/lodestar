@@ -2,7 +2,7 @@ id: OPP-0120
 title: "Verified mode: lodestar.yaml provenance before the policy counts"
 type: build
 pillar: governance
-status: scored
+status: done
 summary: "Reviewer condition 5 on OPP-0049, scoped out of its first slice. With
   verified mode on, the automation level and the humans list come from
   lodestar.yaml on main. Before any check trusts them, require the newest commit
@@ -29,6 +29,13 @@ acceptance:
   - "Every check reads autonomy: and humans: from lodestar.yaml on main
     (fetched), never from the working checkout; a branch that changes them
     changes no check's answer for itself"
+  - "lodestar autonomy shows the provenance result and its reason"
+  - "Verified mode off: no extra GitHub call or fetch"
+  - "Acceptance 1 and 4 are narrowed (decision 0071) to every lodestar autonomy
+    check, the work check inside next, claim and quick, and lodestar autonomy;
+    the dispatch planner, posts approve/publish and Observatory settings are
+    OPP-0150. Acceptance 4 applies with verified mode on (at main or in the
+    checkout)"
 scores:
   value: 6
   time_criticality: 3
@@ -60,3 +67,16 @@ rationale:
     merge lines) plus moving all policy reads to main and fixture tests for each
     check. Confidence medium. Evidence: src/autonomy/verified.ts,
     src/autonomy/policy.ts."
+actuals:
+  effort: 8
+  completed_at: 2026-12-15
+  pr: https://github.com/AustinGailey/lodestar/pull/79
+  notes: "Staged scope per the plan approval (decision 0071): policy (autonomy:
+    and humans:) from one fetched origin/main commit plus lodestar.yaml
+    provenance (route A signature by a listed login via GraphQL, not signed by
+    GitHub; route B one squash-merged PR approved at its head under
+    mergeEvidence), enforced in every autonomy check and in next, claim and
+    quick, with a provenance line in lodestar autonomy. Verified mode off is
+    unchanged with no fetch and no GitHub call (tested). Dispatch planner,
+    posts approve/publish, score, heading show and Observatory settings are
+    OPP-0150."

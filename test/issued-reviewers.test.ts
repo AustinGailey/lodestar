@@ -885,7 +885,17 @@ test('verified × issued: `review status` and `autonomy check merge` agree; a bu
   const head = git(a, ['rev-parse', 'HEAD']);
   const yaml = readFileSync(join(a, 'lodestar.yaml'), 'utf8');
   const b64 = { encoding: 'base64', content: Buffer.from(yaml).toString('base64') };
+  // lodestar.yaml on main is proven (decision 0071): its newest commit is the squash merge of PR #40, which octocat approved.
+  git(a, ['fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main']);
+  const onMain = git(a, ['log', '-1', '--format=%H', 'refs/remotes/origin/main', '--', 'lodestar.yaml']);
+  const prHead = '4'.repeat(40);
   const routes = (reviews: unknown[]) => ({
+    [`/repos/o/r/commits?path=lodestar.yaml&sha=main&per_page=1`]: [{ sha: onMain }],
+    [`/repos/o/r/commits/${onMain}/pulls`]: [{ number: 40, merged_at: '2026-12-01T00:00:00Z', merge_commit_sha: onMain, head: { sha: prHead } }],
+    '/repos/o/r/pulls/40/reviews': [{ id: 40, user: { login: 'octocat' }, state: 'APPROVED', commit_id: prHead, submitted_at: '2026-12-01T00:00:00Z' }],
+    '/repos/o/r/issues/40/comments': [],
+    '/repos/o/r/issues/40/events': [],
+    [`/repos/o/r/compare/main...${prHead}`]: { merge_base_commit: { sha: 'base40' } },
     '/user': { login: 'lodestar-bot' },
     '/repos/o/r/pulls/7/reviews': reviews,
     '/repos/o/r/issues/7/comments': [],

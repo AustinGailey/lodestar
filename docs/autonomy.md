@@ -313,6 +313,20 @@ key not shown above. This repo does not switch it on; that is the human's call.
 
 While it is on:
 
+- **The policy comes from main, and only once it is proven (decision 0071).** Every
+  `lodestar autonomy check`, and the work check inside `next`, `claim` and `quick`, reads `autonomy:`
+  and `humans:` from `lodestar.yaml` on one fetched `origin/main` commit, never from the checkout,
+  so a branch that changes the level or sets `verified: false` changes no check for itself. That
+  policy counts only when the newest commit touching `lodestar.yaml` on main is signed (a valid
+  signature GitHub did not make itself) by a listed login, or is the merge commit of a merged PR a
+  listed login approved at its head (a review or `merge #N <sha>: Approved`, with no objection).
+  Otherwise every one of those checks waits and says why; `lodestar autonomy` prints a
+  `provenance:` line with the result. Git author and committer fields are never evidence. A commit
+  inside a non-squash merge is neither, so squash-merge changes to `lodestar.yaml`, or sign them.
+  **Setup step:** the commit that switches verified mode on must itself be provable that way, or
+  every check waits. The dispatch planner, `posts approve`/`publish` and the Observatory settings
+  view do not read the proven policy yet (OPP-0150). Turning verified mode off by a direct push to
+  main still turns it off (decision 0049's way out); branch protection is the guard for that.
 - **The bus speaks for no human.** An identity registered with the human role passes no check: it is
   judged as an agent, its `decision`, `order`, review, heading and level records stop counting,
   and `autonomy set` refuses. It can still send and read messages. Who is a *person* for a claim's

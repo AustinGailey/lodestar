@@ -66,7 +66,7 @@ export interface Policy {
   /** Hours each holdable check waits for a human objection before an agent may act. */
   hold: Record<HoldableCheck, number>;
   /** Where the policy came from: the built-in default, lodestar.yaml, or a bus override. */
-  source: 'default' | 'file' | 'bus';
+  source: 'default' | 'file' | 'bus' | 'main';
   setBy?: string;
   setAt?: string;
 }
@@ -121,10 +121,15 @@ export function fileSettings(repo: string): Settings | null {
   if (!existsSync(file)) return null;
   const doc = YAML.parse(readFileSync(file, 'utf8')) as { autonomy?: unknown } | null;
   if (!doc?.autonomy) return null;
-  const parsed = Settings.safeParse(doc.autonomy);
-  if (!parsed.success) throw new Error(`${CONFIG_FILE}: autonomy is invalid: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
+  return parseAutonomy(doc.autonomy);
+}
+
+/** The `autonomy:` key, validated. Throws, saying why (`where` names the file), when it is invalid. */
+export function parseAutonomy(raw: unknown, where: string = CONFIG_FILE): Settings {
+  const parsed = Settings.safeParse(raw);
+  if (!parsed.success) throw new Error(`${where}: autonomy is invalid: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
   const problem = validateSettings(parsed.data);
-  if (problem) throw new Error(`${CONFIG_FILE}: ${problem}`);
+  if (problem) throw new Error(`${where}: ${problem}`);
   return parsed.data;
 }
 
@@ -306,7 +311,7 @@ export function selectVerdict(policy: Policy): Verdict {
 }
 
 export function describe(policy: Policy): string {
-  const origin = policy.source === 'bus' ? `set by ${policy.setBy} at ${policy.setAt}` : policy.source === 'file' ? `from ${CONFIG_FILE}` : 'built-in default';
+  const origin = policy.source === 'bus' ? `set by ${policy.setBy} at ${policy.setAt}` : policy.source === 'file' ? `from ${CONFIG_FILE}` : policy.source === 'main' ? `from ${CONFIG_FILE} on main` : 'built-in default';
   const rows = CHECKS.map((c) => `  ${c.padEnd(8)} ${policy.checks[c].padEnd(6)} ${CHECK_INFO[c]}`);
   const windows = HOLDABLE_CHECKS.map((c) => `${c} ${policy.hold[c]}h${policy.checks[c] === 'hold' ? '' : ' (not on hold)'}`).join(', ');
   return `automation level: ${policy.level} (${origin})\n  ${LEVEL_INFO[policy.level]}\n${rows.join('\n')}\n  hold windows: ${windows}`;
