@@ -14,8 +14,8 @@
  * Evidence that can't be read counts as missing, never as granted, and it never falls back to bus
  * identities.
  *
- * Everything that reads GitHub goes through a `Fetcher`, so tests use fixtures only. The evidence
- * functions are pure over what was fetched.
+ * Everything that reads GitHub goes through a `Fetcher` (REST) or a `Graphql` client (comment
+ * deletions), so tests use fixtures only. The evidence functions are pure over what was fetched.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,7 +26,7 @@ import type { BusView } from '../bus/bus.ts';
 import type { Message } from '../bus/messages.ts';
 import { api } from '../github.ts';
 import { git } from '../git.ts';
-import { APPROVE, type Policy, type Verdict } from './policy.ts';
+import { APPROVE, DELETED_DECISION_ID, type Policy, type Verdict } from './policy.ts';
 import { holdHoursFor, type PublishConfig } from '../publish/config.ts';
 import { linesOf, oneLineText, PLAN_LINE } from './routes.ts';
 
@@ -201,8 +201,11 @@ export type Fetcher = (path: string) => Promise<unknown>;
 
 export const liveFetcher = (token: string): Fetcher => (path) => api(token, path);
 
+/** The most pages any GitHub list read follows, REST or GraphQL; more is a failed read. */
+export const MAX_PAGES = 20;
+
 /** GET every page of a list endpoint through `fetch`. */
-async function pages<T>(fetch: Fetcher, path: string, max = 20): Promise<T[]> {
+async function pages<T>(fetch: Fetcher, path: string, max = MAX_PAGES): Promise<T[]> {
   const all: T[] = [];
   const sep = path.includes('?') ? '&' : '?';
   for (let page = 1; page <= max; page++) {
@@ -228,6 +231,8 @@ export interface Comment {
 }
 
 export interface PrReview {
+  /** GitHub's review id, which a `review_dismissed` event names. */
+  id: number;
   login: string;
   state: string;
   commitId: string;
@@ -251,14 +256,126 @@ export async function issueComments(fetch: Fetcher, slug: string, n: number): Pr
 
 /**
  * Reviews are counted by state only. A review's body can be edited but its state can't (dismissing
- * it makes it DISMISSED, which counts for nothing), so reviews need no edit check.
+ * it makes it DISMISSED, which `mergeHumans` still counts as a veto when it was one: decision 0068),
+ * so reviews need no edit check.
  */
 
 export async function prReviews(fetch: Fetcher, slug: string, n: number): Promise<PrReview[]> {
-  type Raw = { user?: { login?: string } | null; state: string; commit_id: string; submitted_at?: string | null };
+  type Raw = { id: number; user?: { login?: string } | null; state: string; commit_id: string; submitted_at?: string | null };
   return (await pages<Raw>(fetch, `/repos/${slug}/pulls/${n}/reviews`))
     .filter((r) => typeof r.user?.login === 'string' && typeof r.submitted_at === 'string' && !Number.isNaN(Date.parse(r.submitted_at)))
-    .map((r) => ({ login: r.user!.login!, state: r.state, commitId: r.commit_id, submittedAt: iso(r.submitted_at!) }));
+    .map((r) => ({ id: r.id, login: r.user!.login!, state: r.state, commitId: r.commit_id, submittedAt: iso(r.submitted_at!) }));
+}
+
+/**
+ * What each dismissed review was before it was dismissed: review id to its original state,
+ * lowercase (`changes_requested`, `approved`, `commented`), from the `review_dismissed` events of
+ * `/issues/N/events`. A dismissed review keeps only `state: DISMISSED` in the reviews list; this
+ * event is the one place that still says it was a veto. An event in an unexpected shape is skipped,
+ * so its review counts as unknown, which `mergeHumans` treats as a veto.
+ */
+export async function dismissedReviews(fetch: Fetcher, slug: string, n: number): Promise<Map<number, string>> {
+  type Raw = { event?: string; dismissed_review?: { review_id?: unknown; state?: unknown } | null };
+  const out = new Map<number, string>();
+  for (const e of await pages<Raw>(fetch, `/repos/${slug}/issues/${n}/events`)) {
+    if (e?.event !== 'review_dismissed') continue;
+    const id = e.dismissed_review?.review_id;
+    const state = e.dismissed_review?.state;
+    if (typeof id === 'number' && typeof state === 'string') out.set(id, state.toLowerCase());
+  }
+  return out;
+}
+
+/**
+ * A GraphQL query against GitHub: one constant query text, every value in `variables`. Resolves to
+ * the whole answer (`data` and any `errors`); throws when the request fails.
+ */
+export type Graphql = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
+
+export const liveGraphql = (token: string): Graphql => (query, variables) =>
+  api(token, '/graphql', { method: 'POST', body: JSON.stringify({ query, variables }), headers: { 'content-type': 'application/json' } });
+
+/** A comment on an issue or PR that someone deleted. GitHub keeps who wrote it and when it went, never its text. */
+export interface DeletedComment {
+  /** The deleted comment's author, lowercase; null when GitHub doesn't say (a deleted account, say). */
+  login: string | null;
+  /** When it was deleted. */
+  at: string;
+  /** Who deleted it, when GitHub says. */
+  actor: string | null;
+}
+
+/**
+ * The comment deletions on issue or PR `number`. GitHub's REST API records none; GraphQL's
+ * `CommentDeletedEvent` does. The query is this one constant: owner, name, number and cursor are
+ * variables only. `issueOrPullRequest` serves both an issue and a PR.
+ */
+export const DELETED_COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) {
+      ... on Issue {
+        timelineItems(itemTypes: [COMMENT_DELETED_EVENT], first: 100, after: $cursor) {
+          pageInfo { hasNextPage endCursor }
+          nodes { __typename ... on CommentDeletedEvent { createdAt actor { login } deletedCommentAuthor { login } } }
+        }
+      }
+      ... on PullRequest {
+        timelineItems(itemTypes: [COMMENT_DELETED_EVENT], first: 100, after: $cursor) {
+          pageInfo { hasNextPage endCursor }
+          nodes { __typename ... on CommentDeletedEvent { createdAt actor { login } deletedCommentAuthor { login } } }
+        }
+      }
+    }
+  }
+}`;
+
+const GRAPHQL_FIX = 'the token needs read access to issues and pull requests';
+
+/**
+ * Every comment deletion on `number`, through `gql`. Anything but a clean answer is a failed read
+ * and throws, never "no deletions": an `errors` array, a missing or null `data`, `repository` or
+ * `issueOrPullRequest`, a node in an unexpected shape or with an unreadable time, a page without
+ * its `pageInfo`, or more than `MAX_PAGES` pages. The message names GraphQL and the likely fix.
+ */
+export async function deletedComments(gql: Graphql, slug: string, number: number): Promise<DeletedComment[]> {
+  const [owner, name] = slug.split('/');
+  const fail = (why: string): never => {
+    throw new Error(`GitHub GraphQL (deleted comments on #${number}): ${oneLineText(why)}; ${GRAPHQL_FIX}`);
+  };
+  const out: DeletedComment[] = [];
+  let cursor: string | null = null;
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    let got: unknown;
+    try {
+      got = await gql(DELETED_COMMENTS_QUERY, { owner, name, number, cursor });
+    } catch (e) {
+      return fail((e as Error).message);
+    }
+    const answer = got as { data?: unknown; errors?: unknown } | null;
+    if (!answer || typeof answer !== 'object') return fail('no answer');
+    if (answer.errors !== undefined && answer.errors !== null) {
+      const first = Array.isArray(answer.errors) ? (answer.errors[0] as { message?: unknown } | undefined)?.message : undefined;
+      return fail(`errors: ${typeof first === 'string' ? first : 'unreadable'}`);
+    }
+    const item = (answer.data as { repository?: { issueOrPullRequest?: unknown } | null } | null | undefined)?.repository?.issueOrPullRequest;
+    if (!item || typeof item !== 'object') return fail('no such issue or pull request in the answer');
+    const timeline = (item as { timelineItems?: { pageInfo?: { hasNextPage?: unknown; endCursor?: unknown }; nodes?: unknown } }).timelineItems;
+    if (!timeline || !Array.isArray(timeline.nodes) || typeof timeline.pageInfo?.hasNextPage !== 'boolean') return fail('the timeline is not in the expected shape');
+    for (const n of timeline.nodes as unknown[]) {
+      const node = n as { __typename?: unknown; createdAt?: unknown; actor?: unknown; deletedCommentAuthor?: unknown } | null;
+      const who = (v: unknown): string | null | undefined => (v === null ? null : typeof (v as { login?: unknown })?.login === 'string' ? (v as { login: string }).login : undefined);
+      const author = who(node?.deletedCommentAuthor);
+      const actor = who(node?.actor);
+      if (node?.__typename !== 'CommentDeletedEvent' || typeof node.createdAt !== 'string' || Number.isNaN(Date.parse(node.createdAt)) || author === undefined || actor === undefined) {
+        return fail('a deletion event is not in the expected shape');
+      }
+      out.push({ login: author === null ? null : author.toLowerCase(), at: iso(node.createdAt), actor });
+    }
+    if (!timeline.pageInfo.hasNextPage) return out;
+    if (typeof timeline.pageInfo.endCursor !== 'string') return fail('a next page without a cursor');
+    cursor = timeline.pageInfo.endCursor;
+  }
+  return fail(`more than ${MAX_PAGES} pages of deletions`);
 }
 
 /** lodestar.yaml at `ref`, or null when the file is not there. */
@@ -284,9 +401,9 @@ export async function mergeBase(fetch: Fetcher, slug: string, base: string, head
 export { oneLineText };
 
 export type Access =
-  | { state: 'ok'; fetch: Fetcher; slug: string; logins: Set<string>; decisionsIssue?: number }
+  | { state: 'ok'; fetch: Fetcher; graphql: Graphql; slug: string; logins: Set<string>; decisionsIssue?: number }
   /** GitHub can be read, but the token belongs to a listed login: approvals written with it prove nothing. */
-  | { state: 'shared'; fetch: Fetcher; slug: string; logins: Set<string>; decisionsIssue?: number; reason: string }
+  | { state: 'shared'; fetch: Fetcher; graphql: Graphql; slug: string; logins: Set<string>; decisionsIssue?: number; reason: string }
   | { state: 'missing'; reason: string };
 
 /** GitHub App installation tokens (Actions' GITHUB_TOKEN among them) start with this, case-sensitively. */
@@ -315,6 +432,8 @@ export interface EvidenceEnv {
   slug?: string | null;
   seen?: SlugSources;
   fetcher?: (token: string) => Fetcher;
+  /** GitHub's GraphQL API, for comment deletions (OPP-0132). Tests inject fixtures here. */
+  graphql?: (token: string) => Graphql;
 }
 
 /**
@@ -372,7 +491,8 @@ export async function openEvidence(cfg: VerifiedConfig, env: EvidenceEnv): Promi
   if (!env.token) return { state: 'missing', reason: 'no GITHUB_TOKEN is set, so GitHub evidence of a human decision cannot be read and counts as missing' };
   if (repo.state === 'unknown') return { state: 'missing', reason: repo.reason };
   const fetch = (env.fetcher ?? liveFetcher)(env.token);
-  const base = { fetch, slug: repo.slug, logins: cfg.logins, ...(cfg.decisionsIssue ? { decisionsIssue: cfg.decisionsIssue } : {}) };
+  const graphql = (env.graphql ?? liveGraphql)(env.token);
+  const base = { fetch, graphql, slug: repo.slug, logins: cfg.logins, ...(cfg.decisionsIssue ? { decisionsIssue: cfg.decisionsIssue } : {}) };
   if (env.token.startsWith(APP_TOKEN_PREFIX)) {
     try {
       const got = (await fetch(APP_PROBE)) as { total_count?: unknown; repositories?: unknown };
@@ -423,11 +543,42 @@ export function planDecisions(comments: Comment[], logins: Set<string>, opp: str
   return out;
 }
 
+/** Who a deleted comment's author is shown as when GitHub doesn't name one. Never a login (`Login` rejects spaces). */
+export const UNKNOWN_AUTHOR = 'an unknown author';
+
+/**
+ * A deleted comment on the decisions issue (or `--issue N`) by a listed login, or by an author
+ * GitHub doesn't name, as a "no" from that login at the deletion time (OPP-0132): its text is gone,
+ * so it could have been `plan OPP-XXXX: <no>`. `planVerdict` settles it as any no (only after the
+ * plan, newest wins), so a later `plan OPP-XXXX: Approved` from a listed login clears it. The body
+ * is the refusal `planVerdict` shows for it (`DELETED_DECISION_ID`). Comments by other logins are
+ * ignored.
+ */
+export function deletionDecisions(deletions: DeletedComment[], logins: Set<string>, opp: string, issue: number): Message[] {
+  const out: Message[] = [];
+  deletions.forEach((d, i) => {
+    if (d.login !== null && !logins.has(d.login)) return;
+    const by = d.login === null ? UNKNOWN_AUTHOR : oneLineText(d.login, 39);
+    out.push({
+      id: `${DELETED_DECISION_ID}${issue}-${i}`,
+      from: d.login === null ? 'github:?' : githubId(d.login),
+      to: [],
+      kind: 'decision',
+      opp,
+      at: d.at,
+      body: `a comment by ${by} on #${issue} was deleted at ${d.at} and could have been a no on this plan; a listed login can answer with \`plan ${opp}: Approved\` on #${issue}`,
+    });
+  });
+  return out;
+}
+
 export interface MergeHumans {
   /** A listed login's newest verdict on the current head approves. */
   approvedBy?: string;
-  /** A listed login's newest verdict on the current head objects. */
+  /** A listed login's newest verdict on the current head objects (`UNKNOWN_AUTHOR` for a deleted comment whose author GitHub doesn't name). */
   objectedBy?: string;
+  /** Why, when that objection is a deleted comment or a dismissed review rather than one still on GitHub. */
+  why?: string;
 }
 
 /**
@@ -437,12 +588,38 @@ export interface MergeHumans {
  * verdict on the head counts. GitHub doesn't let an account review its own PR, so the comment is
  * the human's route when the PR was opened from their account.
  */
-export function mergeHumans(input: { pr: number; head: string; reviews: PrReview[]; comments: Comment[]; logins: Set<string> }): MergeHumans {
+export function mergeHumans(input: {
+  pr: number;
+  head: string;
+  reviews: PrReview[];
+  comments: Comment[];
+  logins: Set<string>;
+  /** Dismissed review id to its original state (`dismissedReviews`). A dismissed review not in it counts as a veto. */
+  dismissed?: Map<number, string>;
+  /** Comment deletions on this PR (`deletedComments`). */
+  deletions?: DeletedComment[];
+}): MergeHumans {
   const head = input.head.toLowerCase();
-  const events: { login: string; at: string; ok: boolean }[] = [];
+  const again = (who: string) => `${who} can approve the head again (a review on it, or a comment line \`merge #${input.pr} <head sha>: Approved\`)`;
+  const events: { login: string; at: string; ok: boolean; why?: string }[] = [];
   for (const r of input.reviews) {
-    if (!input.logins.has(r.login.toLowerCase()) || r.commitId.toLowerCase() !== head) continue;
-    if (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED') events.push({ login: r.login.toLowerCase(), at: r.submittedAt, ok: r.state === 'APPROVED' });
+    const login = r.login.toLowerCase();
+    if (!input.logins.has(login) || r.commitId.toLowerCase() !== head) continue;
+    if (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED') events.push({ login, at: r.submittedAt, ok: r.state === 'APPROVED' });
+    if (r.state === 'DISMISSED') {
+      // A dismissed veto still stands; a dismissal GitHub gives no record of counts as one.
+      const was = input.dismissed?.get(r.id);
+      if (was !== undefined && was !== 'changes_requested') continue;
+      const what = was === undefined ? 'a review GitHub has no dismissal record for (it may have requested changes)' : 'a changes-requested review';
+      events.push({ login, at: r.submittedAt, ok: false, why: `${what} by ${login} on this head, submitted ${r.submittedAt}, was dismissed, and a dismissed veto still stands: ${again(login)}` });
+    }
+  }
+  for (const d of input.deletions ?? []) {
+    if (d.login === null) {
+      events.push({ login: UNKNOWN_AUTHOR, at: d.at, ok: false, why: `a comment by ${UNKNOWN_AUTHOR} on #${input.pr} was deleted at ${d.at} and could have been a veto: ${again('any listed login')}` });
+    } else if (input.logins.has(d.login)) {
+      events.push({ login: d.login, at: d.at, ok: false, why: `a comment by ${d.login} on #${input.pr} was deleted at ${d.at} and could have been a veto: ${again(d.login)}` });
+    }
   }
   for (const c of input.comments) {
     if (!input.logins.has(c.login.toLowerCase())) continue;
@@ -454,12 +631,19 @@ export function mergeHumans(input: { pr: number; head: string; reviews: PrReview
       events.push({ login: c.login.toLowerCase(), at: c.createdAt, ok: APPROVED.test(say) });
     }
   }
-  const latest = new Map<string, boolean>();
-  for (const e of events.sort((a, b) => a.at.localeCompare(b.at))) latest.set(e.login, e.ok);
+  const sorted = events.sort((a, b) => a.at.localeCompare(b.at));
+  const latest = new Map<string, (typeof events)[number]>();
+  for (const e of sorted) latest.set(e.login, e);
+  // A deletion with no author is no listed login's: any listed login's approval after it clears it.
+  const unknown = latest.get(UNKNOWN_AUTHOR);
+  if (unknown && sorted.some((e) => e.ok && e.at > unknown.at)) latest.delete(UNKNOWN_AUTHOR);
   const out: MergeHumans = {};
-  for (const [login, ok] of latest) {
-    if (ok) out.approvedBy ??= login;
-    else out.objectedBy ??= login;
+  for (const [login, e] of latest) {
+    if (e.ok) out.approvedBy ??= login;
+    else if (out.objectedBy === undefined) {
+      out.objectedBy = login;
+      if (e.why) out.why = e.why;
+    }
   }
   return out;
 }
@@ -491,18 +675,38 @@ export interface PlanSource {
 }
 
 /**
- * Human plan decisions from GitHub, or why there are none. `null` decisions mean the evidence is
- * missing: under `human` and `hold` the plan check then waits, under `auto` the agent path decides.
+ * Human plan decisions from GitHub, or why there are none: the comment lines, and a "no" for each
+ * deleted listed-login comment (`deletionDecisions`). `null` decisions mean the evidence is missing:
+ * under `human` and `hold` the plan check then waits, under `auto` the agent path decides, except
+ * when `unreadable` is set: GitHub could be read (access `ok`), there was a place to read, and a
+ * read failed (the comments or the deletions). That could hide a "no", so the check waits at
+ * every mode (decision 0068).
  */
-export async function planEvidence(access: Access, opp: string, source: PlanSource): Promise<{ decisions: Message[] | null; reason?: string }> {
+export async function planEvidence(access: Access, opp: string, source: PlanSource): Promise<{ decisions: Message[] | null; reason?: string; unreadable?: true }> {
   if (access.state !== 'ok') return { decisions: null, reason: access.reason };
   const issue = source.issue ?? access.decisionsIssue;
   if (!issue) return { decisions: null, reason: `no place to read the human's plan decisions: set humans.decisions_issue in ${CONFIG}, or pass --issue N (a comment line \`plan ${opp}: Approved\` from a listed login)` };
   try {
-    return { decisions: planDecisions(await issueComments(access.fetch, access.slug, issue), access.logins, opp) };
+    const [comments, deletions] = await Promise.all([issueComments(access.fetch, access.slug, issue), deletedComments(access.graphql, access.slug, issue)]);
+    return { decisions: [...planDecisions(comments, access.logins, opp), ...deletionDecisions(deletions, access.logins, opp, issue)] };
   } catch (e) {
-    return { decisions: null, reason: `GitHub could not be read (${oneLineText((e as Error).message)}), so the human's plan decision counts as missing` };
+    return {
+      decisions: null,
+      unreadable: true,
+      reason: `GitHub could not be read (${oneLineText((e as Error).message, 400)}), so the human's plan decision counts as missing, and since it could hide a no, the plan check waits at every mode`,
+    };
   }
+}
+
+/**
+ * Whether the verified plan check waits without settling anything, given what `planEvidence` read
+ * and the plan mode: evidence missing under `human` or `hold`, or a failed read at any mode
+ * (`unreadable`, decision 0068). Else null, and `planVerdict` decides.
+ */
+export function planWaits(got: { decisions: Message[] | null; reason?: string; unreadable?: true }, mode: 'human' | 'hold' | 'auto'): string | null {
+  if (got.decisions) return null;
+  if (mode !== 'auto' || got.unreadable) return `${got.reason}. ${VERIFIED_NOTE}; the plan check (${mode}) waits for it`;
+  return null;
 }
 
 export interface MergeGitHub {
@@ -515,14 +719,16 @@ export interface MergeGitHub {
 
 /** What GitHub says about merging PR `pr` at `head`; throws when it can't be read. */
 export async function mergeEvidence(access: Exclude<Access, { state: 'missing' }>, pr: number, head: string, base = 'main'): Promise<MergeGitHub> {
-  const [reviews, comments, from] = await Promise.all([
+  const [reviews, comments, from, dismissed, deletions] = await Promise.all([
     prReviews(access.fetch, access.slug, pr),
     issueComments(access.fetch, access.slug, pr),
     mergeBase(access.fetch, access.slug, base, head),
+    dismissedReviews(access.fetch, access.slug, pr),
+    deletedComments(access.graphql, access.slug, pr),
   ]);
   const [before, after] = await Promise.all([configAt(access.fetch, access.slug, from), configAt(access.fetch, access.slug, head)]);
   return {
-    humans: mergeHumans({ pr, head, reviews, comments, logins: access.logins }),
+    humans: mergeHumans({ pr, head, reviews, comments, logins: access.logins, dismissed, deletions }),
     changed: guardedKeysChanged(before, after),
     ...(before !== null && after === null ? { headMissing: true } : {}),
   };
@@ -537,10 +743,12 @@ export async function mergeEvidence(access: Exclude<Access, { state: 'missing' }
  */
 export function mergeInputs(access: Access, mode: 'human' | 'hold' | 'auto', got: MergeGitHub | { error: string } | null): { humanApproved: boolean; humanObjected: boolean } | Verdict {
   if (access.state === 'missing') return { ok: false, reason: `${access.reason}; in verified mode the merge check reads the human's say from GitHub, so it waits` };
-  if (!got || 'error' in got) return { ok: false, reason: `GitHub could not be read (${oneLineText(got?.error ?? 'no answer')}), so the human's say on this PR is unknown and the merge check waits` };
+  if (!got || 'error' in got) return { ok: false, reason: `GitHub could not be read (${oneLineText(got?.error ?? 'no answer', 400)}), so the human's say on this PR is unknown and the merge check waits` };
   const trusted = access.state === 'ok';
   const humanApproved = trusted && !!got.humans.approvedBy;
   const humanObjected = !!got.humans.objectedBy;
+  // A veto that was deleted or dismissed says so, and who can lift it.
+  if (humanObjected && got.humans.why) return { ok: false, reason: got.humans.why };
   if (humanObjected) return { humanApproved: false, humanObjected: true };
   if (got.changed.length && !humanApproved) {
     const why = trusted ? `a listed login must approve it (a review, or a comment line \`merge #N <head sha>: Approved\`)` : access.reason;

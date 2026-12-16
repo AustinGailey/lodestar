@@ -1,0 +1,18 @@
+id: OPP-0143
+title: "Verified mode: steering holds and pauses survive a deleted comment"
+type: build
+pillar: governance
+status: candidate
+summary: "Found building OPP-0132 (decision 0068). Steering by reply reads post
+  holds and pickup pauses as comment lines on the decisions issue. Anyone with
+  write access can delete a listed login's 'post ID: hold' or 'pickup: pause'
+  comment, and steering then stops seeing it. Read the issue's
+  COMMENT_DELETED_EVENT (deletedComments in src/autonomy/verified.ts) and treat
+  a deleted listed-login comment as a possible hold or pause until a listed
+  login answers after it. Lives in src/autonomy/steer.ts, which OPP-0133 was
+  editing. Tests use fixtures only."
+source:
+  - OPP-0132
+depends_on: []
+agent_mode: agent+review
+acceptance: []

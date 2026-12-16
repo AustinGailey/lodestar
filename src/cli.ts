@@ -53,7 +53,7 @@ import { approveVerdict, duePosts, isHumanActor, legalCleared, legalGateFor, leg
 import { describeResult, heldSummary, runDue, runExitCode } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
 import { githubSlugSources, readLive } from './warroom/sources.ts';
-import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, openEvidence, publishInVerified, planEvidence, repositoryPinWarning, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
+import { humansSettings, decidingHumans, deciderOf, mergeEvidence, mergeInputs, noGithubRouteYet, openEvidence, publishInVerified, planEvidence, planWaits, repositoryPinWarning, verifiedAtMain, verifiedConfig, withVerifiedNote, VERIFIED_NOTE, type Access } from './autonomy/verified.ts';
 import { buildReport, indexSafeWarnings, renderReport } from './report/report.ts';
 import { init, pinWarning } from './init/init.ts';
 import { CHANNELS_HELP, channelsCommand } from './channels/cli.ts';
@@ -527,8 +527,10 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
             const got = await planEvidence(await githubAccess(repo, verified), opp, n ? { issue: n } : {});
             // Only GitHub speaks for the human here; nothing on the bus may pose as it.
             const busOnly = thread(view, opp).filter((m) => !m.from.startsWith('github:'));
-            if (!got.decisions && mode !== 'auto') {
-              v = { ok: false, reason: `${got.reason}. ${VERIFIED_NOTE}; the plan check (${mode}) waits for it` };
+            // A failed read with a place to read could hide a "no": it waits even under auto (decision 0068).
+            const waits = planWaits(got, mode);
+            if (waits) {
+              v = { ok: false, reason: waits };
             } else {
               const decisions = got.decisions ?? [];
               const merged = [...busOnly, ...decisions].sort((a, b) => a.at.localeCompare(b.at));

@@ -1,0 +1,18 @@
+id: OPP-0145
+title: "Verified mode: confirm whether GitHub records a comment deleted by its
+  own author"
+type: build
+pillar: governance
+status: candidate
+summary: Found building OPP-0132 (decision 0068). The deletion rule reads
+  GraphQL CommentDeletedEvent. It is unverified whether GitHub records the event
+  when authors delete their own comments, whether deletedCommentAuthor is null
+  for a deleted account, and whether fine-grained or App tokens need more than
+  issues and pull-requests read for the query. Test against a live repository
+  and record the answers in docs/autonomy.md; if self-deletion is unrecorded,
+  say what that leaves open and how to close it.
+source:
+  - OPP-0132
+depends_on: []
+agent_mode: agent+review
+acceptance: []

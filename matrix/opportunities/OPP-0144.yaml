@@ -1,0 +1,16 @@
+id: OPP-0144
+title: "Verified mode: a veto or plan no rewritten by an edit still stands"
+type: build
+pillar: governance
+status: candidate
+summary: "Found building OPP-0132 (decision 0068). An edited comment never
+  approves, but an edit that rewrites a listed login's 'merge #N sha: no' or
+  'plan OPP-XXXX: no' into other text erases the veto: REST keeps no edit
+  history. GraphQL userContentEdits does. Read the edit history of edited
+  listed-login comments and count any earlier version's objection, failing
+  closed when the history can't be read. Tests use fixtures only."
+source:
+  - OPP-0132
+depends_on: []
+agent_mode: agent+review
+acceptance: []
