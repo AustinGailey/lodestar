@@ -478,3 +478,29 @@ test('CLI wiring: with verified mode and a decisions issue but no token, pickup 
   assert.match(run(['report']).out, /Steered since the last log: unconfirmed/);
   assert.equal(existsSync(log), false, 'no GitHub call was made');
 });
+
+test('repository pin (OPP-0136): a GITHUB_REPOSITORY or remote naming another repository leaves steering unread, so pickup pauses', async () => {
+  const PINNED = { ...ON, cfg: { ...CFG, repository: 'acme/app' } };
+  let opened = 0;
+  const factory = () => {
+    opened++;
+    return trap;
+  };
+  for (const seen of [{ env: 'fork/app', origin: 'acme/app' }, { env: null, origin: 'fork/app', remote: 'origin' }]) {
+    const s = await readSteering(PINNED, { token: 't', seen, fetcher: factory });
+    assert.equal(s.read!.state, 'missing');
+    assert.match(s.read!.reason!, /humans\.repository pins acme\/app.*names fork\/app/);
+    assert.equal(pickupPause(s)!.paused, true, 'fail closed: an unread issue pauses pickup');
+  }
+  assert.equal(opened, 0, 'no GitHub call on a mismatch');
+
+  const calls: string[] = [];
+  const ok = await readSteering(PINNED, {
+    token: 't',
+    seen: { env: 'Acme/App', origin: null },
+    fetcher: () => fixtures({ '/user': { login: 'lodestar-bot' }, '/repos/acme/app/issues/7/comments': [] }, calls),
+  });
+  assert.equal(ok.read!.state, 'ok');
+  assert.equal(ok.read!.slug, 'acme/app', 'the pinned repository is read');
+  assert.ok(calls.some((c) => c.startsWith('/repos/acme/app/issues/7/comments')));
+});

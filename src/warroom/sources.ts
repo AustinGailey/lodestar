@@ -39,6 +39,25 @@ export function githubSlug(repo: string): string | null {
 }
 
 /**
+ * Where verified mode sees the repository (OPP-0136): GITHUB_REPOSITORY (null when unset or empty)
+ * and the remote main is read from (`LODESTAR_REMOTE`, default origin) parsed as `githubSlug` does
+ * (null when absent or not on GitHub). Kept apart so a pinned `humans.repository` can be compared
+ * with each; `githubSlug` and its callers are unchanged.
+ */
+export function githubSlugSources(repo: string): { env: string | null; origin: string | null; remote: string } {
+  const remote = process.env.LODESTAR_REMOTE ?? 'origin';
+  let origin: string | null = null;
+  try {
+    const url = git(repo, ['remote', 'get-url', remote]);
+    const m = /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url);
+    origin = m ? m[1]! : null;
+  } catch {
+    origin = null;
+  }
+  return { env: process.env.GITHUB_REPOSITORY || null, origin, remote };
+}
+
+/**
  * Read a bus directory with its list function (the one shape check per record kind, in
  * src/bus/malformed.ts). A file that doesn't parse or has the wrong shape is skipped with a
  * warning: one hand-edited bus file must not blind the Observatory.

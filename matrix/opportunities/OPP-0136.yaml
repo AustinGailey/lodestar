@@ -2,7 +2,7 @@ id: OPP-0136
 title: "Verified mode: pin the GitHub repository in lodestar.yaml on main"
 type: build
 pillar: governance
-status: scored
+status: done
 summary: "Verified mode and steering by reply (decision 0050) read GitHub
   evidence from the repository githubSlug returns, and GITHUB_REPOSITORY wins
   over the origin remote. An env var pointing at another repository (a fork, a
@@ -49,3 +49,15 @@ rationale:
   effort: "Schema field, comparison in openEvidence, a warning in lodestar
     autonomy, docs and fixture tests. Confidence high. Evidence:
     src/autonomy/verified.ts, src/cli.ts."
+actuals:
+  effort: 3
+  completed_at: '2026-12-16'
+  pr: PRNUM
+  notes: "humans.repository (owner/name, strict) pins the repository every verified
+    evidence read uses; read from main through toVerified/effectiveVerified.
+    evidenceRepo runs first in openEvidence: a GITHUB_REPOSITORY or LODESTAR_REMOTE
+    remote naming another repository is missing (checks wait, pickup pauses) before
+    any token check or GitHub call. Without a pin the behaviour, including the order
+    of the reasons, is unchanged. lodestar autonomy warns when verified mode is on
+    without a pin, from main's settings where main can be read. githubSlug and its
+    non-evidence callers are unchanged. Filed OPP-0142 for the steeredPublish check."

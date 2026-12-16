@@ -24,6 +24,9 @@ import {
   planEvidence,
   publishInVerified,
   effectiveVerified,
+  evidenceRepo,
+  isRepositorySlug,
+  repositoryPinWarning,
   readMainConfig,
   verifiedAtMain,
   issueComments,
@@ -34,6 +37,7 @@ import {
   type Fetcher,
   type VerifiedConfig,
 } from '../src/autonomy/verified.ts';
+import { githubSlug, githubSlugSources } from '../src/warroom/sources.ts';
 import { makeRemote } from './helpers.ts';
 
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
@@ -466,4 +470,140 @@ test('merge check: a PR whose checkout sets verified: false is still judged in v
   }
   assert.equal(code, 1, out);
   assert.match(out, /^WAIT \(merge: auto, level full\): this PR changes `humans:` in lodestar\.yaml, which only the human changes in verified mode/);
+});
+
+// ---------------------------------------------------------------------------------------------
+// OPP-0136: humans.repository pins the repository GitHub evidence is read from
+
+test('repository pin: humans.repository is owner/name, strictly', () => {
+  assert.deepEqual(parseHumans({ github: ['octocat'], verified: true, repository: 'Acme-Co/app.web_2' }), { github: ['octocat'], verified: true, repository: 'Acme-Co/app.web_2' });
+  for (const ok of ['a/b', 'acme/.github', 'acme/..x', `a/${'n'.repeat(100)}`]) assert.ok(isRepositorySlug(ok), ok);
+  for (const bad of ['acme', 'acme/app/extra', '/app', 'acme/', 'acme/.', 'acme/..', '-acme/app', 'ac--me/app', 'acme/app name', 'acme/app?x=1', 'acme/app#1', 'acme/%2e%2e', `a/${'n'.repeat(101)}`, ' acme/app', 'acme/app ', 'acme/app\n']) {
+    assert.equal(isRepositorySlug(bad), false, JSON.stringify(bad));
+    assert.throws(() => parseHumans({ github: ['octocat'], repository: bad }), /humans is invalid: repository is not a GitHub repository/, JSON.stringify(bad));
+  }
+  assert.throws(() => parseHumans({ github: ['octocat'], repository: 7 }), /humans is invalid/);
+  const repo = mkdtempSync(join(tmpdir(), 'lodestar-pin-'));
+  writeFileSync(join(repo, 'lodestar.yaml'), 'humans:\n  github: [octocat]\n  verified: true\n  repository: acme/app\n');
+  assert.deepEqual(verifiedConfig(repo), { logins: new Set(['octocat']), repository: 'acme/app' });
+});
+
+test('repository pin: read from main like the rest of verified mode; a checkout pin is ignored while main is on', () => {
+  const mainOn = { text: 'humans:\n  github: [octocat]\n  verified: true\n  repository: acme/app\n' };
+  const checkout = (): VerifiedConfig => ({ logins: new Set(['octocat']), repository: 'mallory/app' });
+  assert.equal(effectiveVerified(checkout, mainOn)!.repository, 'acme/app', 'main pins it');
+  const mainNoPin = { text: 'humans:\n  github: [octocat]\n  verified: true\n' };
+  assert.equal(effectiveVerified(checkout, mainNoPin)!.repository, undefined, 'main on without a pin: the checkout cannot add one for itself');
+  assert.equal(effectiveVerified(checkout, { text: null })!.repository, 'mallory/app', 'main off: the checkout decides, as for every other key');
+  assert.throws(() => effectiveVerified(checkout, { text: 'humans:\n  github: [octocat]\n  verified: true\n  repository: acme/app/x\n' }), /not a GitHub repository/);
+});
+
+test('repository pin: evidenceRepo uses the pin, and any other env or remote is missing, saying which and how to fix it', () => {
+  const PIN = { repository: 'Acme/App' };
+  assert.deepEqual(evidenceRepo(PIN, {}), { state: 'ok', slug: 'Acme/App' }, 'nothing seen: the pin');
+  assert.deepEqual(evidenceRepo(PIN, { env: 'acme/app', origin: 'ACME/APP' }), { state: 'ok', slug: 'Acme/App' }, 'case is ignored');
+  assert.deepEqual(evidenceRepo(PIN, { env: '', origin: null }), { state: 'ok', slug: 'Acme/App' }, 'an empty GITHUB_REPOSITORY is absent');
+
+  const env = evidenceRepo(PIN, { env: 'fork/app', origin: 'acme/app' });
+  assert.equal(env.state, 'missing');
+  assert.match((env as { reason: string }).reason, /humans\.repository pins Acme\/App .*but GITHUB_REPOSITORY names fork\/app.*counts as missing.*Correct GITHUB_REPOSITORY/);
+
+  const origin = evidenceRepo(PIN, { env: null, origin: 'fork/app', remote: 'origin' });
+  assert.equal(origin.state, 'missing');
+  assert.match((origin as { reason: string }).reason, /but the remote origin names fork\/app.*Point LODESTAR_REMOTE at a remote for Acme\/App/);
+  const upstream = evidenceRepo(PIN, { origin: 'fork/app', remote: 'upstream' });
+  assert.match((upstream as { reason: string }).reason, /the remote upstream names fork\/app/);
+
+  for (const odd of ['acme/app ', 'acme/app.git', ' acme/app', 'acme/app\u202e', 'acme/app/x']) {
+    assert.equal(evidenceRepo(PIN, { env: odd }).state, 'missing', `no normalising: ${JSON.stringify(odd)}`);
+  }
+  const hostile = evidenceRepo(PIN, { env: `evil\u202e\nline two${'x'.repeat(500)}` });
+  const reason = (hostile as { reason: string }).reason;
+  assert.doesNotMatch(reason, /[\n\u202e]/, 'one line, bidi stripped');
+  assert.ok(reason.length < 700, 'the value is bounded');
+
+  assert.deepEqual(evidenceRepo({}, { env: 'fork/app', origin: 'acme/app' }), { state: 'ok', slug: 'fork/app' }, 'no pin: GITHUB_REPOSITORY wins, as today');
+  assert.deepEqual(evidenceRepo({}, { env: '', origin: 'acme/app' }), { state: 'ok', slug: 'acme/app' });
+  assert.equal(evidenceRepo({}, {}).state, 'unknown');
+});
+
+test('repository pin: openEvidence decides the repository before the token or any GitHub call', async () => {
+  const PINNED: VerifiedConfig = { ...CFG, repository: 'acme/app' };
+  let opened = 0;
+  const factory = () => {
+    opened++;
+    return fixtures({ '/user': { login: 'lodestar-bot' } });
+  };
+  const wrong = await openEvidence(PINNED, { token: 't', seen: { env: 'fork/app', origin: 'acme/app' }, fetcher: factory });
+  assert.equal(wrong.state, 'missing');
+  assert.match((wrong as { reason: string }).reason, /GITHUB_REPOSITORY names fork\/app/);
+  const wrongRemote = await openEvidence(PINNED, { seen: { origin: 'fork/app', remote: 'origin' }, fetcher: factory });
+  assert.match((wrongRemote as { reason: string }).reason, /remote origin names fork\/app/, 'the mismatch is reported ahead of a missing token');
+  assert.equal(opened, 0, 'the fetcher factory is never called on a mismatch');
+
+  const ok = await openEvidence(PINNED, { token: 't', seen: { env: 'ACME/app', origin: null }, fetcher: factory });
+  assert.equal(ok.state, 'ok');
+  assert.equal((ok as { slug: string }).slug, 'acme/app', 'the pinned slug is what gets read');
+  const nonGithub = await openEvidence(PINNED, { token: 't', seen: { env: null, origin: null }, fetcher: factory });
+  assert.equal((nonGithub as { slug: string }).slug, 'acme/app', 'a remote that names no GitHub repository: the pin');
+
+  const unpinned = await openEvidence(CFG, { seen: {} });
+  assert.match((unpinned as { reason: string }).reason, /no GITHUB_TOKEN/, 'no pin: the token is still reported first, as before');
+});
+
+test('repository pin: githubSlugSources reads GITHUB_REPOSITORY and the LODESTAR_REMOTE remote apart; githubSlug is unchanged', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'lodestar-slugsrc-'));
+  execFileSync('git', ['init', '--quiet', repo]);
+  execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'git@github.com:acme/app.git']);
+  execFileSync('git', ['-C', repo, 'remote', 'add', 'upstream', 'https://github.com/fork/app']);
+  execFileSync('git', ['-C', repo, 'remote', 'add', 'gitlab', 'https://gitlab.com/acme/app.git']);
+  const saved = { env: process.env.GITHUB_REPOSITORY, remote: process.env.LODESTAR_REMOTE };
+  try {
+    delete process.env.GITHUB_REPOSITORY;
+    delete process.env.LODESTAR_REMOTE;
+    assert.deepEqual(githubSlugSources(repo), { env: null, origin: 'acme/app', remote: 'origin' });
+    process.env.GITHUB_REPOSITORY = '';
+    assert.equal(githubSlugSources(repo).env, null, 'empty is absent');
+    process.env.GITHUB_REPOSITORY = 'other/repo';
+    assert.deepEqual(githubSlugSources(repo), { env: 'other/repo', origin: 'acme/app', remote: 'origin' });
+    assert.equal(githubSlug(repo), 'other/repo', 'githubSlug still prefers the env');
+    process.env.LODESTAR_REMOTE = 'upstream';
+    assert.deepEqual(githubSlugSources(repo), { env: 'other/repo', origin: 'fork/app', remote: 'upstream' });
+    process.env.LODESTAR_REMOTE = 'gitlab';
+    assert.equal(githubSlugSources(repo).origin, null, 'not on GitHub: names no repository');
+    process.env.LODESTAR_REMOTE = 'nope';
+    assert.equal(githubSlugSources(repo).origin, null, 'no such remote');
+  } finally {
+    if (saved.env === undefined) delete process.env.GITHUB_REPOSITORY;
+    else process.env.GITHUB_REPOSITORY = saved.env;
+    if (saved.remote === undefined) delete process.env.LODESTAR_REMOTE;
+    else process.env.LODESTAR_REMOTE = saved.remote;
+  }
+});
+
+test('repository pin: lodestar autonomy warns when verified mode is on without a pin, from the settings the checks use', () => {
+  assert.equal(repositoryPinWarning(null), null, 'off: nothing');
+  assert.equal(repositoryPinWarning({ ...CFG, repository: 'acme/app' }), null);
+  assert.match(repositoryPinWarning(CFG)!, /^WARNING: humans\.repository is not set/);
+
+  const { clones: [a] } = makeRemote(1);
+  const env = { ...process.env, LODESTAR_AGENT: 'builder-a', LODESTAR_ROLE: 'builder', GITHUB_TOKEN: '', GITHUB_REPOSITORY: '' };
+  const show = () => execFileSync(process.execPath, ['--import', tsx, cli, 'autonomy'], { cwd: a!, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const commitMain = (yaml: string) => {
+    writeFileSync(join(a!, 'lodestar.yaml'), yaml);
+    execFileSync('git', ['-C', a!, 'add', 'lodestar.yaml']);
+    execFileSync('git', ['-C', a!, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'cfg']);
+    execFileSync('git', ['-C', a!, 'push', '--quiet', 'origin', 'HEAD:main']);
+  };
+  const off = show();
+  assert.doesNotMatch(off, /humans\.repository/, 'verified mode off: unchanged');
+
+  commitMain('humans:\n  github: [octocat]\n  verified: true\n  repository: acme/app\n');
+  assert.doesNotMatch(show(), /humans\.repository is not set/, 'pinned on main: no warning');
+  writeFileSync(join(a!, 'lodestar.yaml'), 'humans:\n  github: [octocat]\n  verified: true\n');
+  assert.doesNotMatch(show(), /humans\.repository is not set/, 'main pins it, so a checkout without the key never says "not set"');
+
+  commitMain('humans:\n  github: [octocat]\n  verified: true\n');
+  writeFileSync(join(a!, 'lodestar.yaml'), 'humans:\n  github: [octocat]\n  verified: true\n  repository: acme/app\n');
+  assert.match(show(), /WARNING: humans\.repository is not set/, 'main on without a pin: a checkout pin does not hide the warning');
 });
