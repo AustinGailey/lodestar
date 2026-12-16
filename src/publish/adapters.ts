@@ -13,6 +13,7 @@ import { isModuleUse, loadChannelAdapter, loadModuleAdapter } from '../channels/
 import { CHANNELS_FILE, loadChannels } from '../channels/registry.ts';
 import { canPublish, type AdapterConfig, type ChannelAdapter, type PostingAdapter } from '../channels/types.ts';
 import { CHANNEL_ADAPTER, DRY_RUN } from './config.ts';
+import { credential } from '../vault/credential.ts';
 import { linkedinPostingAdapter } from './linkedin.ts';
 
 /** What `posts run` prints in front of a failure whose send may have gone out. The hold itself is `sendHeld` on the post. */
@@ -70,7 +71,7 @@ export function webhookAdapter(config: AdapterConfig): PostingAdapter {
   return {
     name: 'webhook',
     async publish(post, ctx) {
-      const raw = ctx.env[urlEnv];
+      const raw = await credential(ctx, { connector: 'webhook', scope: 'publish', name: urlEnv });
       if (!raw) throw new Error(`environment variable ${urlEnv} is not set; a human connects the account by setting it where \`lodestar posts run\` runs`);
       let url: URL;
       try {
@@ -83,7 +84,7 @@ export function webhookAdapter(config: AdapterConfig): PostingAdapter {
       const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'lodestar-publish' };
       const body = JSON.stringify(webhookPayload(post));
       if (config.secret_env) {
-        const secret = ctx.env[config.secret_env];
+        const secret = await credential(ctx, { connector: 'webhook', scope: 'publish', name: config.secret_env });
         if (!secret) throw new Error(`environment variable ${config.secret_env} is not set; it holds the webhook's signing secret`);
         headers['x-lodestar-signature'] = signatureOf(secret, body);
       }

@@ -9,7 +9,7 @@ import { inbox, listMessages, post, thread } from '../src/bus/messages.ts';
 import { clearSkipped, skippedRecords, type Skipped } from '../src/bus/malformed.ts';
 import { checkBus } from '../src/bus/check.ts';
 import { reap } from '../src/bus/reaper.ts';
-import { gateOf, listReviews, readRequest, requestReview, submitReview } from '../src/review/review.ts';
+import { gateOf, listReviews, readRequest, requestReview, submitReview, unreadableRequestGate } from '../src/review/review.ts';
 import { makeRemote } from './helpers.ts';
 
 const alice: Agent = { id: 'builder-a', role: 'builder' };
@@ -139,6 +139,8 @@ test('review gate: malformed records elsewhere do not stop it; an unreadable ver
   judged = gateOf(view, 7, SHA);
   assert.equal(judged.gate.state, 'pending');
   assert.match(judged.gate.description, /review request is unreadable/);
+  // The Observatory shows the same gate, from the one helper.
+  assert.deepEqual(judged.gate, unreadableRequestGate(7));
 });
 
 test('CLI: commands warn about skipped records on stderr and keep working; validate --bus fails on them', () => {

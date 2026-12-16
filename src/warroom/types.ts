@@ -32,7 +32,14 @@ export interface AppStatus {
 }
 
 export interface PrState {
-  request: ReviewRequest;
+  /** The PR number, always set. */
+  pr: number;
+  /**
+   * The review request. Absent only when reviews/pr-N/request.json exists but cannot be read: the
+   * PR is still shown, waiting (unreadableRequestGate), with no author, branch or item. A PR with
+   * no request.json at all is not listed.
+   */
+  request?: ReviewRequest;
   reviews: Review[];
   /** Current head commit, if the remote could be read. */
   head: string | null;

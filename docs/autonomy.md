@@ -299,6 +299,7 @@ humans:
   github: [your-login]     # the GitHub logins that count as the human
   verified: true           # opt-in; default false
   decisions_issue: 12      # an issue where plan decisions are written as comments
+  repository: owner/name   # the GitHub repository evidence is read from (recommended)
 ```
 
 `verified: true` with an empty `github` list is invalid (`lodestar validate` says so), and so is any
@@ -334,6 +335,18 @@ While it is on:
 - **Turning it off is the human's.** The merge check refuses a PR that changes the `humans:` or
   `autonomy:` keys of `lodestar.yaml` until a listed login approved its head, whatever the merge
   mode. The automation level is then the `autonomy:` key on main, and nothing on the bus overrides it.
+- **Pin the repository.** `repository: owner/name` names the one GitHub repository every evidence
+  read uses (plan, merge and steering by reply). Without it the repository is `GITHUB_REPOSITORY`,
+  else the remote lodestar reads main from, so a wrong env (a fork runner, a copied workflow) would
+  point the checks at another repository's issue and reviews; `lodestar autonomy` warns while it is
+  unset. It is read from main like the logins, and changing it is a guarded `humans:` change. With
+  a pin, a `GITHUB_REPOSITORY` or remote that names a different repository (compared ignoring case,
+  nothing else normalised) makes the evidence missing before any GitHub call: checks wait, pickup
+  pauses and the heading is unknown, each saying which source disagreed. Fix the env, or point
+  `LODESTAR_REMOTE` at a remote for the pinned repository (a clone of a fork, whose origin is the
+  fork, needs this). An empty `GITHUB_REPOSITORY`, and a remote that is missing or not on GitHub,
+  name no repository: the pin is used. The owner must be a GitHub login and the name letters,
+  digits, `.`, `_` and `-` (not `.` or `..`), with exactly one slash.
 - **Missing evidence is never consent.** With no `GITHUB_TOKEN`, no GitHub origin, or GitHub
   unreachable, the evidence counts as missing: a check that needs it waits and says why, it never
   falls back to bus identities, and a hold window does not pass. The merge check reads GitHub at
@@ -342,8 +355,12 @@ While it is on:
 - **Shared credentials protect nothing.** If agents push with the human's own GitHub account,
   everything they write looks like the human's. Verified mode checks the token's own login
   (`GET /user`); when it is a listed login, no approval counts, no hold window passes, and
-  `lodestar autonomy` prints a warning. Give agents their own account (a bot user or a GitHub App
-  token) before relying on it.
+  `lodestar autonomy` prints a warning. A GitHub App installation token, including the Actions
+  `GITHUB_TOKEN`, is told apart by its `ghs_` prefix and confirmed by `GET
+  /installation/repositories`, which needs no extra permission; if that call fails the evidence is
+  missing. An App writes as `<app>[bot]`, which can never be a listed login, so its evidence is never
+  shared. Every other token, fine-grained ones included, is checked with `GET /user`. Give agents
+  their own account (a bot user or a GitHub App token) before relying on it.
 - **Not yet on GitHub (OPP-0119).** Work orders, releases, rejecting a post on the bus, PI and
   sprint decisions, the spend cap and its lift, and Observatory commands have no GitHub route yet.
   While verified mode is on they refuse their bus path and say so, and a weekly cap set on the bus
@@ -387,7 +404,8 @@ pause` (or `resume` while paused) and the current heading. Post ids are long; co
   logins, project names or log text), at most ten a run and one per outside account. The receipt is
   written before the reply, so a rerun never answers twice. Receipts are never evidence: nothing
   that decides reads them. The next log confirms what was steered, from GitHub, with links.
-- **Off, nothing changes.** With verified mode off (on main) nothing is read and the log prints no
+- **Off, nothing changes.** With verified mode off (on main) nothing is read from GitHub (each check
+  still runs a git fetch of main to learn whether verified mode is on) and the log prints no
   commands; without a decisions issue the log says why in one line and pickup and the heading
   behave as before. `steer pull` refuses and writes nothing.
 - **Limits.** This repo can't use it yet: agents push with the human's account, so evidence is

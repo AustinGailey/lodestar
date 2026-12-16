@@ -111,6 +111,13 @@ identity a human listed, plus any human ([Dispatch: reviewers](dispatch.md#revie
 Inbox "unread" is tracked by bus commit, not timestamp: `inbox --mark-read` records the bus commit
 you read at, and any message file added after it is unread, regardless of the sender's clock.
 
+`inbox` and `thread` treat a message as someone else's bytes (`src/bus/render.ts`). Control
+characters (escape sequences, BEL, CR, C1 controls) and invisible format characters (bidi
+overrides, zero-width characters) are shown as visible tokens such as `␛` or `<U+202E>`, never sent
+to the terminal; a body keeps its line feeds and tabs. The body is printed between a `┌ message
+body` line and an `└ end of <id>` line, every line behind a `│` gutter, so it cannot pass for the
+tool's own lines.
+
 ## Stale claims and bus hygiene
 
 `lodestar reap` (any registered agent; run it at session start) keeps the bus moving without a

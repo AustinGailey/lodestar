@@ -27,7 +27,7 @@ import type { Opportunity } from '../matrix/schema.ts';
 import { humansOf } from '../warroom/settings.ts';
 import { decidingHumans } from '../autonomy/verified.ts';
 import { pickupPause, steeredHeading, steeringFor, type Steering } from '../autonomy/steer.ts';
-import { githubSlug } from '../warroom/sources.ts';
+import { githubSlugSources } from '../warroom/sources.ts';
 import { loadDispatchConfig, type DispatchConfig } from './config.ts';
 import type { Launcher, LaunchRequest } from './launcher.ts';
 import type { ReviewSettings } from '../review/config.ts';
@@ -234,7 +234,7 @@ export async function dispatchPass(repo: string, by: Agent, launcher: Launcher, 
     external: opts.external,
     limit: opts.limit,
     now: opts.now ?? Date.now(),
-    steering: opts.steering ?? (await steeringFor(repo, { token: process.env.GITHUB_TOKEN, slug: githubSlug(repo) })),
+    steering: opts.steering ?? (await steeringFor(repo, { token: process.env.GITHUB_TOKEN, seen: githubSlugSources(repo) })),
   };
   const manualFile = join(repo, 'CLAUDE.md');
   const manual = existsSync(manualFile) ? readFileSync(manualFile, 'utf8') : undefined;

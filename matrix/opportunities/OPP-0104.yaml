@@ -2,7 +2,7 @@ id: OPP-0104
 title: release --force of a human's claim needs a human
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: From OPP-0090 (decision 0043). A human's claim is never stale and claim
   --steal cannot take it, but lodestar release OPP-X --force by any agent still
   deletes it (src/bus/claims.ts release). Make release --force of a claim held
@@ -12,7 +12,16 @@ source:
   - OPP-0090
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - lodestar release OPP-X --force by an agent, on a claim held by a human
+    identity, exits non-zero, removes nothing, and says it is a person's claim
+    and to ask a human.
+  - The same command run by a registered human removes the claim.
+  - When a presence record that may be about the holder cannot be read, release
+    --force refuses and keeps the claim.
+  - Release of your own claim, and an agent's --force of another agent's claim,
+    behave as before.
+  - Tests cover each; npm run check passes.
 scores:
   value: 4
   time_criticality: 2
@@ -38,3 +47,10 @@ rationale:
     the refusal text, tests for agent, human and unreadable presence; the order
     exception may add a step. Confidence medium. Evidence: src/bus/claims.ts,
     OPP-0090."
+actuals:
+  effort: 2
+  completed_at: 2026-12-15
+  pr: https://github.com/AustinGailey/lodestar/pull/59
+  notes: Guard in release() reads humansOf only on the --force-of-another path;
+    caller checked with isHumanActor; RoleUnknown refuses. Decision 0052. No
+    order exception. Malformed-claim --force left as is, filed as OPP-0131.

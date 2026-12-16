@@ -8,6 +8,7 @@
  */
 import { z } from 'zod';
 import type { QueuedPost } from '../bus/posts.ts';
+import type { CredentialSource } from '../vault/credential.ts';
 
 export const PLATFORMS = ['x', 'linkedin', 'instagram', 'facebook', 'tiktok', 'youtube', 'threads', 'bluesky', 'reddit', 'discord', 'newsletter', 'other'] as const;
 export type Platform = (typeof PLATFORMS)[number];
@@ -129,6 +130,11 @@ export interface AdapterContext {
   env: NodeJS.ProcessEnv;
   /** The repo root. */
   repo: string;
+  /**
+   * The audited credential path, set when a database is open and the vault is unlocked
+   * (docs/vault.md). Adapters do not use it directly: they call `credential(ctx, ...)`.
+   */
+  credentials?: CredentialSource;
 }
 
 /**

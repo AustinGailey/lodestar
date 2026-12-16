@@ -7,8 +7,23 @@
  */
 import type { core } from 'zod';
 
-/** One code point that a terminal or a log would not show as itself: controls, bidi, invisibles, lone surrogates. */
-function hidden(cp: number): boolean {
+/**
+ * Characters that are invisible or change how the text around them is shown, beyond the
+ * hand-listed ranges below: every format character (`\p{Cf}`: bidi controls, zero-width
+ * characters, tag characters, Arabic and Syriac marks, musical and shorthand format controls),
+ * line and paragraph separators, variation selectors (FE00-FE0F, E0100-E01EF), Mongolian free
+ * variation selectors, the combining grapheme joiner and the Hangul fillers. Variation selectors
+ * also style emoji (U+2764 U+FE0F); showing them as escapes costs a little readability and closes
+ * a way to hide data in text that looks plain.
+ */
+const INVISIBLE = /[\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
+
+/**
+ * One code point that a terminal or a log would not show as itself: controls, bidi, invisibles,
+ * lone surrogates. The one predicate for "hidden" text: `validate`'s error lines and the bus
+ * message printer (`src/bus/render.ts`) both use it.
+ */
+export function hidden(cp: number): boolean {
   return (
     cp <= 0x1f ||
     (cp >= 0x7f && cp <= 0x9f) ||
@@ -21,7 +36,7 @@ function hidden(cp: number): boolean {
     cp === 0xfeff ||
     (cp >= 0xfff9 && cp <= 0xfffb) ||
     (cp >= 0xd800 && cp <= 0xdfff) ||
-    (cp >= 0xe0000 && cp <= 0xe007f)
+    INVISIBLE.test(String.fromCodePoint(cp))
   );
 }
 

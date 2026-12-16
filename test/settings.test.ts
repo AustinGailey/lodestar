@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hello, identityOf, type Agent } from '../src/bus/agents.ts';
 import { fetchBus, transact } from '../src/bus/bus.ts';
@@ -291,4 +291,10 @@ test('settings: the "what next" preview never lists an item whose claim cannot b
   transact(repo, 'hand edit', identityOf(builder), () => [{ path: 'claims/OPP-0099.json', content: JSON.stringify(claim) }]);
   assert.ok(!ids(previewHeading(live, {}).picks).includes('OPP-0003'));
   assert.ok(!ids(readSettings(live).picks).includes('OPP-0003'));
+});
+
+test('the Course panel names the Observatory when its server does not answer', () => {
+  const panel = readFileSync(new URL('../src/warroom/settings-panel.js', import.meta.url), 'utf8');
+  assert.match(panel, /the Observatory server did not answer/);
+  assert.doesNotMatch(panel, /dashboard server/);
 });

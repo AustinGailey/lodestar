@@ -1,0 +1,14 @@
+id: OPP-0081
+title: Vault key rotation and an OS keychain key provider
+type: build
+pillar: governance
+status: candidate
+summary: The vault takes its key from one environment variable. Add re-sealing
+  under a new key (the key_id column is already stored and bound) and an OS
+  keychain implementation of the KeyProvider hook, so the key need not sit in
+  the environment of every process, module adapters included.
+source:
+  - OPP-0016
+depends_on: []
+agent_mode: agent+review
+acceptance: []
