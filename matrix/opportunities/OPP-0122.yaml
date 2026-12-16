@@ -33,7 +33,7 @@ acceptance:
 actuals:
   effort: 2
   completed_at: 2026-12-16
-  pr: TBD
+  pr: https://github.com/AustinGailey/lodestar/pull/57
   notes: The remaining flake was a port race in staging.instance, not a timing budget. free_port() let the port go
     before the child bound it, and Linux bind(0) hands a just-freed port to another process often (34 of 5,764
     requests from 6 parallel processes got a port another process had been given in the last 0.3 s). When another
