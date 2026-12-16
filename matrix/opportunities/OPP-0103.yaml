@@ -53,7 +53,7 @@ rationale:
 actuals:
   effort: 2
   completed_at: '2026-12-15'
-  pr: PRNUM
+  pr: https://github.com/AustinGailey/lodestar/pull/58
   notes: "With no lock, `_abort` now decides on read_lock(app) is None (as `_done` does), after the
     unchanged owner check: an unseen token for this app exits 1 and records nothing; a token that already
     has a verdict exits 0, prints it and records nothing, so a repeat --abort after --done no longer turns
