@@ -1,8 +1,0 @@
-{
-  "opp": "OPP-0125",
-  "agent": "builder-e5a3",
-  "branch": "opp/OPP-0125-validate-prints-unknown-keys-safely",
-  "claimedAt": "2026-12-15T23:05:58.234Z",
-  "heartbeatAt": "2026-12-16T00:31:02.336Z",
-  "note": "quick: validate prints unknown keys safely"
-}
