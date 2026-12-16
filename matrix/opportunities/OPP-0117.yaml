@@ -2,7 +2,7 @@ id: OPP-0117
 title: Tests remove the temporary folders they create
 type: build
 pillar: golden-path
-status: scored
+status: done
 summary: Every full npm test run leaves its lodestar-test-* temporary
   repositories in /tmp (2,750 found in one cloud session on 2026-12-15), which
   fills the disk on long-lived machines and runners. Have the shared test
@@ -29,7 +29,15 @@ rationale:
     Confidence high. Evidence: test/helpers.ts."
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - After npm test (pass or fail, or interrupted with Ctrl-C) no lodestar-*
+    folder from that run is left in the system temp folder.
+  - npm test names any new lodestar-* entry outside its run folder; under CI
+    (or LODESTAR_TEST_TMP_STRICT=1) it fails the run, elsewhere it is a
+    warning, because other runs on the same machine add entries too.
+  - npm test -- <node test args> and running one file still work; exit codes
+    are unchanged (128+n after a signal).
+  - LODESTAR_KEEP_TEST_TMP=1 keeps the run folder for debugging.
 scores:
   value: 3
   time_criticality: 3
@@ -37,3 +45,12 @@ scores:
   feasibility: 8
   effort: 3
   toil_hours_per_week: 0
+actuals:
+  effort: 3
+  completed_at: 2026-12-15
+  pr: PRNUM
+  notes: "scripts/test.mjs runs the suite with TMPDIR/TMP/TEMP pointed at one
+    lodestar-test-run-* folder and removes only that folder; the 60+ direct
+    mkdtemp calls needed no edits. The leftover check found one fixed /tmp
+    path (test/observatory.test.ts), now under tmpdir(). Leftovers warn
+    locally and fail under CI, per the plan verdict's concurrency condition."

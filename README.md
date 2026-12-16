@@ -168,7 +168,7 @@ npx lodestar graph           # the dependency map as a Mermaid flowchart (paste 
 npx lodestar dashboard --out dashboard.html   # the static Matrix dashboard: one HTML page to open or share (docs/dashboard.md)
 npx lodestar due             # due dates and milestones: what is late, due soon, or undated
 npm run demo:claims          # two agents race for one item on a throwaway local bus; one wins
-npm run check                # typecheck + tests + matrix validation
+npm run check                # typecheck + tests + matrix validation (tests run in one temp folder, removed after)
 npx lodestar observatory --demo  # the 3D Observatory on a simulated quarter: http://127.0.0.1:4680
 
 # 2. The reliability platform, against the two sample apps
