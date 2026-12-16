@@ -3,7 +3,7 @@ title: "Verified mode: a human's veto can't be erased by deleting their comment
   or dismissing their review"
 type: build
 pillar: governance
-status: scored
+status: done
 summary: Found in review of OPP-0049 (PR 48). In verified mode a listed login's
   objection is a merge comment line or a changes-requested review on the head.
   Anyone with write access can delete that comment, or dismiss that review (it
@@ -50,3 +50,17 @@ rationale:
     objections in mergeHumans and planDecisions, fail-closed handling, fixtures.
     Confidence medium. Evidence: src/autonomy/verified.ts,
     src/autonomy/steer.ts."
+actuals:
+  effort: 5
+  completed_at: '2026-12-16'
+  pr: https://github.com/AustinGailey/lodestar/pull/74
+  notes: "Dismissed reviews: PrReview gains id; dismissedReviews reads review_dismissed events from
+    /issues/N/events; a listed login's DISMISSED review on the head vetoes at its submittedAt when it
+    was changes_requested or has no event. Deleted comments: GraphQL CommentDeletedEvent through an
+    injected Graphql client (EvidenceEnv.graphql, liveGraphql), one constant query with variables
+    only, any errors/null/odd shape/page overflow a failed read naming GraphQL and the fix. Merge: a
+    deleted listed-login comment is a possible veto at deletion time; a no-login deletion is cleared
+    by any listed login's later approval; refusals say why. Plan: deletionDecisions makes a synthetic
+    no that planVerdict shows with its own text (DELETED_DECISION_ID), not 'revise the plan'. A
+    failed plan read with a place to read waits at every mode (planWaits). Decision 0068; follow-ups
+    OPP-0143, OPP-0144, OPP-0145."

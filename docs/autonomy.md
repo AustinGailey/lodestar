@@ -315,6 +315,19 @@ While it is on:
   comment, and the comment keeps its author's login, so a `plan` or `merge` line in a comment that
   was edited after it was posted does not approve (a "no" in it still stops). Fixed a typo? Post a
   fresh comment. A review counts by its state, which an edit can't change.
+- **A veto can't be erased (decision 0068).** Anyone with write access can delete a comment or
+  dismiss a review. A dismissed review by a listed login on the head still vetoes, at the time it
+  was submitted, when GitHub's `review_dismissed` event says it requested changes or when no such
+  event is found. A deleted comment on the PR, or on the decisions issue (or `--issue N`), whose
+  author is a listed login counts as a possible veto, or a possible "no" on every plan posted
+  before it, at the time it was deleted: its text is gone, so it could have been one. A deleted
+  comment whose author GitHub doesn't name counts the same way, and any listed login can clear it.
+  It stands until a listed login approves again after it: that login approves the head again (a
+  review, or `merge #N <head sha>: Approved`), or writes `plan OPP-XXXX: Approved`. Reposting the
+  plan moves it past the deletion, as it moves past a real no. The check says which comment was
+  deleted, or which review dismissed, and when. Deletions are read with GitHub's GraphQL API (REST
+  records none), so the token needs read access to issues and pull requests. Edits that rewrite a
+  "no" are not covered yet.
 - **Read from main.** The plan and merge checks take verified mode from `lodestar.yaml` on main
   (fetched), not from the checkout they run in, so a branch that sets `verified: false` can't switch
   the check off for its own PR. When main has it on, main's logins and decisions issue are used.
@@ -341,7 +354,10 @@ While it is on:
   unreachable, the evidence counts as missing: a check that needs it waits and says why, it never
   falls back to bus identities, and a hold window does not pass. The merge check reads GitHub at
   every mode (a veto and a guarded config change matter even under auto). A `plan: auto` check still
-  passes on the reviewer agent's approval.
+  passes on the reviewer agent's approval when there is no token or repository, under shared
+  credentials, or with no decisions issue and no `--issue N`. The exception: when GitHub can be read
+  and there is a place to read, but reading the comments or the deletions fails, the plan check
+  waits at every mode, `auto` included, since the failed read could hide a "no" (decision 0068).
 - **Shared credentials protect nothing.** If agents push with the human's own GitHub account,
   everything they write looks like the human's. Verified mode checks the token's own login
   (`GET /user`); when it is a listed login, no approval counts, no hold window passes, and

@@ -214,6 +214,12 @@ export const APPROVE = /^\s*approved(?:$|[\s.,:!])/i;
  *  - auto:  an approving `decision` from a reviewer (`approvers`) other than the requester passes it;
  *  - hold:  it passes on its own once its hold window (`hold.plan`) goes by with no human decision.
  */
+/**
+ * The id prefix of a plan "no" that stands for a deleted comment (verified mode, decision 0068).
+ * Its body is the refusal to show, since "revise the plan" would answer a no nobody can read.
+ */
+export const DELETED_DECISION_ID = 'github-deleted-';
+
 export function planVerdict(
   policy: Policy,
   messages: Message[],
@@ -229,7 +235,9 @@ export function planVerdict(
   const decisions = messages.filter((m) => m.kind === 'decision' && m.from !== requester && m.at > ask.at && (m.replyTo === ask.id || m.opp === opp));
   const human = decisions.filter((m) => humans.has(m.from)).at(-1);
   if (human) {
-    return APPROVE.test(human.body) ? { ok: true, reason: `approved by ${human.from}` } : { ok: false, reason: `${human.from} did not approve: revise the plan and ask again` };
+    if (APPROVE.test(human.body)) return { ok: true, reason: `approved by ${human.from}` };
+    if (human.id.startsWith(DELETED_DECISION_ID)) return { ok: false, reason: human.body };
+    return { ok: false, reason: `${human.from} did not approve: revise the plan and ask again` };
   }
   const mode = policy.checks.plan;
   if (mode === 'auto') {
