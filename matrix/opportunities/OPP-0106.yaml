@@ -44,7 +44,7 @@ rationale:
 actuals:
   effort: 1
   completed_at: 2026-12-15
-  pr: PRNUM
+  pr: https://github.com/AustinGailey/lodestar/pull/56
   notes: "DashboardInputs.bus carries humans (humansOf, or 'unreadable'); the
     model wraps it in a check that never throws (an unknown-role holder counts
     as possibly a person) and uses it for the row, map (buildGraph), phone list,
