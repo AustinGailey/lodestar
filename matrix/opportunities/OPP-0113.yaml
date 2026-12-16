@@ -47,7 +47,7 @@ scores:
 actuals:
   effort: 1
   completed_at: '2026-12-15'
-  pr: PRURL
+  pr: https://github.com/AustinGailey/lodestar/pull/69
   notes: "OPP-0125 (merged after this plan) already quoted unknown keys and file names at the source
     and guarded validate's lines. This PR closes what was left: YAML parse errors went out with
     their first line raw (an unresolved alias name carries the file's text, bidi and escapes
