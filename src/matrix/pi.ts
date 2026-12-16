@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { EFFORT_POINTS, OPP_ID, Opportunity, PILLARS, day } from './schema.ts';
 import { FEASIBILITY_FLOOR, rank, toilFactor } from './score.ts';
 import { DEFAULT_WEEKS, MIN_SAMPLES, buildVelocity, calibrate } from './velocity.ts';
+import { issueLine, nameText } from '../untrusted.ts';
 
 export const PI_DIR = join('matrix', 'pis');
 /** `PI-01` to `PI-99`, then `PI-100` on: one spelling per number, so a number is never taken twice. */
@@ -307,7 +308,7 @@ export function loadPis(repo: string): { pis: LoadedPi[]; errors: string[] } {
   const errors: string[] = [];
   if (!existsSync(dir)) return { pis, errors };
   for (const file of readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort()) {
-    const where = `${PI_DIR}/${file}`;
+    const where = nameText(`${PI_DIR}/${file}`);
     let raw: unknown;
     try {
       raw = YAML.parse(readFileSync(join(dir, file), 'utf8'));
@@ -317,7 +318,7 @@ export function loadPis(repo: string): { pis: LoadedPi[]; errors: string[] } {
     }
     const parsed = Pi.safeParse(raw);
     if (!parsed.success) {
-      for (const issue of parsed.error.issues) errors.push(`${where}: ${issue.path.join('.') || '(root)'}: ${issue.message}`);
+      for (const issue of parsed.error.issues) errors.push(issueLine(where, issue));
       continue;
     }
     pis.push({ file, pi: parsed.data });
@@ -337,7 +338,7 @@ export function checkPis(pis: LoadedPi[], known: Iterable<string>): string[] {
   const errors: string[] = [];
   const seen = new Set<string>();
   for (const { file, pi } of pis) {
-    const where = `${PI_DIR}/${file}`;
+    const where = nameText(`${PI_DIR}/${file}`);
     if (file !== `${pi.id}.yaml`) errors.push(`${where}: filename must be ${pi.id}.yaml`);
     if (seen.has(pi.id)) errors.push(`${where}: duplicate id ${pi.id}`);
     seen.add(pi.id);

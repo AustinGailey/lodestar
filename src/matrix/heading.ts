@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { BusConflict, transact, type BusView } from '../bus/bus.ts';
-import { identityOf, requireHuman, type Agent } from '../bus/agents.ts';
+import { identityOf, requireHuman, RoleUnknown, type Agent } from '../bus/agents.ts';
 import { stampOf } from '../bus/events.ts';
 import { EFFORT_POINTS, OPP_ID, PILLARS, THEATERS, TYPES, theaterOf, type Opportunity } from './schema.ts';
 
@@ -37,8 +37,8 @@ export type Heading = z.infer<typeof Heading>;
 
 export interface CurrentHeading {
   heading: Heading;
-  /** Where it came from: nothing set (open water), lodestar.yaml, or a human's record on the bus. */
-  source: 'none' | 'file' | 'bus';
+  /** Where it came from: nothing set (open water), lodestar.yaml, a human's record on the bus, or a listed login's `heading:` line on GitHub (decision 0050). */
+  source: 'none' | 'file' | 'bus' | 'github';
   setBy?: string;
   /** When a human set it on the bus. For a file heading, when lodestar.yaml last changed, if known. */
   setAt?: string;
@@ -94,7 +94,9 @@ export function listHeadings(view: BusView, humans: Set<string>): HeadingRecord[
         const h = Heading.safeParse(raw.heading);
         if (h.success) out.push({ heading: h.data, by: raw.by, at: raw.at });
       }
-    } catch {
+    } catch (e) {
+      // An author whose role cannot be read may be a human: the heading is not answered (decision 0048).
+      if (e instanceof RoleUnknown) throw e;
       // a malformed record never changes the heading
     }
   }
@@ -141,6 +143,6 @@ export function describeHeading(c: CurrentHeading): string {
     h.exclude?.length && `never ${h.exclude.join(', ')}`,
   ].filter(Boolean);
   const course = parts.length ? parts.join('; ') : 'open water: every ready item fits';
-  const origin = c.source === 'bus' ? `set by ${c.setBy} at ${c.setAt}` : c.source === 'file' ? `from ${CONFIG_FILE}${c.setAt ? `, last changed ${c.setAt}` : ''}` : 'none set';
+  const origin = c.source === 'bus' ? `set by ${c.setBy} at ${c.setAt}` : c.source === 'github' ? `set on GitHub by ${c.setBy} at ${c.setAt}` : c.source === 'file' ? `from ${CONFIG_FILE}${c.setAt ? `, last changed ${c.setAt}` : ''}` : 'none set';
   return `heading: ${h.note ? `"${h.note}" · ` : ''}${course} (${origin})`;
 }

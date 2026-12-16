@@ -1,0 +1,48 @@
+id: OPP-0112
+title: The bare id human counts as a human only when its presence record says so
+type: build
+pillar: security-stability
+status: scored
+summary: humansOf treats the default id human as a registered human whenever no
+  presence record claims that id, so an identity named human that never
+  registered passes every human check (claim takeover, Observatory commands, the
+  plan and merge checks). Noted as pre-existing in the reviews of PR 39, PR 40
+  and PR 44. Decide whether the bare id needs a human presence record like any
+  other, how a fresh repo's first human registers, and update humansOf,
+  isHumanActor and their tests together.
+source:
+  - pr:#40
+  - pr:#39
+  - pr:#44
+rationale:
+  effort: "One rule change in humansOf, a new decision record superseding part of
+    0048, a first-run path, and test updates across ten source files that call
+    humansOf (24 test references). Confidence medium. Evidence:
+    src/bus/agents.ts, test/human-claims.test.ts, test/unknown-role.test.ts."
+  value: "Makes every human check (claim takeover, Observatory commands, plan and
+    merge checks) rest on a presence record, so an unregistered id named human
+    leaves no silent pass. Confidence medium. Evidence: src/bus/agents.ts,
+    src/publish/rules.ts."
+  time_criticality: "Flagged as pre-existing in three reviews (PR 39, 40, 44);
+    RoleSet (OPP-0093) has now landed, so humansOf is stable to change, but
+    nothing waits on it. Confidence high. Evidence: OPP-0093,
+    docs/decisions/0048-unknown-role-narrow-refusal.md."
+  risk_reduction: "Removes the one human identity that needs no registration;
+    identity stays declared, but a pass then always leaves a presence record to
+    audit. Confidence medium. Evidence: src/bus/agents.ts,
+    docs/decisions/0046-observatory-registered-human.md."
+  feasibility: "The code is one line (agents.ts:300), but decision 0048 states the
+    bare-id rule on purpose and a fresh repo's first human must still be able to
+    register, so the plan review has a real design call to settle. Confidence
+    medium. Evidence: src/bus/agents.ts,
+    docs/decisions/0048-unknown-role-narrow-refusal.md, src/init."
+depends_on: []
+agent_mode: agent+review
+acceptance: []
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 5
+  feasibility: 6
+  effort: 3
+  toil_hours_per_week: 0

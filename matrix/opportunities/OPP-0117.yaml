@@ -1,0 +1,39 @@
+id: OPP-0117
+title: Tests remove the temporary folders they create
+type: build
+pillar: golden-path
+status: scored
+summary: Every full npm test run leaves its lodestar-test-* temporary
+  repositories in /tmp (2,750 found in one cloud session on 2026-12-15), which
+  fills the disk on long-lived machines and runners. Have the shared test
+  helpers remove their folders after each test (t.after or a process-exit
+  sweep), and add a check that a run leaves none behind.
+source:
+  - run:2026-12-15
+rationale:
+  effort: "A cleanup hook in the shared helper plus touching the tests that call
+    mkdtemp themselves, and a leftover check; more than the draft's 2 because of
+    the 62 direct calls. Confidence medium. Evidence: test/helpers.ts,
+    test/bus.test.ts."
+  value: "Every full test run leaves its repos behind; 4,426 lodestar-test-*
+    folders are in /tmp in this session alone. Confidence high. Evidence:
+    test/helpers.ts."
+  time_criticality: "Many agents run npm run check on every push today, so the
+    pile grows each hour on long-lived machines and runners. Confidence medium.
+    Evidence: test/helpers.ts, package.json."
+  risk_reduction: "Prevents a full disk on a shared machine from failing unrelated
+    runs; no data or safety effect. Confidence medium. Evidence:
+    test/helpers.ts."
+  feasibility: "The shared helper (helpers.ts:28) can register t.after cleanup,
+    but 24 test files make their own folders with 62 direct mkdtemp calls.
+    Confidence high. Evidence: test/helpers.ts."
+depends_on: []
+agent_mode: agent+review
+acceptance: []
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 2
+  feasibility: 8
+  effort: 3
+  toil_hours_per_week: 0

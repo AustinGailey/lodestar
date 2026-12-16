@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { BusConflict, transact, type BusView } from './bus.ts';
-import { identityOf, requireHuman, type Agent } from './agents.ts';
+import { identityOf, requireHuman, RoleUnknown, type Agent } from './agents.ts';
 import { stampOf } from './events.ts';
 
 export const UNITS = ['usd', 'tokens'] as const;
@@ -178,7 +178,9 @@ export function listControls(view: BusView, humans: Set<string>): Controls {
       const parsed = SpendControlShape.safeParse(view.readJson<unknown>(path));
       if (!parsed.success) bad.push(path);
       else if (humans.has(parsed.data.by)) records.push(parsed.data as SpendControl);
-    } catch {
+    } catch (e) {
+      // An author whose role cannot be read may be a human setting a cap: refuse (decision 0048).
+      if (e instanceof RoleUnknown) throw e;
       bad.push(path);
     }
   }
@@ -280,6 +282,8 @@ export function spendStatus(repo: string, view: BusView | null, humans: Set<stri
     ledger = listSpend(view);
     controls = listControls(view, humans);
   } catch (e) {
+    // Not a pause with a reason: the command refuses, as it did before decision 0048 narrowed it.
+    if (e instanceof RoleUnknown) throw e;
     return closed(`the spend records could not be read (${(e as Error).message.split('\n')[0]})`);
   }
 
@@ -322,11 +326,22 @@ export function spendStatus(repo: string, view: BusView | null, humans: Set<stri
  * A human `order` does not lift it either: the cap is the human's own brake, and lifting it is one
  * explicit step (`lodestar spend resume`), so an order written before the cap was reached can never
  * spend past it.
+ *
+ * `steer` is the pickup pause a listed login sets on GitHub in verified mode (`pickup: pause`,
+ * decision 0050). It is its own state next to the spend pause, with the same carve-outs: lifting
+ * one never lifts the other.
  */
-export function pickupVerdict(status: SpendStatus, agent: Pick<Agent, 'role'>, { holds = false, forHuman = false }: { holds?: boolean; forHuman?: boolean } = {}): { ok: boolean; reason: string } {
-  if (!status.paused) return { ok: true, reason: status.reason };
-  if (agent.role === 'human') return { ok: true, reason: `${status.reason} (a human may still claim)` };
-  if (holds) return { ok: true, reason: `${status.reason} (work already claimed continues)` };
-  if (forHuman) return { ok: true, reason: `${status.reason} (carrying a human's decision continues)` };
-  return { ok: false, reason: `${status.reason}. No new work is picked up, and a human \`order\` does not change that; claims already held, reviews and merges continue. ${HOW_TO_LIFT}` };
+export function pickupVerdict(
+  status: SpendStatus,
+  agent: Pick<Agent, 'role'>,
+  { holds = false, forHuman = false, steer }: { holds?: boolean; forHuman?: boolean; steer?: { paused: boolean; reason: string; how: string } } = {},
+): { ok: boolean; reason: string } {
+  const steered = steer?.paused ? steer : undefined;
+  if (!status.paused && !steered) return { ok: true, reason: status.reason };
+  const reason = [status.paused ? status.reason : undefined, steered?.reason].filter(Boolean).join('; ');
+  if (agent.role === 'human') return { ok: true, reason: `${reason} (a human may still claim)` };
+  if (holds) return { ok: true, reason: `${reason} (work already claimed continues)` };
+  if (forHuman) return { ok: true, reason: `${reason} (carrying a human's decision continues)` };
+  const how = [status.paused ? HOW_TO_LIFT : undefined, steered?.how].filter(Boolean).join(' ');
+  return { ok: false, reason: `${reason}. No new work is picked up, and a human \`order\` does not change that; claims already held, reviews and merges continue. ${how}` };
 }

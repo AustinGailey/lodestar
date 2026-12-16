@@ -163,7 +163,8 @@ test('humans: a skipped presence record that still shows id and role keeps them;
   for (const broken of [truncated(hank), 'null', '[]', JSON.stringify({ id: 'hank' }), JSON.stringify({ id: 'hank', role: 'admin' }), JSON.stringify({ role: 'human' })]) {
     plant(a!, { 'agents/hank.json': broken });
     for (const read of [humansOf, panelHumansOf]) {
-      assert.throws(() => read(fetchBus(a!)), (e: unknown) => e instanceof BusConflict && e.message.includes('agents/hank.json') && /cannot tell who is a human or a reviewer/.test(e.message), broken);
+      // The whole set is never read while a role is unknown (decision 0048: a role-only problem refuses per id).
+      assert.throws(() => [...read(fetchBus(a!))], (e: unknown) => e instanceof BusConflict && e.message.includes('agents/hank.json') && /cannot tell who is a human or a reviewer/.test(e.message), broken);
     }
   }
   assert.deepEqual([...humansOf(null)], [], 'no bus: no humans');
@@ -309,7 +310,7 @@ test('plan check: a reviewer whose presence record was skipped still counts, so 
   // The role itself unreadable: no check that depends on roles answers.
   for (const broken of [truncated(rob), JSON.stringify({ id: 'reviewer-b' }), JSON.stringify({ id: 'reviewer-b', role: 'Reviewer' })]) {
     plant(a!, { 'agents/reviewer-b.json': broken });
-    assert.throws(() => reviewersOf(fetchBus(a!)), (e: unknown) => e instanceof BusConflict && e.message.includes('agents/reviewer-b.json'), broken);
+    assert.throws(() => [...reviewersOf(fetchBus(a!))], (e: unknown) => e instanceof BusConflict && e.message.includes('agents/reviewer-b.json'), broken);
     const r = check();
     assert.equal(r.status, 1, broken);
     assert.doesNotMatch(r.stdout, /^GO /m, broken);
