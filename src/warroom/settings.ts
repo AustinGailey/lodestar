@@ -1,6 +1,6 @@
 /**
  * The course panel's server side: read and set the heading, the automation level with its
- * per-check modes, and the hold windows from the dashboard (docs/course-panel.md). The CLI's
+ * per-check modes, and the hold windows from the Observatory (docs/course-panel.md). The CLI's
  * `lodestar heading set` and `lodestar autonomy set` write the same bus records.
  *
  * `settingsRoutes` is the one hook `server.ts` calls, after its localhost Host check. Writes keep
@@ -130,7 +130,7 @@ export interface SettingsContext {
   token: string;
   /** Responder override; the default writes the same headers as server.ts. */
   send?: (code: number, body: string, type?: string) => void;
-  /** Called after a successful save, so the dashboard can rebuild its snapshot. */
+  /** Called after a successful save, so the Observatory can rebuild its snapshot. */
   onChange?: () => unknown;
 }
 

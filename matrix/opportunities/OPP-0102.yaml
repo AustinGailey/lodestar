@@ -2,7 +2,7 @@ id: OPP-0102
 title: "Course panel: say Observatory in the 'dashboard server did not answer' error"
 type: build
 pillar: risks-opportunities
-status: scored
+status: done
 summary: src/warroom/settings-panel.js:417 shows 'the dashboard server did not
   answer' in the Course panel, and comments in src/warroom/settings.ts say
   'dashboard'. Since OPP-0014 there is a separate static Matrix dashboard, so
@@ -13,7 +13,13 @@ source:
   - OPP-0087
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - When the Course panel cannot reach its server, its error names the
+    Observatory, not "the dashboard".
+  - Comments in src/warroom/settings.ts that mean the Observatory say
+    Observatory.
+  - A test fails if the old "dashboard server" wording returns.
+  - npm run check passes.
 scores:
   value: 2
   time_criticality: 1
@@ -37,3 +43,10 @@ rationale:
   effort: "A string, two comments, and any test that asserts the old text.
     Confidence high. Evidence: src/warroom/settings-panel.js,
     src/warroom/settings.ts."
+actuals:
+  effort: 1
+  completed_at: 2026-12-15
+  pr: PRNUM
+  notes: One error string in src/warroom/settings-panel.js and two comments in
+    src/warroom/settings.ts now say Observatory; a source-level test in
+    test/settings.test.ts guards the wording. Plan approved by reviewer-5a7d.
