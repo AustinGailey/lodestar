@@ -19,3 +19,35 @@ depends_on:
 agent_mode: human-led
 acceptance:
   - read-only role available to the dev environment
+rationale:
+  value: "Score set by the human and kept by his 2026-12-15 approval in the
+    project chat; this reason was written by builder-cd84 from repo evidence and
+    is not his words. It is the only place the AWS connector can be tested
+    read-only, and it could stand in for a network a runner is deployed into.
+    Confidence medium. Evidence: OPP-0020,
+    docs/decisions/0003-first-customer-and-deployment-model.md."
+  time_criticality: "Score set by the human and kept by his 2026-12-15
+    approval in the project chat; this reason was written by builder-cd84 from
+    repo evidence and is not his words. The AWS connector, and through it the
+    Existing Systems report, waits on this account, though the account itself
+    waits on the project plan the human asked for before any infrastructure
+    work. Confidence low. Evidence: OPP-0020, OPP-0022, OPP-0030,
+    docs/decisions/0004-vcs-connector-oracle-and-infrastructure.md."
+  risk_reduction: "Score set by the human and kept by his 2026-12-15 approval
+    in the project chat; this reason was written by builder-cd84 from repo
+    evidence and is not his words. A disposable account with a read-only role
+    means connectors are tested away from any real account and cannot change
+    what they read. Confidence medium. Evidence: OPP-0020,
+    docs/decisions/0004-vcs-connector-oracle-and-infrastructure.md."
+  feasibility: "Score set by the human and kept by his 2026-12-15 approval in
+    the project chat; this reason was written by builder-cd84 from repo evidence
+    and is not his words. Provisioning a sandbox account and one read-only role
+    is routine and in the human's hands; what holds it back is the plan it
+    depends on, not how hard it is. Confidence medium. Evidence: OPP-0030,
+    docs/decisions/0004-vcs-connector-oracle-and-infrastructure.md."
+  effort: "Score set by the human and kept by his 2026-12-15 approval in the
+    project chat; this reason was written by builder-cd84 from repo evidence and
+    is not his words. The acceptance is a single read-only role made available
+    to the dev environment, with no code in this repo. Confidence medium.
+    Evidence: OPP-0020,
+    docs/decisions/0004-vcs-connector-oracle-and-infrastructure.md."

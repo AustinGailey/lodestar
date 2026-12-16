@@ -90,6 +90,34 @@ test('model: units stand in the theater of the item they hold; stale claims burn
   assert.equal(s.items.find((i) => i.id === 'OPP-0001')!.status, 'in-progress');
 });
 
+test("model: a person's quiet claim is never stale on the Observatory (decision 0043)", () => {
+  const quiet = (agent: string, opp = 'OPP-0001') => ({ opp, agent, branch: 'b', claimedAt: hoursAgo(50), heartbeatAt: hoursAgo(30) });
+  const near = (agent: string, opp: string) => ({ opp, agent, branch: 'b', claimedAt: hoursAgo(25), heartbeatAt: hoursAgo(20) });
+  const calm = (s: ReturnType<typeof buildSnapshot>, holder: string) => {
+    assert.equal(s.items.find((i) => i.id === 'OPP-0001')!.stale, false);
+    assert.ok(!s.oracle.needsYou.some((n) => n.kind === 'stale-claim'), 'no stale-claim card');
+    assert.notEqual(s.units.find((u) => u.id === holder)!.state, 'stale');
+    assert.notEqual(s.theaters.find((t) => t.id === 'platform')!.condition, 'burning');
+    assert.ok(!s.oracle.prophecy.some((p) => p.includes('will go stale')), 'no "will go stale" prophecy');
+    assert.equal(s.project.star.agents.stale, 0);
+  };
+  // The bare id "human", never registered: shown as a person, not crew.
+  const bare = buildSnapshot(input({ me: null, opportunities: [opp('OPP-0001'), opp('OPP-0002')], claims: [quiet('human'), near('human', 'OPP-0002')], humans: ['human'] }));
+  calm(bare, 'human');
+  assert.equal(bare.units.find((u) => u.id === 'human')!.role, 'human');
+  // A registered human with another id, from input.humans (humansOf).
+  const austin = { id: 'person-a', role: 'human' as const, startedAt: hoursAgo(60), lastSeenAt: hoursAgo(30), readCursor: null };
+  calm(buildSnapshot(input({ opportunities: [opp('OPP-0001')], agents: [austin], claims: [quiet('person-a')], humans: ['human', 'person-a'] })), 'person-a');
+  // input.humans unreadable: the role-based fallback still knows the person.
+  calm(buildSnapshot(input({ opportunities: [opp('OPP-0001')], agents: [austin], claims: [quiet('person-a')], humansError: 'unreadable' })), 'person-a');
+  // input.humans present but without this id: the holder is an agent, and its quiet claim is stale.
+  const agentHeld = buildSnapshot(input({ opportunities: [opp('OPP-0001'), opp('OPP-0002')], claims: [quiet('person-b'), near('person-b', 'OPP-0002')], humans: ['human'] }));
+  assert.equal(agentHeld.items.find((i) => i.id === 'OPP-0001')!.stale, true);
+  assert.ok(agentHeld.oracle.needsYou.some((n) => n.kind === 'stale-claim'));
+  assert.equal(agentHeld.units.find((u) => u.id === 'person-b')!.role, 'builder');
+  assert.ok(agentHeld.oracle.prophecy.some((p) => p.includes('OPP-0002 will go stale')));
+});
+
 test('openAsks: replies and later decisions close asks; done items close theirs', () => {
   const ask = msg({ id: 'a1', kind: 'decision-request', opp: 'OPP-0001', at: hoursAgo(3) });
   const q = msg({ id: 'q1', kind: 'question', at: hoursAgo(2) });

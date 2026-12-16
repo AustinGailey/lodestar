@@ -1,0 +1,25 @@
+id: OPP-0120
+title: "Verified mode: lodestar.yaml provenance before the policy counts"
+type: build
+pillar: governance
+status: candidate
+summary: "Reviewer condition 5 on OPP-0049, scoped out of its first slice. With
+  verified mode on, the automation level and the humans list come from
+  lodestar.yaml on main. Before any check trusts them, require the newest commit
+  touching lodestar.yaml on main to carry a GitHub-verified signature from a
+  listed account, or to come from a merged PR a listed login approved (merge #N
+  sha: Approved, or a PR review). Never use git author or committer fields or
+  the API author.login. Under shared credentials this evidence fails closed too;
+  otherwise every check WAITs and says why. Every check must read that policy
+  (autonomy: and humans:) from lodestar.yaml on main, fetched, never from the
+  working checkout: OPP-0049 does this only for whether verified mode is on in
+  the plan and merge checks."
+source:
+  - OPP-0049
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "With verified mode on, every check waits unless the newest commit touching lodestar.yaml on main is GitHub-verified-signed by a listed account or came from a merged PR a listed login approved"
+  - "Git author/committer fields and the API author.login are never used as evidence"
+  - "Shared credentials and unreachable GitHub fail closed, with the reason; tests use fixtures only"
+  - "Every check reads autonomy: and humans: from lodestar.yaml on main (fetched), never from the working checkout; a branch that changes them changes no check's answer for itself"

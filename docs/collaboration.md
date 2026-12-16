@@ -143,9 +143,13 @@ reads the whole bus and fails with the list. Plain `validate` stays offline.
 
 What one bad record stops depends on what it could have said. A malformed claim, message or review
 record no longer stops `status`, `inbox`, `next` or the review gate of other PRs. A presence record
-whose role cannot be read still stops every command that depends on a role or on the automation
-level (`next`, `claim`, `autonomy`, `spend`, `heading`, ...), because nothing in it says whether it
-was a human; `status`, `inbox`, `heartbeat`, `release` and `review status` keep working.
+that parses and names its id (`agents/<id>.json` holding `"id": "<id>"`) but whose role cannot be
+read makes that one id's role unknown (decision 0048): a command refuses only when it asks about
+that id (a level, heading, spend control, order, plan decision, legal verdict, approval or claim by
+it, or it acting as a human), or reads the whole list of humans. A presence file that does not parse
+or names no id still stops every command that depends on a role or on the automation level (`next`,
+`claim`, `autonomy`, `spend`, `heading`, ...); `status`, `inbox`, `heartbeat`, `release` and
+`review status` keep working.
 
 The rule for skipping: it never makes a check answer more permissively than refusing would. It
 never changes who counts as a human or a reviewer or which automation level applies, and it never
@@ -163,8 +167,11 @@ opens a gate. So these cases stay closed:
   is a reviewer decides the plan check where it is `auto`. A skipped presence record that still
   shows its `id` and a known `role` keeps both, so nothing changes. One that does not could be a
   human whose settings would stop counting, a reviewer whose "Not yet" would vanish, or another
-  role registered under the id `human`: every command that needs a role refuses with
-  `cannot tell who is a human or a reviewer` and the file's path until it is repaired or removed.
+  role registered under the id `human`. A question about an id such a record may be about (its
+  `id`, its file name's id, and `human` for `agents/human.json`) refuses with `cannot tell who is a
+  human or a reviewer` and the file's path until it is repaired or removed; so does every reader
+  that needs the whole list, and every role question while a presence file does not parse or names
+  no id. No reader turns that refusal into "ignore this record" (decision 0048 lists each one).
 - `autonomy check plan` never says `GO` while any message on the bus is unreadable: it might be a
   human's "Not yet", or a newer plan.
 - A skipped claim still counts as held wherever work is handed out: `next` does not offer its item,

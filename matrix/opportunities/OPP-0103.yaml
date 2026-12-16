@@ -2,19 +2,60 @@ id: OPP-0103
 title: "Release gate: --abort with no lock and an unseen token records an aborted row"
 type: build
 pillar: security-stability
-status: candidate
+status: done
 summary: "Found while building OPP-0096 (left out of scope by its plan review).
-  `lodestar release <app> --abort <token>` with no lock and a token that has
-  no row (a typo, another app's token) still records an `aborted` row and
-  exits 0, while `--done` in the same case now refuses (decision 0041). An
-  `aborted` row for a token nobody issued is noise in the releases table and
-  the changelog. Question for scoring: should --abort with no lock also exit 1
-  and record nothing, or is a harmless aborted row the right answer for a
-  cleanup step that may run twice? Evidence: reliability/lodestar/gate.py
-  (_abort), docs/decisions/0041-release-gate-done-needs-a-lock.md
-  ('Consequences and limits')."
+  `lodestar release <app> --abort <token>` with no lock and a token that has no
+  row (a typo, another app's token) still records an `aborted` row and exits 0,
+  while `--done` in the same case now refuses (decision 0041). An `aborted` row
+  for a token nobody issued is noise in the releases table and the changelog.
+  Question for scoring: should --abort with no lock also exit 1 and record
+  nothing, or is a harmless aborted row the right answer for a cleanup step that
+  may run twice? Evidence: reliability/lodestar/gate.py (_abort),
+  docs/decisions/0041-release-gate-done-needs-a-lock.md ('Consequences and
+  limits')."
 source:
   - OPP-0096
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "`release <app> --abort <token>` with no lock and a token with no releases row exits 1, records no row
+    and no changelog line, and says no release is in progress."
+  - "With no lock and a token that already has a row, --abort exits 0, records nothing, and names the
+    verdict it already has."
+  - "With a lock held, --abort behaves exactly as before (frees a matching lock, records `aborted`, clears
+    the finishing marker; mismatched token refused)."
+  - "Python tests cover the three cases; `npm run check` and the reliability tests pass."
+scores:
+  value: 2
+  time_criticality: 1
+  risk_reduction: 2
+  feasibility: 7
+  effort: 2
+  toil_hours_per_week: 0
+rationale:
+  value: "Keeps the releases table and changelog free of aborted rows for tokens
+    nobody issued, and makes --abort answer like --done. Confidence medium.
+    Evidence: reliability/lodestar/gate.py,
+    docs/decisions/0041-release-gate-done-needs-a-lock.md."
+  time_criticality: "Needs a typo or another app's token passed to --abort with no
+    lock; no such row reported yet. Confidence medium. Evidence: OPP-0096."
+  risk_reduction: "A stray aborted row can mislead an audit of what was released,
+    but frees nothing and publishes nothing. Confidence medium. Evidence:
+    reliability/lodestar/gate.py."
+  feasibility: "_abort can reuse token_verdict as _done does: a seen token stays a
+    quiet exit 0 (cleanup that runs twice), an unseen one refuses; the plan
+    review settles that split. Confidence medium. Evidence:
+    reliability/lodestar/gate.py,
+    docs/decisions/0041-release-gate-done-needs-a-lock.md."
+  effort: "One branch in _abort, Python tests for seen and unseen tokens, a line
+    in decision 0041; OPP-0096 did the same for --done. Confidence medium.
+    Evidence: reliability/lodestar/gate.py, OPP-0096."
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/58
+  notes: "With no lock, `_abort` now decides on read_lock(app) is None (as `_done` does), after the
+    unchanged owner check: an unseen token for this app exits 1 and records nothing; a token that already
+    has a verdict exits 0, prints it and records nothing, so a repeat --abort after --done no longer turns
+    the token's verdict into `aborted`. Lock-held paths unchanged. Five new CLI tests (unseen token, repeat
+    abort, abort after done keeps `published`, another app's token, lock held). Decision 0051 amends 0041."

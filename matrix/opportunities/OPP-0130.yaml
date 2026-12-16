@@ -1,0 +1,37 @@
+id: OPP-0130
+title: "scoring: candidates on main"
+type: skill
+pillar: risks-opportunities
+status: done
+summary: "One-off ask, registered with `lodestar quick`: scoring: candidates on main"
+source:
+  - quick:buddy-3c7a
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "scoring: candidates on main"
+actuals:
+  effort: 2
+  completed_at: '2026-12-15'
+  pr: https://github.com/AustinGailey/lodestar/pull/50
+  notes: "Scored eight candidates with `lodestar score`, a reason, confidence and evidence per score:
+    OPP-0111 to OPP-0118. No question was needed. Velocity calibration for build items is x1.01, so
+    every effort is the raw guess; OPP-0117 is 3 rather than its draft's provisional 2 because 24
+    test files make their own temporary folders. OPP-0112 and OPP-0116 are scored with RoleSet
+    (OPP-0093) merged; OPP-0112's design call (decision 0048's bare-id rule, first-run registration)
+    is left to its plan review."

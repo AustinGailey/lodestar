@@ -22,6 +22,7 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fetchBus } from '../bus/bus.ts';
 import { humansOf, type Agent } from '../bus/agents.ts';
+import { noGithubRouteYet, verifiedConfig } from '../autonomy/verified.ts';
 import { assign, branchFor, readClaim, recall, UNREADABLE_HOLDER } from '../bus/claims.ts';
 import { post, KINDS, type Kind } from '../bus/messages.ts';
 import { decidePost, type QueuedPost } from '../bus/posts.ts';
@@ -173,6 +174,8 @@ export class LiveCommander implements Commander {
 
   private async dispatchCommand(cmd: CommandName, args: Record<string, string>): Promise<CommandResult> {
     const { repo, me } = this;
+    // Verified mode (decision 0049): the Observatory gives commands as a bus identity, which decides nothing there.
+    if (verifiedConfig(repo)) throw new CommandError(`Refused: ${noGithubRouteYet('An Observatory command')}`);
     // Deny by default: every command but the two post decisions (which check the same rule their own way).
     if (!POST_DECISIONS.has(cmd)) this.requireRegisteredHuman();
     switch (cmd) {

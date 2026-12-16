@@ -2,7 +2,7 @@ id: OPP-0102
 title: "Course panel: say Observatory in the 'dashboard server did not answer' error"
 type: build
 pillar: risks-opportunities
-status: candidate
+status: scored
 summary: src/warroom/settings-panel.js:417 shows 'the dashboard server did not
   answer' in the Course panel, and comments in src/warroom/settings.ts say
   'dashboard'. Since OPP-0014 there is a separate static Matrix dashboard, so
@@ -14,3 +14,26 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 2
+  time_criticality: 1
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "One error string in the Course panel names the wrong tool since a
+    separate Matrix dashboard exists; a clearer message, not new capability.
+    Confidence high. Evidence: src/warroom/settings-panel.js, OPP-0087."
+  time_criticality: "Nothing waits on it; the message only shows when the
+    Observatory server is down. Confidence high. Evidence:
+    src/warroom/settings-panel.js."
+  risk_reduction: "Avoids a person looking at the wrong server during an outage;
+    no safety or data effect. Confidence high. Evidence: OPP-0087."
+  feasibility: "One string at settings-panel.js:417 and two comments in
+    settings.ts; Observatory wording no longer needs to wait for a human
+    (2026-12-15). Confidence high. Evidence: src/warroom/settings-panel.js,
+    src/warroom/settings.ts."
+  effort: "A string, two comments, and any test that asserts the old text.
+    Confidence high. Evidence: src/warroom/settings-panel.js,
+    src/warroom/settings.ts."

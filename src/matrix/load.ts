@@ -4,6 +4,7 @@ import YAML from 'yaml';
 import { isQualified, type ExternalDeps } from './ids.ts';
 import { Opportunity } from './schema.ts';
 import { checkRationale, loadLegacy } from './rationale.ts';
+import { issueLine, nameText } from '../untrusted.ts';
 
 export const MATRIX_DIR = join('matrix', 'opportunities');
 
@@ -24,15 +25,15 @@ export function loadMatrix(repo: string): LoadResult {
     try {
       raw = YAML.parse(readFileSync(join(dir, file), 'utf8'));
     } catch (e) {
-      errors.push(`${file}: invalid YAML: ${(e as Error).message}`);
+      errors.push(`${nameText(file)}: invalid YAML: ${(e as Error).message.split('\n')[0]}`);
       continue;
     }
     const parsed = Opportunity.safeParse(raw);
     if (!parsed.success) {
-      for (const issue of parsed.error.issues) errors.push(`${file}: ${issue.path.join('.') || '(root)'}: ${issue.message}`);
+      for (const issue of parsed.error.issues) errors.push(issueLine(nameText(file), issue));
       continue;
     }
-    if (file !== `${parsed.data.id}.yaml`) errors.push(`${file}: filename must be ${parsed.data.id}.yaml`);
+    if (file !== `${parsed.data.id}.yaml`) errors.push(`${nameText(file)}: filename must be ${parsed.data.id}.yaml`);
     opportunities.push(parsed.data);
   }
 

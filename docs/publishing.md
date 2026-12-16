@@ -89,7 +89,8 @@ anything that goes wrong after that (the local marker cannot be written, the bus
 result) leaves the lock in place and never leads to a second send. A failure reported by a run
 that does not hold the lock, for example one whose adapter could not be loaded, is recorded
 without touching it. Any value under `sending` counts as a lock, also one that cannot be read.
-A dry run takes no lock and writes nothing to the bus; it reports a taken post as `blocked`.
+A dry run takes no lock and writes nothing to the bus; it reports a taken post as `blocked`, and
+a post with a send hold as `blocked` and held, as a real run would.
 
 **A lock nobody finished.** A runner can stop between taking a post and recording what happened:
 it crashed, lost the bus, or the machine went away. Nobody then knows whether the post went out,
@@ -222,7 +223,9 @@ interface ChannelAdapter {
 calls `read`. `ctx` is `{ env, repo }`. With `dryRun: true` the post is not marked published.
 
 - **`dry-run`** (the default) sends nothing. It writes the post to `.lodestar/outbox/<id>.json`
-  (gitignored) and leaves it approved. `posts run --dry-run` forces this for every channel.
+  (gitignored) and leaves it approved. `posts run --dry-run` forces this for every channel. A
+  post with a send hold (on its record or in this machine's `.lodestar/held/` marker) is reported
+  as held instead, with no outbox file, and the dry run exits 3, as a real run does.
 - **`linkedin`** creates a text post as a LinkedIn company page. See [LinkedIn adapter](#linkedin-adapter).
 - **`webhook`** POSTs `{ id, ref, channel, kind, body, scheduledFor }` as JSON to the URL held in
   the environment variable named by `url_env`. With `secret_env` it adds

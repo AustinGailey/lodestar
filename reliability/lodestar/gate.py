@@ -36,7 +36,9 @@ fails its check after publishing is rolled back, whether this process published 
   given as a flag on the first call is not stored (no command is ever read back from the lock file): the lock only
   notes that the flag was given, and --done exits 1 until the flag is repeated or app.json supplies one.
   --abort <token> removes the lock and a .finishing marker; a --done that was still running records its own verdict
-  as well, and both rows say so.
+  as well, and both rows say so. Every change to an existing lock (the GO mark, --abort, --done, unlock) reads, checks
+  and writes it under one exclusive flock on the locks folder, so an --abort that races the GO mark either waits for it
+  and then removes the GO lock, or wins and the gate exits 1 without printing GO; the lock never comes back (0064).
 
   Timeouts: each command has a limit in seconds (flag, else app.json release.timeouts.{publish,verify,rollback}, else
   3600 / 600 per attempt / 900). Each runs in its own session (process group). Over the limit: SIGTERM to the group,
@@ -65,7 +67,7 @@ fails its check after publishing is rolled back, whether this process published 
   the shell, in the caller's directory. Text the gate prints or writes for people is one line with control
   characters removed (one_line).
 """
-import json, math, os, re, shlex, signal, subprocess, sys, tempfile, threading, time
+import contextlib, fcntl, json, math, os, re, shlex, signal, subprocess, sys, tempfile, threading, time
 from . import store, health, run as runner
 from .model import load_app, now_iso
 
@@ -530,40 +532,73 @@ def acquire(app, who, note, flags=()):
     return token
 
 
+@contextlib.contextmanager
+def lane(app):
+    """every change to an existing lock file (the GO mark, --abort, --done, unlock) reads, checks and writes it while
+    holding an exclusive flock on the locks folder itself, so two of them can never interleave: an --abort that lands
+    while mark_go is between its read and its rename waits for the rename and then removes the GO lock, and a mark_go
+    that comes after an --abort finds no lock and fails (decision 0064). The folder is locked, not a file in it, so
+    no file is added and none is ever left behind; the flock goes when the descriptor is closed, also on a crash."""
+    os.makedirs(LOCKS, exist_ok=True)
+    fd = os.open(LOCKS, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _in_lane(point):
+    """called while the lane is held, between a lock mutator's read and its write. Does nothing; tests replace it to
+    run a competing call inside that window."""
+
+
 def mark_go(app, token):
     """the gate is green and GO is about to be printed: from here (and only from here) `--done <token>` is accepted.
-    Written to a temp file and renamed, so a reader never sees half a lock; the lock keeps its age."""
+    Written to a temp file and renamed, so a reader never sees half a lock; the lock keeps its age. Read, check and
+    rename happen under lane(), so an --abort cannot slip in between and see its lock come back."""
     p = lock_path(app)
-    L = read_lock(app)
-    if not L or L.get("token") != token:
-        raise SystemExit("release: the lock for %s was released while the gate ran (aborted elsewhere); not printing GO, nothing to publish against" % one_line(app, 80))
-    st = os.stat(p)
-    L["stage"] = "go"
-    with open(p + ".tmp", "w") as f:
-        json.dump(L, f)
-    os.utime(p + ".tmp", (st.st_atime, st.st_mtime))
-    os.replace(p + ".tmp", p)
+    with lane(app):
+        L = read_lock(app)
+        if not L or L.get("token") != token:
+            raise SystemExit("release: the lock for %s was released while the gate ran (aborted elsewhere); not printing GO, nothing to "
+                             "publish against" % one_line(app, 80))
+        st = os.stat(p)
+        L["stage"] = "go"
+        try:
+            with open(p + ".tmp", "w") as f:
+                json.dump(L, f)
+            os.utime(p + ".tmp", (st.st_atime, st.st_mtime))
+            _in_lane("mark_go")
+            os.replace(p + ".tmp", p)
+        finally:
+            if os.path.exists(p + ".tmp"):
+                os.remove(p + ".tmp")
 
 
 def release_lock(app, token=None):
     p = lock_path(app)
-    if not os.path.exists(p):
-        return False
-    with open(p) as f:
-        L = json.load(f)
-    if token and L.get("token") != token:
-        raise SystemExit("lock token mismatch: held by %s (%s)" % (one_line(L.get("who"), 80), one_line(L.get("token"), 40)))
-    os.remove(p)
+    with lane(app):
+        if not os.path.exists(p):
+            return False
+        with open(p) as f:
+            L = json.load(f)
+        if token and L.get("token") != token:
+            raise SystemExit("lock token mismatch: held by %s (%s)" % (one_line(L.get("who"), 80), one_line(L.get("token"), 40)))
+        _in_lane("release_lock")
+        os.remove(p)
     return True
 
 
 def unlock(app, token):
     """free the lock if it is still this release's. Never raises and never removes someone else's lock."""
     try:
-        L = read_lock(app)
-        if L and L.get("token") == token:
-            os.remove(lock_path(app))
-            return True
+        with lane(app):
+            L = read_lock(app)
+            if L and L.get("token") == token:
+                _in_lane("unlock")
+                os.remove(lock_path(app))
+                return True
     except (OSError, ValueError):
         pass
     return False
@@ -809,11 +844,21 @@ def release(app, who, note, version=None, cmd=None, done=None, abort=None, force
 def _abort(app, who, note, version, token):
     """--abort <token>: free the lock without a release (the outside publish did not happen, or failed). Also clears a
     .finishing marker. If a --done was still verifying, that call records its own verdict when it ends: this row and
-    that one both say so, and the caller is told."""
+    that one both say so, and the caller is told. With no lock it records nothing: an unseen token is refused (exit 1), a
+    token that already has a verdict is a quiet exit 0 (decision 0051)."""
     L = status(app)
     o = owner(app)
     if o and (who or L.get("lockedBy")) != o.get("who"):
         raise SystemExit("release refused: %s is owned by %s; --done/--abort need --who %s" % (one_line(app, 80), one_line(o.get("who"), 80), one_line(o.get("who"), 80)))
+    if read_lock(app) is None:   # no lock at all: decided on the same read as --done (0051)
+        seen = token_verdict(app, token)
+        if seen is None:   # a token never seen here (a typo, another app's token): nothing to abort, nothing recorded
+            raise SystemExit("release --abort refused: no release in progress for %s (no lock, and this token has no verdict). Nothing "
+                             "was recorded. Check the token." % one_line(app, 80))
+        # this token already finished (a cleanup step that runs twice): a quiet exit 0, and its verdict is never overwritten
+        print("nothing to abort: this token already finished: %s at %s. Nothing was recorded."
+              % (one_line(seen["verdict"], 40), one_line(seen["at"], 40)))
+        return 0
     m = read_marker(app, token) if L.get("token") == token else None
     release_lock(app, token)
     detail = {"token": token}
