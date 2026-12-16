@@ -958,6 +958,40 @@ except SystemExit as e:
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(r.stdout.strip().splitlines()[-1].startswith("GO "))
 
+    def test_after_an_abort_that_raced_the_go_mark_done_with_that_token_is_refused(self):
+        """OPP-0115: whichever order the race took, the aborted row stands and a later --done <token> publishes nothing."""
+        for abort_first in (True, False):
+            with self.subTest(abort_first=abort_first):
+                r = self.py(self.ABORT + '''
+from lodestar import gate
+token = gate.acquire("shop", "ci", "n")
+seen = {}
+def window(point):                  # inside mark_go, after its read: --abort lands here and waits for the lane
+    if point == "mark_go" and not %r:
+        seen["p"] = abort(token)
+gate._in_lane = window
+if %r:                              # --abort first: it removes the lock before mark_go reads it
+    p = abort(token)
+    p.communicate(timeout=60)
+try:
+    gate.mark_go("shop", token)
+    go = True
+except SystemExit:
+    go = False
+if "p" in seen:
+    seen["p"].communicate(timeout=60)
+print(json.dumps({"token": token, "go": go, "lock": gate.read_lock("shop")}))
+''' % (abort_first, abort_first))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                out = json.loads(r.stdout.strip().splitlines()[-1])
+                self.assertEqual(out["go"], not abort_first)
+                self.assertIsNone(out["lock"])                                  # the lock never comes back
+                d = self.cli("release", "shop", "--who", "ci", "--version", "9", "--done", out["token"])
+                self.assertEqual(d.returncode, 1, d.stdout + d.stderr)
+                self.assertIn("this token already finished: aborted", d.stderr)
+                self.assertEqual([v for v, x in self.releases() if x.get("token") == out["token"]], ["aborted"])
+                self.assertEqual(self.lock_files(), [])
+
     # ---- release: a timeout for each of the three commands, and the whole process group goes
     BG = "sleep 300 & echo $! > bg.pid; "              # a fake command that leaves a child behind and writes its pid down
 
