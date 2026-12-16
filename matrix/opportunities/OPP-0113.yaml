@@ -2,7 +2,7 @@ id: OPP-0113
 title: validate prints unknown keys in sprint and PI files on one safe line
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: An unrecognized key in a matrix/sprints or matrix/pis file is printed
   raw by lodestar validate and sprint burndown, escape and direction-changing
   characters included (reproduced in the review of PR 18; PI files do the same
@@ -28,7 +28,15 @@ rationale:
     src/matrix/sprint.ts, src/matrix/pi.ts."
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - An unknown key in a sprint, PI or item file is reported by `lodestar validate`, `sprint
+    burndown`, `pi propose` and the commands that load the matrix on one line with no control,
+    zero-width, direction-changing or line-separator characters.
+  - A YAML syntax error in such a file is printed as its first line only, through the same guard
+    and bounded, whatever file text that line carries.
+  - validate and those commands still fail on such a file, naming the file and the key's visible text.
+  - Tests with a hostile key and a hostile YAML error cover sprint, PI and item files, through
+    validate and the other commands.
 scores:
   value: 2
   time_criticality: 1
@@ -36,3 +44,14 @@ scores:
   feasibility: 9
   effort: 1
   toil_hours_per_week: 0
+actuals:
+  effort: 1
+  completed_at: '2026-12-15'
+  pr: PRURL
+  notes: "OPP-0125 (merged after this plan) already quoted unknown keys and file names at the source
+    and guarded validate's lines. This PR closes what was left: YAML parse errors went out with
+    their first line raw (an unresolved alias name carries the file's text, bidi and escapes
+    included), and sprint burndown, sprint draft/accept, pi propose/select, every matrixOrDie
+    command and similar printed loader errors without validate's guard. New yamlErrorText and
+    errorLines in src/untrusted.ts; the item, sprint and PI loaders and those commands use them.
+    The planner checks and the other config readers are OPP-0141."

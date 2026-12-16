@@ -19,7 +19,7 @@ import { MAX_ITEM_BYTES, readerEnv } from './external.ts';
 import { refProblem } from './index.ts';
 import { NOTE_MAX, oneLine } from './pi.ts';
 import { OPP_ID, Opportunity, day } from './schema.ts';
-import { issueLine, nameText } from '../untrusted.ts';
+import { issueLine, nameText, yamlErrorText } from '../untrusted.ts';
 
 export const SPRINT_DIR = join('matrix', 'sprints');
 /** `SPRINT-01` to `SPRINT-99`, then `SPRINT-100` on: one spelling per number. */
@@ -171,7 +171,7 @@ export function loadSprints(repo: string): { sprints: LoadedSprint[]; errors: st
     try {
       raw = YAML.parse(readFileSync(join(dir, file), 'utf8'));
     } catch (e) {
-      errors.push(`${where}: invalid YAML: ${(e as Error).message.split('\n')[0]}`);
+      errors.push(`${where}: invalid YAML: ${yamlErrorText(e)}`);
       continue;
     }
     const parsed = Sprint.safeParse(raw);
