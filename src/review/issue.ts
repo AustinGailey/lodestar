@@ -217,7 +217,7 @@ const waitingNote = (settings: ReviewSettings, maxAgents: number) => {
  * then has to pass again counting only approvals from humans and from a reviewer issued for this
  * PR's current request. `issued` is never the more permissive of the two.
  */
-export function judgeFor(view: BusView, pr: number, sha: string, settings: ReviewSettings, humans: Set<string>, maxAgents = 0): PrGate {
+export function judgeFor(view: BusView, pr: number, sha: string, settings: ReviewSettings, humans: Set<string> | (() => Set<string>), maxAgents = 0): PrGate {
   const judged = gateOf(view, pr, sha);
   if (settings.mode !== 'issued' || !judged.request) return judged;
   const { request, reviews } = judged;
@@ -230,12 +230,13 @@ export function judgeFor(view: BusView, pr: number, sha: string, settings: Revie
   // gateOf only passes with the claim readable, so the authors are known here.
   const authors = authorsOf(view, request);
   const issued = new Set(issuedFor(view, prTarget(view, request), settings).valid.map((i) => i.reviewer));
-  const gate = issuedGate(request, reviews, sha, authors, humans, issued);
+  // Who is human is read only here, so under `any` an unreadable presence record never touches the gate.
+  const gate = issuedGate(request, reviews, sha, authors, typeof humans === 'function' ? humans() : humans, issued);
   return { ...judged, gate: gate.state === 'pending' ? waiting : gate };
 }
 
 /** `judgeFor`'s gate alone. */
-export function gateFor(view: BusView, pr: number, sha: string, settings: ReviewSettings, humans: Set<string>, maxAgents = 0): Gate {
+export function gateFor(view: BusView, pr: number, sha: string, settings: ReviewSettings, humans: Set<string> | (() => Set<string>), maxAgents = 0): Gate {
   return judgeFor(view, pr, sha, settings, humans, maxAgents).gate;
 }
 

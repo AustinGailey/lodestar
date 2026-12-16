@@ -297,7 +297,7 @@ export class LiveCommander implements Commander {
     const head = prHead(repo, pr);
     const view = fetchBus(repo);
     // The same gate as `lodestar review status`: under `review.reviewers: issued` only issued reviewers and humans count.
-    const { request, gate } = judgeFor(view, pr, head, reviewSettings(repo), humansOf(view), maxAgentsOf(repo));
+    const { request, gate } = judgeFor(view, pr, head, reviewSettings(repo), () => humansOf(view), maxAgentsOf(repo));
     if (gate.state !== 'success') throw new CommandError(`review gate is ${gate.state.toUpperCase()}: ${gate.description}`);
     const holderAtGate = request?.opp ? readClaim(view, request.opp)?.agent : undefined;
 

@@ -358,7 +358,7 @@ async function review(repo: string, sub: string | undefined, positionals: string
       if (flags.sha && flags.sha !== sha) fail(`PR #${pr} head is ${sha.slice(0, 7)}, not ${String(flags.sha).slice(0, 7)}: the gate only judges the current head`);
       const view = fetchBus(repo);
       const settings = reviewSettings(repo);
-      const { reviews, gate } = judgeFor(view, pr, sha, settings, humansOf(view), maxAgentsOf(repo));
+      const { reviews, gate } = judgeFor(view, pr, sha, settings, () => humansOf(view), maxAgentsOf(repo));
       for (const r of reviews) {
         console.log(`  ${r.at}  ${r.reviewer.padEnd(16)} ${r.verdict.padEnd(16)} @ ${r.sha.slice(0, 7)}${r.sha === sha ? '' : ' (outdated)'}`);
       }
@@ -374,7 +374,7 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const view = fetchBus(repo);
       // The workflow checks out `main`, so the mode is read from `main` (and never from a PR's branch).
       const settings = reviewSettings(repo);
-      const humans = humansOf(view);
+      const humans = () => humansOf(view);
       for (const p of await openPulls(token, slug)) {
         const { gate } = judgeFor(view, p.number, p.sha, settings, humans, maxAgentsOf(repo));
         await setStatus(token, slug, p.sha, gate, `https://github.com/${slug}/tree/${BUS_BRANCH}/reviews/pr-${p.number}`);
