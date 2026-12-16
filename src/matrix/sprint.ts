@@ -19,6 +19,7 @@ import { MAX_ITEM_BYTES, readerEnv } from './external.ts';
 import { refProblem } from './index.ts';
 import { NOTE_MAX, oneLine } from './pi.ts';
 import { OPP_ID, Opportunity, day } from './schema.ts';
+import { issueLine, nameText } from '../untrusted.ts';
 
 export const SPRINT_DIR = join('matrix', 'sprints');
 /** `SPRINT-01` to `SPRINT-99`, then `SPRINT-100` on: one spelling per number. */
@@ -165,7 +166,7 @@ export function loadSprints(repo: string): { sprints: LoadedSprint[]; errors: st
   const errors: string[] = [];
   if (!existsSync(dir)) return { sprints, errors };
   for (const file of readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort()) {
-    const where = `${SPRINT_DIR}/${file}`;
+    const where = nameText(`${SPRINT_DIR}/${file}`);
     let raw: unknown;
     try {
       raw = YAML.parse(readFileSync(join(dir, file), 'utf8'));
@@ -175,7 +176,7 @@ export function loadSprints(repo: string): { sprints: LoadedSprint[]; errors: st
     }
     const parsed = Sprint.safeParse(raw);
     if (!parsed.success) {
-      for (const issue of parsed.error.issues) errors.push(`${where}: ${issue.path.join('.') || '(root)'}: ${issue.message}`);
+      for (const issue of parsed.error.issues) errors.push(issueLine(where, issue));
       continue;
     }
     sprints.push({ file, sprint: parsed.data });
@@ -193,7 +194,7 @@ export function checkSprints(sprints: LoadedSprint[], known: Iterable<string>): 
   const errors: string[] = [];
   const seen = new Set<string>();
   for (const { file, sprint } of sprints) {
-    const where = `${SPRINT_DIR}/${file}`;
+    const where = nameText(`${SPRINT_DIR}/${file}`);
     if (file !== `${sprint.id}.yaml`) errors.push(`${where}: filename must be ${sprint.id}.yaml`);
     if (seen.has(sprint.id)) errors.push(`${where}: duplicate id ${sprint.id}`);
     seen.add(sprint.id);

@@ -32,6 +32,7 @@ import { nextReady, pickVerdict } from './matrix/next.ts';
 import { buildDashboard, type DashboardInputs, type Privacy } from './dashboard/model.ts';
 import { renderDashboard } from './dashboard/render.ts';
 import { HistoryError, SPRINT_DIR, SPRINT_ID, buildBurndown, checkSprints, loadSprints, nextSprintId, planAcceptance, planDraft, readHistory, renderBurndown } from './matrix/sprint.ts';
+import { nameText, safeLine } from './untrusted.ts';
 import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, matrixOnMain, statusOnMain } from './matrix/durable.ts';
@@ -875,7 +876,7 @@ async function main(argv: string[]) {
       else {
         const checked = crossCheckExternal(opportunities, external.statuses);
         errors.push(...checked.errors);
-        for (const w of [...external.warnings, ...checked.warnings]) console.error(`warning: ${w}`);
+        for (const w of [...external.warnings, ...checked.warnings]) console.error(safeLine(`warning: ${w}`));
       }
       try {
         const h = fileHeading(repo);
@@ -906,10 +907,11 @@ async function main(argv: string[]) {
       let busLine = '';
       if (flags.bus) {
         const bad = checkBus(fetchBus(repo));
-        for (const s of bad) errors.push(`bus: ${s.path} is malformed (${s.why})`);
+        for (const s of bad) errors.push(`bus: ${nameText(s.path)} is malformed (${s.why})`);
         if (!bad.length) busLine = '; no malformed bus records';
       }
-      if (errors.length) fail(`${errors.length} problem(s):\n  ${errors.join('\n  ')}`);
+      // Every line may quote a hand-written file or a bus record: printed safely, one line each.
+      if (errors.length) fail(`${errors.length} problem(s):\n  ${errors.map((e) => safeLine(e)).join('\n  ')}`);
       return console.log(`ok: ${opportunities.length} opportunities valid${busLine}`);
     }
 
@@ -2096,7 +2098,7 @@ async function main(argv: string[]) {
 process.on('exit', () => {
   const skipped = skippedRecords();
   if (!skipped.length || (process.argv[2] === 'validate' && process.argv.includes('--bus'))) return;
-  for (const s of skipped) process.stderr.write(`warning: skipped malformed bus record ${s.path} (${s.why})\n`);
+  for (const s of skipped) process.stderr.write(`${safeLine(`warning: skipped malformed bus record ${nameText(s.path)} (${s.why})`)}\n`);
   process.stderr.write('  repair or remove it on the bus; `lodestar validate --bus` lists every one\n');
 });
 
