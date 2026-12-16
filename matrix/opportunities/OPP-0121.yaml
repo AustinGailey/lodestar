@@ -32,3 +32,8 @@ acceptance:
     left and only the aborted row exists (deterministic test with a hook in that window)."
   - "An --abort that wins means mark_go exits 1 with a clear message, prints no GO, and leaves no lock or temp file."
   - "The reliability suite passes."
+actuals:
+  effort: 2
+  completed_at: '2026-12-16'
+  pr: https://github.com/AustinGailey/lodestar/pull/53
+  notes: "lane(app) in reliability/lodestar/gate.py: an exclusive flock on the locks folder held across read-check-write in mark_go, release_lock and unlock; mark_go drops its temp file on error; a no-op _in_lane hook for tests. Two deterministic tests in test_external.py (abort inside the mark_go window waits and leaves no lock; abort that wins means no GO, exit via SystemExit, no lock). Decision 0064. Filed OPP-0127 (no-verify --done hit by SIGTERM exits 0). OPP-0103 untouched."
