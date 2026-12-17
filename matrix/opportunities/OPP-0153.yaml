@@ -1,0 +1,41 @@
+id: OPP-0153
+title: "Observatory 2D ownership map: role to worker to claim to Oracle decision"
+type: build
+pillar: governance
+status: candidate
+summary: "The Observatory shows agents, claims and what waits on the human,
+  but not who is answerable for what: a reader cannot follow a line from a
+  durable role to the session filling it, to the item that session holds, to
+  the decision the Oracle is waiting on for that item. Once the role registry
+  exists (OPP-0152), project it into the Observatory model and draw it in the
+  flat 2D chart as a read-only ownership map: the project's roles as a tree by
+  parent, under each role its live workers, under each worker the claims it
+  holds, and on each claim the open Oracle decisions about that item. A role
+  with no worker and a claim whose holder maps to no role are shown as such.
+  The map adds no page command and changes no gate. The demo world gets
+  synthetic roles so the map can be seen offline, and the Observatory guide
+  says how to read it. Second slice of the ownership map for Lodestar managing
+  itself."
+source:
+  - human:chat-2026-12-17
+depends_on:
+  - OPP-0152
+agent_mode: agent+review
+acceptance:
+  - "The Observatory model carries an ownership projection built by a pure
+    function from the role registry, presence records, claims and the Oracle's
+    open decisions: role, then workers, then claims, then decisions"
+  - "The 2D chart draws it, in `--2d`, at phone width and in `--out`
+    snapshots; text from the bus goes through the same escaping as the rest of
+    the 2D chart"
+  - "A role with no live worker, a stale worker, an unreadable claim and a
+    holder that maps to no role each show as what they are, never hidden"
+  - "Read-only: no new page command, no bus write, no change to any gate or
+    to who counts as a human or a reviewer (a test)"
+  - "The demo world has synthetic roles and workers, and docs/observatory.md
+    explains the map"
+  - "Tests are offline and use synthetic data only"
+rationale:
+  effort: "Provisional 8 (raw guess 8, `lodestar velocity`: build items run
+    x1.01, use 8). A model projection, an SVG section in the 2D chart, demo
+    data, a guide section and tests; the page and model files are large."

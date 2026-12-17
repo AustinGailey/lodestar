@@ -1,0 +1,37 @@
+id: OPP-0151
+title: "intake: a human request in chat"
+type: skill
+pillar: risks-opportunities
+status: done
+summary: "One-off ask, registered with `lodestar quick`: intake: a human request
+  in chat"
+source:
+  - quick:buddy-2447
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "intake: a human request in chat"
+actuals:
+  effort: 1
+  completed_at: "2026-12-17"
+  notes: "Intake of a human request made in chat: a read-only Observatory
+    ownership map for Lodestar managing itself. Two candidates drafted
+    (OPP-0152, OPP-0153), none scored. No idea was skipped as a duplicate:
+    `lodestar similar` found nothing at or over the threshold, and the
+    nearest items (OPP-0048, OPP-0012, OPP-0105, OPP-0039, OPP-0014, OPP-0038)
+    cover other things. The PR number is not known until the PR is opened."
