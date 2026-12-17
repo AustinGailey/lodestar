@@ -29,6 +29,7 @@ acceptance:
 actuals:
   effort: 1
   completed_at: "2026-12-17"
+  pr: https://github.com/AustinGailey/lodestar/pull/81
   notes: "Intake of a human request made in chat: a read-only Observatory
     ownership map for Lodestar managing itself. Three candidates drafted, none
     scored: OPP-0152 and OPP-0153 from the request, and OPP-0154 for a test

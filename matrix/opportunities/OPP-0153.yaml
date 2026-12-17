@@ -17,7 +17,7 @@ summary: "The Observatory shows agents, claims and what waits on the human,
   says how to read it. Second slice of the ownership map for Lodestar managing
   itself."
 source:
-  - human:chat-2026-12-17
+  - chat:2026-12-17
 depends_on:
   - OPP-0152
 agent_mode: agent+review
