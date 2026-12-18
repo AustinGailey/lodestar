@@ -1,0 +1,20 @@
+id: OPP-0174
+title: Spawned CLI tests can answer GitHub reads from fixtures in verified mode
+type: build
+pillar: governance
+status: candidate
+summary: "The decision-line routes of decision 0070 (order, release, pi, sprint,
+  post reject) and steering by reply are tested through injected fetchers at the
+  function level. A spawned lodestar process always calls the real GitHub API,
+  so the CLI wiring of each route is only tested on its refusing side (no token,
+  unreadable issue). Design a seam that lets a spawned test process answer
+  GitHub reads from fixture files without giving a real run a way to point
+  evidence reads somewhere else (for example a loader hook only the test runner
+  sets, never an environment variable the CLI reads), then add one passing CLI
+  test per route. Evidence: src/github.ts, test/github-decisions.test.ts,
+  test/verified.test.ts."
+source:
+  - OPP-0119
+depends_on: []
+agent_mode: agent+review
+acceptance: []

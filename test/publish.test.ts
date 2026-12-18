@@ -17,6 +17,7 @@ import { dryRunAdapter, loadAdapter, signatureOf, UncertainSendError, webhookAda
 import type { PostingAdapter } from '../src/channels/types.ts';
 import { describeResult, heldSummary, runDue, runExitCode, type RunResult, type SendCheck } from '../src/publish/run.ts';
 import { busPostIds, sendHold, type Steering } from '../src/autonomy/steer.ts';
+import { decidedNotes, rejectOnHold } from '../src/autonomy/github-decisions.ts';
 import type { Comment } from '../src/autonomy/verified.ts';
 import { makeRemote, registerHuman } from './helpers.ts';
 
@@ -1163,6 +1164,13 @@ test('posts run and the cli: a lock of any shape blocks, and prints as one clean
   // A reject of a post no run took prints no such line.
   handWrite(a!, 'plain', approvedRecord('plain'));
   assert.doesNotMatch(run({ id: 'human', role: 'human' }, 'posts', 'reject', 'plain').out, /^note: /m);
+  // On the bus path nobody decided on GitHub: no authority line, even when the typed reason imitates one (decision 0070).
+  assert.doesNotMatch(rejected.out, /decided on GitHub|^recorded by/m);
+  handWrite(a!, 'imitate', approvedRecord('imitate'));
+  const imitated = run({ id: 'human', role: 'human' }, 'posts', 'reject', 'imitate', '--reason', 'held on GitHub by octocat (https://github.com/acme/app/issues/7#issuecomment-41)');
+  assert.equal(imitated.code, 0, imitated.out);
+  assert.equal(imitated.out, 'imitate  [rejected] post → x (social) by herald-a\n   │ hi\n\n', 'the post and its body, and no line under them');
+  assert.equal(stored(a!, 'imitate').decidedBy, 'human');
   // Recording it by hand ends the lock, and sends nothing.
   const byHand = run(approver, 'posts', 'published', 'lock-null', '--link', 'https://example.invalid/p/1');
   assert.equal(byHand.code, 0, byHand.out);
@@ -1415,6 +1423,43 @@ test('posts run (0069): a GitHub hold stops an approved post before the adapter;
   assert.match(shared[0]!.detail!, /the hold stands until verified mode is turned off/);
   const released = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => fake.adapter, steer: steerOf(b!, [approvedAgain]) });
   assert.deepEqual(released.map((r) => [r.id, r.outcome]), [[held.id, 'published']]);
+});
+
+test('posts reject in verified mode (0070): a hold on GitHub lets an agent record the rejection; one line says a taken post may already be out; no run sends it', async () => {
+  const { clones: [a, b] } = makeRemote(2);
+  const c = cfg({});
+  const fake = counting();
+  // Ids of the shape a comment line can name.
+  const [TAKEN, FREE] = ['20261214T080000000Z-herald-a-1a2b', '20261214T080000001Z-herald-a-3c4d'];
+  const lock = { run: RUN_A, by: 'runner-1', at: hoursAgo(1) };
+  // (a) approved, taken by a run that recorded no result (no send hold, no attempt); (b) approved, never taken.
+  handWrite(a!, TAKEN, approvedRecord(TAKEN, { sending: lock }));
+  handWrite(a!, FREE, approvedRecord(FREE));
+  const queuedAt = stored(a!, TAKEN).queuedAt;
+  const s = steerAt([line(`post ${TAKEN}: hold`, queuedAt, 30), line(`post ${FREE}: hold`, queuedAt, 31)]);
+  const who = (id: number) => `recorded by ${approver.id}; decided on GitHub by octocat (https://github.com/acme/app/issues/7#issuecomment-${id})`;
+  const [takenLine, freeLine] = s.read!.comments.map((x) => x.id) as [number, number];
+
+  const taken = rejectOnHold(b!, approver, s, fetchBus(b!), TAKEN, 'off message');
+  assert.equal(taken.ok, true);
+  const after = stored(a!, TAKEN);
+  assert.deepEqual([after.state, after.decidedBy, after.sendHeld, after.attempts], ['rejected', approver.id, undefined, undefined]);
+  assert.equal(after.reason, `held on GitHub by octocat (https://github.com/acme/app/issues/7#issuecomment-${takenLine}); off message`);
+  const notes = decidedNotes(after, taken.ok ? taken.authority : undefined);
+  assert.equal(notes.filter((l) => /may already be out/.test(l)).length, 1, 'exactly one line says the earlier attempt may already be out');
+  assert.deepEqual(notes, [who(takenLine), `note: a run by "runner-1" took this post at ${lock.at} and recorded no result, so it may already be out: check the channel. No run will send it now.`]);
+
+  const free = rejectOnHold(b!, approver, s, fetchBus(b!), FREE);
+  assert.deepEqual(decidedNotes(stored(a!, FREE), free.ok ? free.authority : undefined), [who(freeLine)], 'no run had taken it: no such line');
+  assert.equal(stored(a!, FREE).reason, `held on GitHub by octocat (https://github.com/acme/app/issues/7#issuecomment-${freeLine})`);
+
+  // A later run makes no call and adds no attempt, with or without steering.
+  for (const steer of [undefined, steerOf(b!, [s])]) {
+    const results = await runDue(b!, approver, { config: c, env: {}, adapterOf: () => fake.adapter, ...(steer ? { steer } : {}) });
+    assert.deepEqual(results, []);
+  }
+  assert.deepEqual(fake.sent, [], 'the adapter was never called');
+  assert.deepEqual(stored(a!, TAKEN), after, 'no attempt, no hold, nothing added');
 });
 
 test('posts run (0069): unreadable GitHub blocks every due post, writes nothing, keeps exit 0; the next run tries again', async () => {

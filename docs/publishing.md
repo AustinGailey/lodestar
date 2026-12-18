@@ -146,7 +146,11 @@ settles it one of two ways:
 
 There is no command that clears a lock so that the same post is sent again; a post that may be
 out is sent again only after a human rejected it and it was queued again. When a human rejects a
-post a run had taken, `posts reject` adds one line saying that the post may already be out. If
+post a run had taken, `posts reject` adds one line saying that the post may already be out. In
+verified mode nobody rejects on the bus as a human: an agent runs `posts reject` to record a hold a
+listed login gave on GitHub (`post ID: hold`, read with an account agents do not share), and it
+prints the same one line, plus who recorded the rejection and who decided it
+([decision 0070](decisions/0070-verified-decision-lines.md)). If
 the machine that sent the post is still there and has its sent marker
 (`.lodestar/sent/<id>.json`), the next run on that machine records the post without sending it.
 

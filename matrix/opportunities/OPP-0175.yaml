@@ -1,0 +1,27 @@
+id: OPP-0175
+title: "Verified decision lines: check the decided file against main, answer the
+  new line kinds in steer pull, and skip the read when a check is auto"
+type: build
+pillar: governance
+status: candidate
+summary: "Left by the first review of the verified decision lines (decision
+  0070). (1) On the GitHub path pi select, pi reject and sprint accept do not
+  check that the PI or sprint file in this checkout is the one on main that the
+  comment line answers; compare it with main before writing and refuse when it
+  differs. (2) steer pull answers the order, release, pi and sprint line kinds
+  with a carried receipt without checking the item, the sha or the anchor, and
+  an ordinary comment that starts with one of those words gets a refusal answer;
+  make its answers say what each route really decided (src/autonomy/steer.ts).
+  (3) releaseDecision and workDecision read the decisions issue before looking
+  at whether the check is auto, so in verified mode an auto check makes a GitHub
+  read it did not make before; skip the read when the bus verdict already
+  passes. (4) With verified mode on in the checkout only (main off), the GitHub
+  path takes its logins and issue from the checkout and records github:<login>;
+  decide whether that pair should refuse. Evidence:
+  src/autonomy/github-decisions.ts, src/autonomy/steer.ts, the review of the
+  pull request for OPP-0119."
+source:
+  - OPP-0119
+depends_on: []
+agent_mode: agent+review
+acceptance: []
