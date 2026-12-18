@@ -98,8 +98,13 @@ wherever Lodestar's docs say \`npx lodestar\`.
    and start when \`scripts/lodestar autonomy check plan --opp OPP-XXXX\` says GO.
 4. Build on a branch from the latest default branch. In the same PR, set the item's \`status: done\` and \`actuals\`.
    Run this repo's checks, push, open the PR, then \`scripts/lodestar review request --pr N --opp OPP-XXXX --branch <branch>\`.
-5. Review comes from a different agent using the \`lodestar-review\` skill (a reviewer subagent with
-   \`LODESTAR_AGENT=reviewer-<hex> LODESTAR_ROLE=reviewer\`, which must not run \`hello\`). Never approve your own work.
+5. Review comes from a different agent using the \`lodestar-review\` skill. \`scripts/lodestar autonomy\` prints
+   which agents count. \`reviewers: any\`: if no reviewer agent is around, launch a reviewer subagent with
+   \`LODESTAR_AGENT=reviewer-<hex> LODESTAR_ROLE=reviewer\`, which must not run \`hello\`. \`reviewers: issued\`: do
+   not launch your own reviewer, its approval does not count; request review and wait for the reviewer the
+   dispatcher issues. If \`scripts/lodestar autonomy\` says no reviewer can be issued, or none arrives, ask the
+   human (\`scripts/lodestar post --to human --kind blocker --opp OPP-XXXX -\`). The same holds for the reviewer
+   of a plan where the plan check is \`auto\`. Never approve your own work.
 6. Merge (squash, pinned to the head SHA) only when \`scripts/lodestar review status --pr N\` says SUCCESS,
    \`scripts/lodestar autonomy check merge --pr N\` says GO, CI is green on that head, and no human has requested
    changes. Then \`scripts/lodestar release OPP-XXXX\`.

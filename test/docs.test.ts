@@ -128,3 +128,21 @@ test('skills: the Buddy skill has a scoring step that digs first, asks instead o
   assert.ok(guide.includes('matrix/rationale-legacy.yaml'));
   assert.ok(read('src/cli.ts').includes("case 'score':"));
 });
+
+test('docs: the dispatch guide points an author under issued at the manual and the init section, which now say it', () => {
+  const guide = read('docs/dispatch.md');
+  const start = guide.indexOf('\n### Which reviewers count: `any` or `issued`\n');
+  assert.ok(start >= 0, 'the guide has the section on which reviewers count');
+  const end = guide.indexOf('\n## ', start + 1);
+  const section = guide.slice(start, end < 0 ? undefined : end).replace(/\s+/g, ' ');
+  assert.ok(section.includes('For an author on such a repo: do not launch your own reviewer, it will not count.'), 'the note to authors stays');
+  assert.ok(
+    section.includes('(The operating manual\'s "Finishing" step 4 and the section `lodestar init` writes into a repo\'s CLAUDE.md say the same.)'),
+    'the note points at the manual and the init section',
+  );
+  assert.ok(!/still describes the `any` flow|should gain this line/.test(section), 'the note no longer says the manual lacks the line');
+  // The pointer is true: the manual's step does say it.
+  const manual = read('CLAUDE.md').replace(/\s+/g, ' ');
+  const step = manual.slice(manual.indexOf('## Finishing'), manual.indexOf('## Merging'));
+  assert.ok(step.includes('- `issued`: do not launch your own reviewer'), 'the manual says what the guide points at');
+});
