@@ -1,8 +1,7 @@
 {
   "opp": "OPP-0077",
-  "agent": "builder-cd84",
+  "agent": "builder-0077",
   "branch": "opp/OPP-0077-write-the-missing-score-rationale-for-th",
-  "claimedAt": "2026-12-15T19:58:41.801Z",
-  "heartbeatAt": "2026-12-15T23:41:07.786Z",
-  "note": "team three"
+  "claimedAt": "2026-12-18T17:20:13.716Z",
+  "heartbeatAt": "2026-12-18T17:20:13.716Z"
 }
