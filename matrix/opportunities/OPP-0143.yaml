@@ -2,7 +2,7 @@ id: OPP-0143
 title: "Verified mode: steering holds and pauses survive a deleted comment"
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: "Found building OPP-0132 (decision 0068). Steering by reply reads post
   holds and pickup pauses as comment lines on the decisions issue. Anyone with
   write access can delete a listed login's 'post ID: hold' or 'pickup: pause'
@@ -16,3 +16,38 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 5
+  feasibility: 7
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "Decision 0068 made a veto survive a deleted comment for merges and plans
+    and left steering out: a listed login's post hold or pickup pause on the
+    decisions issue still vanishes when anyone with write access deletes the
+    comment. This carries the same rule to steer.ts. Confidence high. Evidence:
+    docs/decisions/0068-verified-vetoes-survive-deletion-and-dismissal.md,
+    src/autonomy/steer.ts, OPP-0132."
+  time_criticality: "No date. The file it lives in is free again (OPP-0133 and
+    OPP-0134 have merged). Confidence high. Evidence: OPP-0133, OPP-0134."
+  risk_reduction: "A hold is how a human stops a post from going out, and deleting
+    it is silent today; an agent account with write access can do it. Not as
+    high as OPP-0132: a post still needs its approval and legal gate, and a
+    pause only delays pickup. Confidence medium. Evidence:
+    src/autonomy/steer.ts,
+    docs/decisions/0069-github-hold-stops-an-approved-post.md,
+    docs/decisions/0068-verified-vetoes-survive-deletion-and-dismissal.md."
+  feasibility: "deletedComments and its fixtures exist in src/autonomy/verified.ts
+    and the steering read already lists the issue's comments. Two things for the
+    plan: a deleted comment names no post, so one deletion holds every queued
+    post and pauses pickup until a listed login answers, and whether GitHub
+    records a deletion by the comment's own author is unverified (OPP-0145).
+    Confidence medium. Evidence: src/autonomy/verified.ts,
+    src/autonomy/steer.ts, test/verified.test.ts, OPP-0145."
+  effort: "One more read in the steering fetch, the rule in the hold, publish and
+    pause checks with their refusal text, a decision note and fixture tests;
+    OPP-0132 built the reader and both rules in 5, and this reuses the reader.
+    Confidence medium. Evidence: OPP-0132, src/autonomy/steer.ts,
+    test/steer.test.ts."

@@ -2,10 +2,10 @@ id: OPP-0085
 title: Route every version-control call through the audited credential helper
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: >-
-  Ten calls take a version-control token straight from the environment, with
-  no grant and no audit row. Five write, `review gate-all` in src/cli.ts (commit
+  Ten calls take a version-control token straight from the environment, with no
+  grant and no audit row. Five write, `review gate-all` in src/cli.ts (commit
   statuses), `branches prune` in src/cli.ts (branch deletion), `issues sync` in
   src/cli.ts (issues), `steer pull` in src/cli.ts (answer comments) and the
   dashboard's merge action in src/warroom/commands.ts (merge and branch
@@ -13,14 +13,50 @@ summary: >-
   src/warroom/sources.ts, `discover vcs` in src/discovery/cli.ts (GITHUB_TOKEN
   or the variable --token-env names), verified-mode evidence (`autonomy check`)
   and steering by reply (`steer`) in src/cli.ts, and the dispatch sweep's
-  steering read in src/dispatch/dispatch.ts. Route all ten through `credential()` in src/vault/credential.ts, as the channel
-  adapters, the posting adapters and the docs connector already are, each with
-  a scope that tells a read from a write. Empty the table of unaudited calls in
-  docs/vault.md as each one is routed (the test in test/vault.test.ts that
-  holds that table equal to the code must end with no rows), so that every
-  connector call is recorded when a vault is open.
+  steering read in src/dispatch/dispatch.ts. Route all ten through
+  `credential()` in src/vault/credential.ts, as the channel adapters, the
+  posting adapters and the docs connector already are, each with a scope that
+  tells a read from a write. Empty the table of unaudited calls in docs/vault.md
+  as each one is routed (the test in test/vault.test.ts that holds that table
+  equal to the code must end with no rows), so that every connector call is
+  recorded when a vault is open.
 source:
   - OPP-0016
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 5
+  time_criticality: 2
+  risk_reduction: 5
+  feasibility: 6
+  effort: 8
+  toil_hours_per_week: 0
+rationale:
+  value: "docs/vault.md says every connector call is recorded, and that is true of
+    the first table only: ten calls still take a version-control token from the
+    environment with no grant and no audit row, five of them writes (commit
+    statuses, branch deletion, issues, answer comments, merge). Routing them
+    makes the claim true. Confidence high. Evidence: docs/vault.md,
+    src/vault/credential.ts, test/vault.test.ts."
+  time_criticality: "A test already stops an eleventh unaudited read appearing, so
+    the gap does not grow; no date, and the call sites sit in files other open
+    work is changing (the autonomy check block, the Observatory, dispatch), so
+    it is better started after those merge. Confidence medium. Evidence:
+    test/vault.test.ts, docs/vault.md, OPP-0119."
+  risk_reduction: "With a vault open an agent still needs no grant to merge,
+    delete branches or set commit statuses with the token, and leaves no row;
+    this closes that for all five writes. With no vault open nothing changes.
+    Confidence medium. Evidence: docs/vault.md, src/warroom/commands.ts,
+    src/vault/credential.ts."
+  feasibility: "The helper exists and three connector families already use it, so
+    each call is a known change. But credential() is async and needs a vault
+    context, and the ten sites are spread over src/cli.ts, src/warroom,
+    src/dispatch and src/discovery, some in synchronous paths and in checks that
+    must keep failing closed; scopes that tell a read from a write have to be
+    chosen. Confidence medium. Evidence: src/vault/credential.ts, src/cli.ts,
+    src/warroom/sources.ts, src/dispatch/dispatch.ts, src/discovery/cli.ts."
+  effort: "Ten call sites in five files, a grant scope and a refusal text for
+    each, the docs table emptied row by row with its test, and a denied and a
+    granted test per call; it can be split by file if the plan prefers.
+    Confidence medium. Evidence: docs/vault.md, test/vault.test.ts, OPP-0016."

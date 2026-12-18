@@ -2,7 +2,7 @@ id: OPP-0144
 title: "Verified mode: a veto or plan no rewritten by an edit still stands"
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: "Found building OPP-0132 (decision 0068). An edited comment never
   approves, but an edit that rewrites a listed login's 'merge #N sha: no' or
   'plan OPP-XXXX: no' into other text erases the veto: REST keeps no edit
@@ -14,3 +14,38 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 5
+  feasibility: 6
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "An edit that rewrites a listed login's merge or plan no into other text
+    erases the veto, and anyone with write access can edit another user's
+    comment; decision 0068 closed deletion and dismissal and named this as the
+    gap left. Confidence high. Evidence:
+    docs/decisions/0068-verified-vetoes-survive-deletion-and-dismissal.md,
+    src/autonomy/verified.ts, OPP-0132."
+  time_criticality: "No date; the evidence reader it changes is also being changed
+    by the open work on comment routes (OPP-0119), so it is better started after
+    that merges. Confidence medium. Evidence: OPP-0119,
+    src/autonomy/verified.ts."
+  risk_reduction: "A human's no on a merge or a plan is the strongest stop
+    verified mode has, and an edit removes it without a trace in what the checks
+    read; the edited comment itself already never approves. Confidence medium.
+    Evidence: src/autonomy/verified.ts,
+    docs/decisions/0068-verified-vetoes-survive-deletion-and-dismissal.md."
+  feasibility: "The injected GraphQL client and its fail-closed reading exist
+    (deletedComments). The edit history is a second query per edited
+    listed-login comment, built from the published schema only: its shape,
+    paging and what a deleted edit revision returns cannot be checked from here,
+    as with OPP-0145, and a repository owner can remove an edit from the
+    history. Confidence medium. Evidence: src/autonomy/verified.ts,
+    test/verified.test.ts, OPP-0145."
+  effort: "A query with paging and a failed-read rule, parsing each earlier
+    version with the existing line reader, the rule in the merge and plan
+    evidence, refusal text, a decision note and fixtures; the same size as
+    OPP-0132. Confidence medium. Evidence: OPP-0132, src/autonomy/verified.ts,
+    test/verified.test.ts."

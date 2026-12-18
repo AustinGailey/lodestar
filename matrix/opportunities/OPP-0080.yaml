@@ -2,7 +2,7 @@ id: OPP-0080
 title: Anchor the audit log head on the bus
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: The audit chain has no key, so a rewrite or a cut tail is caught only
   against a head recorded elsewhere. Today a human records it by hand (lodestar
   audit verify). Post the head to the bus on a schedule and have verify check
@@ -12,3 +12,35 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 2
+  risk_reduction: 5
+  feasibility: 6
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "The audit chain has no key, so a rewrite or a cut tail is caught only
+    against a head recorded elsewhere, and docs/vault.md says recording it is a
+    manual step today; posting it removes the step someone has to remember. It
+    pays only where a vault is open, which no repo setting here shows.
+    Confidence medium. Evidence: docs/vault.md, src/vault/audit.ts,
+    docs/decisions/0066-credential-vault-and-audit-log.md."
+  time_criticality: "A follow-up decision 0066 named, with no date and nothing
+    waiting on it. Confidence high. Evidence:
+    docs/decisions/0066-credential-vault-and-audit-log.md, OPP-0016."
+  risk_reduction: "audit verify alone passes after a recomputed rewrite, a cut
+    tail or a replaced log (a test shows it); an anchor outside the database is
+    the only thing that catches those. Not higher: the bus is writable by the
+    same agents, so it is a second place, not a trusted one. Confidence medium.
+    Evidence: docs/vault.md, src/vault/audit.ts, test/audit.test.ts."
+  feasibility: "audit verify already prints the head and takes --expect; posting
+    it needs a bus record kind and a reader for the newest one. Open for the
+    plan: who posts on a schedule (only a process with the database open can),
+    and what verify does when the newest posted head is older than a retention
+    cut. Confidence medium. Evidence: src/vault/cli.ts, src/vault/audit.ts,
+    src/bus/bus.ts."
+  effort: "A command or flag to post the head, a bus record with its shape check,
+    verify reading the newest posted head, the schedule wiring, docs and tests
+    on a temp repo and database; two modules and the CLI. Confidence medium.
+    Evidence: src/vault/cli.ts, src/vault/audit.ts, OPP-0016."

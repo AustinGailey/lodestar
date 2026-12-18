@@ -2,22 +2,64 @@ id: OPP-0129
 title: Role-only human passes ignore registration
 type: build
 pillar: golden-path
-status: candidate
-summary: "Several human-only passes check the declared role alone, not registration on the bus:
-  workVerdict and releaseVerdict and publishVerdict in src/autonomy/policy.ts, pickupVerdict in
-  src/bus/spend.ts (a human may claim past the spend pause), and the human-led claim rule in
-  src/bus/claims.ts. So LODESTAR_ROLE=human under any unregistered id passes them. Found while
-  doing OPP-0123, which closed the bare `human` id pass in humansOf and made the human-only writers
-  (heading, spend cap and lift, automation level, assign, recall, dispatch reset) require a
-  registered human (decision 0061), but left these readers alone to keep that PR small. Also from
-  the OPP-0123 review: `lodestar quick` with LODESTAR_ROLE=human registers any id as a human through
-  ensureRegistered (src/bus/agents.ts:115-124, src/cli.ts:1291), the same as `hello --role human`,
-  while `incident open` refuses to register non-builders; decide whether `quick` should refuse it too."
+status: scored
+summary: "Several human-only passes check the declared role alone, not
+  registration on the bus: workVerdict and releaseVerdict and publishVerdict in
+  src/autonomy/policy.ts, pickupVerdict in src/bus/spend.ts (a human may claim
+  past the spend pause), and the human-led claim rule in src/bus/claims.ts. So
+  LODESTAR_ROLE=human under any unregistered id passes them. Found while doing
+  OPP-0123, which closed the bare `human` id pass in humansOf and made the
+  human-only writers (heading, spend cap and lift, automation level, assign,
+  recall, dispatch reset) require a registered human (decision 0061), but left
+  these readers alone to keep that PR small. Also from the OPP-0123 review:
+  `lodestar quick` with LODESTAR_ROLE=human registers any id as a human through
+  ensureRegistered (src/bus/agents.ts:115-124, src/cli.ts:1291), the same as
+  `hello --role human`, while `incident open` refuses to register non-builders;
+  decide whether `quick` should refuse it too."
 source:
   - OPP-0123
 depends_on: []
 agent_mode: agent+review
 acceptance:
-  - workVerdict, releaseVerdict, publishVerdict and pickupVerdict pass a human only when the identity is registered as a human on the bus (humansOf); a declared role alone is treated as an agent
+  - workVerdict, releaseVerdict, publishVerdict and pickupVerdict pass a human
+    only when the identity is registered as a human on the bus (humansOf); a
+    declared role alone is treated as an agent
   - the human-led claim rule in claims.ts requires a registered human
-  - tests for each, including the bare id human and an unregistered id with the human role
+  - tests for each, including the bare id human and an unregistered id with the
+    human role
+scores:
+  value: 5
+  time_criticality: 3
+  risk_reduction: 6
+  feasibility: 7
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "Still open on main: workVerdict, releaseVerdict and publishVerdict
+    (src/autonomy/policy.ts) and pickupVerdict (src/bus/spend.ts) pass on
+    agent.role === 'human' alone, so a declared role under any unregistered id
+    passes the work, release and publish checks and the spend pause. Decision
+    0061 closed the writers and named these readers as left over. Confidence
+    high. Evidence: src/autonomy/policy.ts, src/bus/spend.ts,
+    docs/decisions/0061-a-bare-human-id-is-not-a-registered-human.md, OPP-0123."
+  time_criticality: "No date, but each of these is a check a repo sets to human on
+    purpose (release, publish), and the pass is one environment variable away.
+    Confidence medium. Evidence: src/autonomy/policy.ts, docs/autonomy.md."
+  risk_reduction: "It closes a way round the release check, the publish check, a
+    work WAIT and the weekly spend pause without registering. Not higher:
+    identities on the bus are declared, so an agent set on it can still run
+    hello with the human role, and verified mode already judges a bus human as
+    an agent. Confidence medium. Evidence: src/autonomy/policy.ts,
+    src/bus/spend.ts, src/bus/agents.ts, docs/dispatch.md."
+  feasibility: "isHumanActor (src/publish/rules.ts) is the registered-human test
+    the post rules already use, and callers already hold the humans set. The
+    verdict functions take no humans argument today, so their signatures and
+    every caller change, and the human-led rule in claimRefusal has no bus view.
+    The quick question (should it refuse to register a human) is for the plan.
+    Confidence medium. Evidence: src/publish/rules.ts, src/autonomy/policy.ts,
+    src/bus/claims.ts, src/cli.ts, test/bare-human.test.ts."
+  effort: "Five verdicts and their callers in the CLI and the dispatch planner,
+    with a test each for the bare id and an unregistered human role; OPP-0123
+    did the writers and was estimated 1 and took 2, and this touches more call
+    sites. Confidence medium. Evidence: OPP-0123, test/bare-human.test.ts,
+    src/cli.ts."

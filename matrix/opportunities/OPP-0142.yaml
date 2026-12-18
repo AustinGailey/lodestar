@@ -2,7 +2,7 @@ id: OPP-0142
 title: "Steering: prove a GitHub post hold is enforced while GitHub is unreadable"
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: "steeredPublish (src/autonomy/steer.ts) falls back to base() when the
   steering read of the decisions issue is missing (no token, GitHub down, or a
   repository mismatch under humans.repository), so a `post ID: hold` on GitHub
@@ -17,6 +17,38 @@ acceptance:
   - "A fixture test proves steeredPublish refuses a post inside its hold window
     when the steering read is missing, with verified mode on and the real
     verified publish verdict as base()"
-  - "If the test shows a held post can publish while the read is missing, fix
-    it to fail closed (decision 0050) and say why in the refusal"
+  - "If the test shows a held post can publish while the read is missing, fix it
+    to fail closed (decision 0050) and say why in the refusal"
   - "Tested with fixtures only, no live GitHub calls"
+scores:
+  value: 2
+  time_criticality: 1
+  risk_reduction: 3
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "A test that proves what the code is believed to do: with the steering
+    read missing, steeredPublish returns base(), and the real base
+    (publishInVerified) refuses any held post in verified mode. Today the tests
+    give base() as a stub, so the pairing is unproven. Confidence high.
+    Evidence: src/autonomy/steer.ts, src/autonomy/verified.ts,
+    test/steer.test.ts."
+  time_criticality: "Nothing waits on it, and since OPP-0134 the send step also
+    refuses an approved post while steering is unreadable. Confidence high.
+    Evidence: OPP-0134,
+    docs/decisions/0069-github-hold-stops-an-approved-post.md."
+  risk_reduction: "It guards a fail-closed rule (decision 0050) against a later
+    change to either function; the chance that a held post publishes today is
+    small, because publishInVerified refuses every post with a hold window and
+    sendHold refuses on an unreadable read. Confidence medium. Evidence:
+    src/autonomy/verified.ts, src/autonomy/steer.ts,
+    docs/decisions/0050-reply-to-steer.md."
+  feasibility: "A fixture test only: the steering fixtures and a missing read
+    already exist in test/steer.test.ts, and publishInVerified reads verified
+    mode from a temp repo as test/verified.test.ts does. A fix is needed only if
+    the test fails. Confidence high. Evidence: test/steer.test.ts,
+    test/verified.test.ts, src/autonomy/verified.ts."
+  effort: "One test with the real base for the three missing causes the item names
+    (no token, a failed read, a repository mismatch); no source change expected.
+    Confidence medium. Evidence: test/steer.test.ts, OPP-0136."
