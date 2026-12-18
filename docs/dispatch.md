@@ -194,7 +194,7 @@ that is not a listed login's own; when main can't be read, the gate waits.
 
 For an author on such a repo: do not launch your own reviewer, it will not count. Request review
 as usual and wait for the issued one, or ask the human. (The operating manual's "Finishing" step 4
-still describes the `any` flow; it should gain this line when a human turns `issued` on.)
+and the section `lodestar init` writes into a repo's CLAUDE.md say the same.)
 
 **What this does and does not give you.** Bus identities are declared, not authenticated. Anyone
 with push access to the bus can post as a listed issuer or edit a record by hand; that a record is

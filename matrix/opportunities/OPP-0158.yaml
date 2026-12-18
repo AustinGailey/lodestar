@@ -1,0 +1,26 @@
+id: OPP-0158
+title: "Steering: a shared read's silence and a bus human pass a post's hold
+  when main has verified mode on and the checkout has it off"
+type: build
+pillar: governance
+status: candidate
+summary: "Two neighbours of OPP-0142's fix (decision 0075), both with verified
+  mode on in lodestar.yaml on main and off in the working checkout, as in a
+  worktree cut before main turned it on. (a) The steering read is shared (the
+  token belongs to a listed login), the decisions issue is silent and the post's
+  hold window has elapsed: steeredPublish returns base(), and publishInVerified
+  reads the checkout, sees verified mode off and passes the window, though
+  decision 0050 says a hold window waits in shared. (b) The read is ok and the
+  actor is a bus identity with the human role: posts approve takes humans and
+  deciderOf from the checkout, so approveVerdict answers that a human is
+  deciding at once, inside the window too, under publish hold and publish human,
+  though in verified mode at main a bus human passes no check (decision 0049).
+  OPP-0150 is the related item for (b): it moves the policy posts approve reads
+  to main. Both were reproduced with fixtures while building OPP-0142; that
+  change fixes the missing read only. The send step still re-reads a hold
+  (decision 0069)."
+source:
+  - OPP-0142
+depends_on: []
+agent_mode: agent+review
+acceptance: []

@@ -2,7 +2,7 @@ id: OPP-0142
 title: "Steering: prove a GitHub post hold is enforced while GitHub is unreadable"
 type: build
 pillar: governance
-status: scored
+status: done
 summary: "steeredPublish (src/autonomy/steer.ts) falls back to base() when the
   steering read of the decisions issue is missing (no token, GitHub down, or a
   repository mismatch under humans.repository), so a `post ID: hold` on GitHub
@@ -52,3 +52,15 @@ rationale:
   effort: "One test with the real base for the three missing causes the item names
     (no token, a failed read, a repository mismatch); no source change expected.
     Confidence medium. Evidence: test/steer.test.ts, OPP-0136."
+actuals:
+  effort: 2
+  completed_at: '2026-12-18'
+  pr: https://github.com/AustinGailey/lodestar/pull/87
+  notes: "The pairing with the real publishInVerified fails closed when the checkout has verified
+    mode on, as believed, and test/steer-missing-read.test.ts now proves it for six missing reads
+    built by the real readSteering. It also showed a gap: with verified mode on at main and off in
+    the checkout, an elapsed hold window (or a bus human) passed on a missing read, because base()
+    reads the checkout. steeredPublish now refuses a post that waits for a human there and says
+    why (decision 0075); a post with no hold keeps base's verdict. More than the estimate: a source
+    fix, a decision record and a mutation table. Two neighbours in the shared and ok branches are
+    left to OPP-0158."
