@@ -140,7 +140,8 @@ changes nothing.
 
 ### Errors
 
-A command that fails prints `error: ...` on stderr and exits 1. An error the CLI did not word
+A command that fails prints `error: ...` on stderr and exits 1 (2 for a usage
+error). An error the CLI did not word
 itself (GitHub's answer, git's output, a file that could not be read) is printed as one line of at
 most 1000 characters with no stack trace, and hidden characters in it are written as escapes
 (`\u001b`, a line break as `\n`): the text is someone else's (decision 0074). Set

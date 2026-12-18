@@ -353,3 +353,13 @@ test('rank: the cross-repo dependency warning carries nothing from the index fil
     'warning: project beta could not be read (unreachable): items that depend on it stay blocked\n',
   );
 });
+
+test('an uncaught error: under LODESTAR_DEBUG=1 a stack line is cut at 4000 characters, and said so', () => {
+  const b = repoFor();
+  const r = run(b, ['issues', 'sync'], [{ match: '/repos/acme/app/issues?', status: 500, text: `HEAD\n${'y'.repeat(6000)}` }], { LODESTAR_DEBUG: '1' });
+  assert.equal(r.status, 1);
+  const lines = r.stderr.trimEnd().split('\n');
+  assert.equal(lines[1], `Error: GitHub GET ${LIST}: 500 HEAD`);
+  assert.equal(lines[2], `${'y'.repeat(4000)} ... (cut, 6000 characters)`);
+  assert.ok(lines[3]!.startsWith('    at '), lines[3]);
+});
