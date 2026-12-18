@@ -12,8 +12,16 @@ Any new push to the PR resets it.
 
 ## 0. Be independent
 - You must not be the PR's author. If you wrote the code in this session, do not review it
-  yourself: launch a fresh-context subagent with this skill and a new identity:
-  `LODESTAR_AGENT=reviewer-<4 hex> LODESTAR_ROLE=reviewer`.
+  yourself. Who may review it is a repo setting: `npx lodestar autonomy` prints `reviewers: any`
+  or `reviewers: issued`.
+  - `reviewers: any`: if no reviewer agent is around, launch a fresh-context subagent with this
+    skill and a new identity: `LODESTAR_AGENT=reviewer-<4 hex> LODESTAR_ROLE=reviewer`.
+  - `reviewers: issued`: do not launch your own reviewer, its approval does not count. Request
+    review as this repo's `CLAUDE.md` spells it (`npx lodestar review request`) and wait for the
+    reviewer the dispatcher issues. If `npx lodestar autonomy` says no reviewer can be issued, or
+    none arrives, ask the human (`npx lodestar post --to human --kind blocker --opp OPP-XXXX -`).
+
+  The review step of this repo's `CLAUDE.md` says the same.
 - Otherwise register: `npx lodestar hello --role reviewer`.
 - Your job is to find what is wrong, not to confirm the author's story. Read the code, not
   the PR description.
