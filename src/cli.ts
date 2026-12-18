@@ -18,7 +18,6 @@ import { blockLabel, isQualified, type ExternalDeps } from './matrix/ids.ts';
 import { INDEX_ENV, loadIndex } from './matrix/index.ts';
 import type { Opportunity } from './matrix/schema.ts';
 import { quickItem } from './matrix/quick.ts';
-import { legacyLine } from './matrix/rationale.ts';
 import { ScoreProposal, applyScores, decide, openQuestions, questionText, scoreRefusal } from './matrix/scoring.ts';
 import { buildMatcher, hasName, loadNames } from './privacy/privacy.ts';
 import { DEFAULT_SIMILAR_LIMIT, DEFAULT_SIMILAR_THRESHOLD, findSimilar, renderSimilar, tokens } from './matrix/similar.ts';
@@ -1036,9 +1035,7 @@ async function main(argv: string[]) {
 
   switch (command) {
     case 'validate': {
-      const { opportunities, errors, legacy } = loadMatrix(repo);
-      // Printed on every run, failing or not, so the exemption cannot be forgotten.
-      if (legacy.length) console.log(legacyLine(legacy));
+      const { opportunities, errors } = loadMatrix(repo);
       errors.push(...loadMilestones(repo).errors);
       // Dependencies on another project's items, through the portfolio index. Nothing happens here when the matrix has none.
       const external = resolveExternal(opportunities, { flag: flags.index, repo });

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import YAML from 'yaml';
 import { isQualified, type ExternalDeps } from './ids.ts';
 import { Opportunity } from './schema.ts';
-import { checkRationale, loadLegacy } from './rationale.ts';
+import { checkRationale } from './rationale.ts';
 import { issueLine, nameText, yamlErrorText } from '../untrusted.ts';
 
 export const MATRIX_DIR = join('matrix', 'opportunities');
@@ -11,8 +11,6 @@ export const MATRIX_DIR = join('matrix', 'opportunities');
 export interface LoadResult {
   opportunities: Opportunity[];
   errors: string[];
-  /** Ids exempt from the rationale rule (`matrix/rationale-legacy.yaml`); `validate` prints them. */
-  legacy: string[];
 }
 
 export function loadMatrix(repo: string): LoadResult {
@@ -38,9 +36,8 @@ export function loadMatrix(repo: string): LoadResult {
   }
 
   errors.push(...crossCheck(opportunities));
-  const legacy = loadLegacy(repo);
-  errors.push(...legacy.errors, ...checkRationale(opportunities, legacy.ids));
-  return { opportunities, errors, legacy: legacy.ids };
+  errors.push(...checkRationale(opportunities));
+  return { opportunities, errors };
 }
 
 /** Checks that span files: duplicate ids, unknown or unfinished dependencies, cycles. */

@@ -21,7 +21,6 @@ import { git } from '../src/git.ts';
 import { fileHeading } from '../src/matrix/heading.ts';
 import { loadMilestones } from '../src/matrix/milestones.ts';
 import { Pi, planRejection, planSelection, selectItemText } from '../src/matrix/pi.ts';
-import { LEGACY_FILE, loadLegacy } from '../src/matrix/rationale.ts';
 import { Opportunity } from '../src/matrix/schema.ts';
 import { applyScores } from '../src/matrix/scoring.ts';
 import { Sprint, planAcceptance, renderSprint } from '../src/matrix/sprint.ts';
@@ -331,17 +330,12 @@ test('runtime manifests: a hostile key in a Buddy or skill manifest is one safe 
 
 // ── Config readers: a YAML error ───────────────────────────────────────────────────────────────
 
-test('milestones and the rationale legacy list: a YAML error is one safe line', () => {
+test('milestones: a YAML error is one safe line', () => {
   const dir = config(BAD_ALIAS);
   assert.deepEqual(loadMilestones(dir), { milestones: {}, errors: [`lodestar.yaml: invalid YAML: ${ALIAS_SHOWN}`] });
-  mkdirSync(join(dir, 'matrix'));
-  writeFileSync(join(dir, LEGACY_FILE), BAD_ALIAS);
-  assert.deepEqual(loadLegacy(dir), { ids: [], errors: [`${LEGACY_FILE}: invalid YAML: ${ALIAS_SHOWN}`] });
   // A parser error that quotes no file text reads as before: its first line.
   writeFileSync(join(dir, 'lodestar.yaml'), 'milestones: [unclosed\n');
   assert.deepEqual(loadMilestones(dir).errors, ['lodestar.yaml: invalid YAML: Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1:']);
-  writeFileSync(join(dir, LEGACY_FILE), 'ids: [unclosed\n');
-  assert.deepEqual(loadLegacy(dir).errors, [`${LEGACY_FILE}: invalid YAML: Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1:`]);
 });
 
 test('channels: a YAML error is one safe line per parser error', () => {

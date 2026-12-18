@@ -2,7 +2,7 @@ id: OPP-0077
 title: Write the missing score rationale for the nine legacy open items
 type: skill
 pillar: risks-opportunities
-status: scored
+status: done
 summary: "Nine open items scored before the rationale rule (OPP-0008) lacked a
   reason for each score and were exempt through matrix/rationale-legacy.yaml:
   OPP-0009, 0010, 0014, 0016, 0018, 0019, 0020, 0021, 0022. Five of the nine
@@ -12,13 +12,28 @@ summary: "Nine open items scored before the rationale rule (OPP-0008) lacked a
   on 2026-12-15). Only OPP-0016 remains; its holder is building it, and it
   leaves the list when its own done PR lands. Then the list file and the
   code that reads it (rationale.ts, load.ts, cli.ts, their tests and the
-  note in matrix/README.md) are deleted, and this item is done."
+  note in matrix/README.md) are deleted, and this item is done. Part three
+  did that: OPP-0016 finished, the list was empty, and the file and its
+  reader are gone; a copy of the file left in a checkout is ignored."
 source:
   - OPP-0008
 depends_on:
   - OPP-0008
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "`matrix/rationale-legacy.yaml` is gone from the repo, and no file under
+    `src/` names it."
+  - "An open scored item with a missing reason fails `lodestar validate` (exit
+    1, the existing error line), also when a `matrix/rationale-legacy.yaml`
+    naming that item is present: a leftover file exempts nothing."
+  - "`lodestar validate` prints no exemption line, with or without such a
+    file, and a leftover file is not an error, whatever it holds."
+  - "`loadMatrix` returns `opportunities` and `errors` only."
+  - "Every `scored` and `selected` item in this repo has all five reasons,
+    with no exception."
+  - "`matrix/README.md` states the rule and no longer names an exemption."
+  - "Each removed source line or branch fails a test when it alone is put
+    back."
 scores:
   value: 4
   time_criticality: 4
@@ -47,3 +62,18 @@ rationale:
     to the human, and the list file removed; 2 and not 3 because four of the
     nine named have finished and need nothing. Confidence medium. Evidence:
     matrix/rationale-legacy.yaml, OPP-0008, test/scoring.test.ts."
+actuals:
+  effort: 3
+  completed_at: '2026-12-18'
+  pr: https://github.com/AustinGailey/lodestar/pull/95
+  notes: "Three parts. Part one (pull 36) wrote the reasons for OPP-0022 and
+    four of OPP-0020's; part two (pull 45) those for OPP-0019 and OPP-0020's
+    fifth; part three (pull 95) deleted the list file, its reader in
+    rationale.ts and load.ts and the line `validate` printed. A leftover
+    `matrix/rationale-legacy.yaml` is ignored: it exempts nothing, prints
+    nothing and is not an error, and tests pin that. OPP-0019's five reasons
+    were written by an agent from repo evidence under the human's 2026-12-15
+    chat approval; they are not his words, and the bus question to him
+    (20261215T200051479Z-builder-cd84-738b) is still open. 3 points and not
+    the 2 scored: three plans and three reviews for a small amount of text
+    and a deletion."
