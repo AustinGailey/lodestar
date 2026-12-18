@@ -197,3 +197,238 @@ test('init: the step cutter fails by itself when the step or a mode is missing',
   // Swapped modes are not two modes in order.
   assert.throws(() => modes(`4. - \`issued\`: wait. - \`any\`: launch. ${CLOSING}`, '- `any`:', '- `issued`:', 'x'), /no - `issued`: part after/);
 });
+
+// The review skill's section 0 tells an author the same thing (OPP-0157). `init` copies the skill, so
+// every check below runs on two texts: the repo's skill, and the one `init` wrote into a fresh repo.
+import { reviewSkill } from '../src/init/init.ts';
+
+const SKILL = '.claude/skills/lodestar-review/SKILL.md';
+const SKILL_LAUNCH = '`LODESTAR_AGENT=reviewer-<4 hex> LODESTAR_ROLE=reviewer`';
+const SKILL_ANY = `- \`${QUOTED.any}\`:`;
+const SKILL_ISSUED = `- \`${QUOTED.issued}\`:`;
+const SKILL_POINTER = "The review step of this repo's `CLAUDE.md` says the same.";
+const SKILL_AUTHOR = "- You must not be the PR's author.";
+const SKILL_NEXT = '- Otherwise register:';
+
+/** Section 0 of a review skill as written, line breaks and indents kept: from its heading up to section 1. */
+function sectionZero(text: string, what: string): string {
+  const from = '\n## 0. Be independent\n';
+  const start = text.indexOf(from);
+  assert.ok(start >= 0, `${what}: no section 0`);
+  const end = text.indexOf('\n## 1. ', start + from.length);
+  assert.ok(end > start, `${what}: no section 1 after section 0`);
+  return text.slice(start + 1, end);
+}
+
+/**
+ * The author bullet of section 0, whitespace collapsed, cut into what precedes the two modes, each
+ * mode's own part, and the pointer that follows both. Fails by itself when a mark is missing or out of order.
+ */
+function authorBullet(section: string, what: string) {
+  const flat = section.replace(/\s+/g, ' ').trim();
+  const start = flat.indexOf(SKILL_AUTHOR);
+  assert.ok(start >= 0, `${what}: no author bullet`);
+  const a = flat.indexOf(SKILL_ANY, start);
+  assert.ok(a > start, `${what}: no ${SKILL_ANY} part`);
+  const i = flat.indexOf(SKILL_ISSUED, a + SKILL_ANY.length);
+  assert.ok(i > a, `${what}: no ${SKILL_ISSUED} part after the ${SKILL_ANY} part`);
+  const first = flat.indexOf(SKILL_POINTER);
+  assert.ok(first >= 0, `${what}: no pointer at the manual`);
+  assert.ok(first > i, `${what}: the pointer stands before the end of the two modes`);
+  const end = flat.indexOf(SKILL_NEXT, first);
+  assert.ok(end > first, `${what}: no ${SKILL_NEXT} bullet after the pointer`);
+  return { intro: flat.slice(start, a).trim(), any: flat.slice(a, i).trim(), issued: flat.slice(i, first).trim(), closing: flat.slice(first, end).trim() };
+}
+
+let writtenSkill: string | undefined;
+/** The skill as `init` writes it into a fresh repo (written once, read from that repo). */
+function initSkill(): string {
+  if (writtenSkill === undefined) {
+    const dir = fresh();
+    init(dir, { ref: null });
+    writtenSkill = read(dir, SKILL);
+  }
+  return writtenSkill;
+}
+const skills = () =>
+  [
+    { what: "the repo's review skill", cli: 'npx lodestar', text: read(lodestarRoot(), SKILL) },
+    { what: 'the review skill init writes', cli: 'scripts/lodestar', text: initSkill() },
+  ].map((s) => {
+    const section = sectionZero(s.text, s.what);
+    return { ...s, section, part: authorBullet(section, s.what) };
+  });
+
+test('review skill, section 0: the intro says where to look (`autonomy` prints `reviewers: any` or `reviewers: issued`)', () => {
+  for (const { what, cli, part } of skills()) {
+    assert.ok(part.intro.includes('If you wrote the code in this session, do not review it yourself.'), `${what}: the author still does not review its own code`);
+    assert.ok(part.intro.includes(`Who may review it is a repo setting: \`${cli} autonomy\` prints \`${QUOTED.any}\` or \`${QUOTED.issued}\`.`), `${what}: the intro says where to look`);
+    // The intro only says where to look: what to do stands under a mode.
+    for (const act of ['launch', 'ask the human', '--kind blocker', 'wait for the reviewer', 'review request']) assert.ok(!part.intro.includes(act), `${what}: ${act} is not in the intro`);
+  }
+});
+
+test('review skill, section 0: "if no reviewer agent is around, launch" and the launch line stand under `any` only', () => {
+  for (const { what, part } of skills()) {
+    assert.ok(part.any.includes('if no reviewer agent is around, launch a fresh-context subagent with this skill and a new identity:'), `${what}: any says when to launch, as the manual does`);
+    assert.ok(part.any.includes(SKILL_LAUNCH), `${what}: the launch line is under any`);
+    assert.ok(!part.any.includes('do not launch'), `${what}: any does not forbid launching`);
+    for (const said of ['if no reviewer agent is around, launch', 'launch a fresh-context subagent', SKILL_LAUNCH]) {
+      assert.ok(!part.intro.includes(said), `${what}: ${said} is not in the intro`);
+      assert.ok(!part.issued.includes(said), `${what}: ${said} is not under issued`);
+      assert.ok(!part.closing.includes(said), `${what}: ${said} is not in the closing`);
+    }
+    assert.ok(!part.issued.includes('LODESTAR_AGENT') && !part.intro.includes('LODESTAR_AGENT') && !part.closing.includes('LODESTAR_AGENT'), `${what}: no identity to launch with outside any`);
+  }
+});
+
+test('review skill, section 0: "do not launch your own reviewer, its approval does not count" stands under `issued` only', () => {
+  for (const { what, part } of skills()) {
+    assert.ok(part.issued.startsWith(`${SKILL_ISSUED} do not launch your own reviewer, its approval does not count.`), `${what}: issued opens by forbidding the launch`);
+    for (const said of ['do not launch your own reviewer', 'its approval does not count']) {
+      assert.ok(part.issued.includes(said), `${what}: issued says ${said}`);
+      assert.ok(!part.any.includes(said), `${what}: ${said} is not under any`);
+    }
+  }
+});
+
+test('review skill, section 0: `issued` says to request review, named without flags, before it says to wait', () => {
+  for (const { what, cli, section, part } of skills()) {
+    const request = part.issued.indexOf(`Request review as this repo's \`CLAUDE.md\` spells it (\`${cli} review request\`)`);
+    const wait = part.issued.indexOf('wait for the reviewer the dispatcher issues');
+    assert.ok(request >= 0, `${what}: issued says to request review as the repo's manual spells it`);
+    assert.ok(wait > request, `${what}: request first, then wait`);
+    assert.ok(part.issued.includes(`(\`${cli} review request\`) and wait for the reviewer the dispatcher issues.`), `${what}: request and wait are one instruction`);
+    for (const [where, text] of [['any', part.any], ['the intro', part.intro]] as const) {
+      assert.ok(!text.includes('review request'), `${what}: review request is not in ${where}`);
+      assert.ok(!/request review/i.test(text), `${what}: request review is not in ${where}`);
+    }
+    // The flags come from the repo's own manual (they differ between this repo and an init'd one).
+    assert.ok(!section.includes('review request --'), `${what}: section 0 spells no flags for review request`);
+  }
+});
+
+test('review skill, section 0: "wait for the reviewer the dispatcher issues" stands under `issued` only', () => {
+  for (const { what, part } of skills()) {
+    assert.ok(part.issued.includes('wait for the reviewer the dispatcher issues.'), `${what}: issued says to wait`);
+    assert.ok(!part.any.includes('wait for the reviewer'), `${what}: wait for the reviewer is not under any`);
+    assert.ok(!part.intro.includes('wait for the reviewer'), `${what}: wait for the reviewer is not in the intro`);
+  }
+});
+
+test('review skill, section 0: `issued` says when to ask the human (no reviewer can be issued, or none arrives)', () => {
+  for (const { what, cli, part } of skills()) {
+    assert.ok(part.issued.includes(`If \`${cli} autonomy\` says ${QUOTED.stuck}, or none arrives, ask the human`), `${what}: issued says when to ask the human`);
+    assert.ok(part.issued.indexOf('ask the human') > part.issued.indexOf('wait for the reviewer the dispatcher issues'), `${what}: asking the human comes after waiting`);
+    assert.ok(!part.any.includes('ask the human'), `${what}: ask the human is not under any`);
+    assert.ok(!part.intro.includes('ask the human'), `${what}: ask the human is not in the intro`);
+    assert.ok(!part.any.includes(QUOTED.stuck), `${what}: ${QUOTED.stuck} is not under any`);
+  }
+});
+
+test('review skill, section 0: `issued` spells the blocker command', () => {
+  for (const { what, cli, part } of skills()) {
+    assert.ok(part.issued.endsWith(`ask the human (\`${cli} post --to human --kind blocker --opp OPP-XXXX -\`).`), `${what}: issued ends with the blocker command`);
+    assert.ok(!part.any.includes('--kind blocker'), `${what}: --kind blocker is not under any`);
+    assert.ok(!part.intro.includes('--kind blocker'), `${what}: --kind blocker is not in the intro`);
+  }
+});
+
+test('review skill, section 0: the pointer names the review step of the repo\'s `CLAUDE.md` and stands after both modes, outside them', () => {
+  for (const { what, section, part } of skills()) {
+    assert.equal(part.closing, SKILL_POINTER, `${what}: the closing is the pointer and nothing else`);
+    assert.ok(part.closing.includes('`CLAUDE.md`') && part.closing.includes('review step'), `${what}: the pointer names the manual's review step`);
+    assert.ok(!/\bstep \d/.test(part.closing), `${what}: no step number (it differs between this repo and an init'd one)`);
+    for (const [where, text] of [['the intro', part.intro], ['any', part.any], ['issued', part.issued]] as const) assert.ok(!text.includes('says the same'), `${what}: the pointer is not in ${where}`);
+    assert.equal(section.split(SKILL_POINTER).length, 2, `${what}: one pointer`);
+  }
+});
+
+test('review skill, section 0: on the file as written, the modes are sub-bullets and the pointer is its own paragraph of the author bullet', () => {
+  for (const { what, cli, text, section } of skills()) {
+    const lines = section.split('\n');
+    assert.equal(lines[0], '## 0. Be independent', what);
+    assert.ok(lines[1]!.startsWith(`${SKILL_AUTHOR} `), `${what}: the author bullet opens the section at column 0`);
+    const anyAt = lines.findIndex((l) => l.startsWith(`  ${SKILL_ANY} `));
+    const issuedAt = lines.findIndex((l) => l.startsWith(`  ${SKILL_ISSUED} `));
+    assert.ok(anyAt > 1, `${what}: the any mark starts a line at a two-space indent`);
+    assert.ok(issuedAt > anyAt, `${what}: the issued mark starts a line at a two-space indent, after any`);
+    assert.deepEqual(lines.filter((l) => /^\s+- /.test(l)), [lines[anyAt], lines[issuedAt]], `${what}: the two modes are the only sub-bullets`);
+    // Each part's further lines are continuation lines of that part: indented under it, never blank.
+    for (const l of lines.slice(2, anyAt)) assert.match(l, /^ {2}\S/, `${what}: an intro line is a line of the author bullet: ${JSON.stringify(l)}`);
+    for (const l of lines.slice(anyAt + 1, issuedAt)) assert.match(l, /^ {4}\S/, `${what}: an any line is a line of the any sub-bullet: ${JSON.stringify(l)}`);
+    const blank = lines.indexOf('', issuedAt);
+    assert.ok(blank > issuedAt + 1, `${what}: a blank line ends the issued sub-bullet`);
+    for (const l of lines.slice(issuedAt + 1, blank)) assert.match(l, /^ {4}\S/, `${what}: an issued line is a line of the issued sub-bullet: ${JSON.stringify(l)}`);
+    // The issued sub-bullet ends before that blank line: the pointer is not one of its lines.
+    assert.ok(lines[blank - 1]!.endsWith(`(\`${cli} post --to human --kind blocker --opp OPP-XXXX -\`).`), `${what}: the issued sub-bullet ends with the blocker command`);
+    assert.ok(!lines.slice(issuedAt, blank).join('\n').includes('says the same'), `${what}: the pointer is not a line of issued`);
+    assert.equal(lines[blank + 1], `  ${SKILL_POINTER}`, `${what}: the pointer is its own paragraph at the author bullet's indent`);
+    // Then the reviewer's side, as it was: the register bullet, the job bullet, section 1.
+    assert.equal(lines[blank + 2], `- Otherwise register: \`${cli} hello --role reviewer\`.`, `${what}: the register bullet follows at column 0`);
+    assert.ok(lines[blank + 3]!.startsWith('- Your job is '), `${what}: the job bullet follows`);
+    assert.deepEqual(lines.map((l, n) => (/^- /.test(l) ? n : -1)).filter((n) => n >= 0), [1, blank + 2, blank + 3], `${what}: three bullets at column 0`);
+    assert.ok(text.includes(`${section}\n## 1. Gather\n`), `${what}: section 1 follows`);
+  }
+});
+
+test('review skill, section 0: each part says this and nothing more', () => {
+  for (const { what, cli, part } of skills()) {
+    assert.equal(part.intro, `${SKILL_AUTHOR} If you wrote the code in this session, do not review it yourself. Who may review it is a repo setting: \`${cli} autonomy\` prints \`${QUOTED.any}\` or \`${QUOTED.issued}\`.`, `${what}: the intro`);
+    assert.equal(part.any, `${SKILL_ANY} if no reviewer agent is around, launch a fresh-context subagent with this skill and a new identity: ${SKILL_LAUNCH}.`, `${what}: any`);
+    assert.equal(
+      part.issued,
+      `${SKILL_ISSUED} do not launch your own reviewer, its approval does not count. Request review as this repo's \`CLAUDE.md\` spells it (\`${cli} review request\`) and wait for the reviewer the dispatcher issues. If \`${cli} autonomy\` says ${QUOTED.stuck}, or none arrives, ask the human (\`${cli} post --to human --kind blocker --opp OPP-XXXX -\`).`,
+      `${what}: issued`,
+    );
+  }
+});
+
+test('review skill, section 0: it quotes what `lodestar autonomy` prints', () => {
+  const open = describeReviewers(DEFAULT_REVIEW, 0);
+  assert.ok(open[0]!.startsWith(`${QUOTED.any} (`), open[0]);
+  const closed = describeReviewers({ ...DEFAULT_REVIEW, mode: 'issued' }, 0);
+  assert.ok(closed[0]!.startsWith(`${QUOTED.issued} (`), closed[0]);
+  assert.ok(closed.slice(1).some((line) => line.includes(`${QUOTED.stuck}:`)), closed.join('\n'));
+  const working = describeReviewers({ ...DEFAULT_REVIEW, mode: 'issued', issuers: ['dispatcher-1'], maxReviewers: 1 }, 1);
+  assert.ok(working[0]!.startsWith(`${QUOTED.issued} (`) && !working.join('\n').includes(QUOTED.stuck), working.join('\n'));
+  for (const { what, part } of skills()) {
+    assert.ok(part.intro.includes(`\`${QUOTED.any}\``) && part.intro.includes(`\`${QUOTED.issued}\``), `${what}: the intro quotes both modes`);
+    assert.ok(part.any.startsWith(`- \`${QUOTED.any}\`:`), `${what}: any is marked with what the CLI prints`);
+    assert.ok(part.issued.startsWith(`- \`${QUOTED.issued}\`:`), `${what}: issued is marked with what the CLI prints`);
+    assert.ok(part.issued.includes(`says ${QUOTED.stuck},`), `${what}: issued quotes the stuck line`);
+  }
+});
+
+test('review skill, section 0: the copy `init` writes is the same section, every command spelled with the wrapper', () => {
+  const [repo, written] = skills();
+  assert.equal(written!.text, reviewSkill(), 'the written skill is what reviewSkill() gives');
+  assert.equal(written!.section, sectionZero(reviewSkill(), 'reviewSkill()'), "its section 0 is reviewSkill()'s");
+  assert.ok(repo!.section.includes('npx lodestar'), "the repo's section 0 calls npx lodestar");
+  assert.equal(written!.section, repo!.section.replaceAll('npx lodestar', 'scripts/lodestar'), "it is the repo's section 0 with the command replaced");
+  assert.ok(!written!.section.includes('npx lodestar'), 'no npx lodestar in the written section 0');
+  assert.ok(!repo!.section.includes('scripts/lodestar'), "no wrapper in the repo's section 0");
+  for (const cmd of ['autonomy`', 'review request`', 'post --to human --kind blocker --opp OPP-XXXX -`', 'hello --role reviewer`']) {
+    assert.ok(written!.section.includes(`\`scripts/lodestar ${cmd}`), `the written section 0 spells \`scripts/lodestar ${cmd}`);
+  }
+  assert.equal(written!.section.split('scripts/lodestar').length - 1, repo!.section.split('npx lodestar').length - 1);
+  assert.equal(written!.section.split('scripts/lodestar').length - 1, 5, 'five commands in section 0');
+});
+
+test('review skill, section 0: the cutter fails by itself when the section, a mode or the pointer is missing or out of order', () => {
+  const good = `# Skill\n\n## 0. Be independent\n${SKILL_AUTHOR} Look.\n  ${SKILL_ANY} launch.\n  ${SKILL_ISSUED} wait.\n\n  ${SKILL_POINTER}\n${SKILL_NEXT} x.\n\n## 1. Gather\n`;
+  const parts = (text: string) => authorBullet(sectionZero(text, 'x'), 'x');
+  assert.deepEqual(parts(good), { intro: `${SKILL_AUTHOR} Look.`, any: `${SKILL_ANY} launch.`, issued: `${SKILL_ISSUED} wait.`, closing: SKILL_POINTER });
+  assert.throws(() => parts(good.replace('## 0. Be independent', '## 0. Other')), /x: no section 0/);
+  assert.throws(() => parts(good.replace('## 1. Gather', '## Gather')), /x: no section 1 after section 0/);
+  assert.throws(() => parts(good.replace(SKILL_AUTHOR, '- Someone else.')), /x: no author bullet/);
+  assert.throws(() => parts(good.replace(`  ${SKILL_ANY} launch.\n`, '')), /no - `reviewers: any`: part/);
+  assert.throws(() => parts(good.replace(`  ${SKILL_ISSUED} wait.\n`, '')), /no - `reviewers: issued`: part/);
+  // Swapped modes are not two modes in order.
+  assert.throws(() => parts(good.replace(`  ${SKILL_ANY} launch.\n  ${SKILL_ISSUED} wait.\n`, `  ${SKILL_ISSUED} wait.\n  ${SKILL_ANY} launch.\n`)), /no - `reviewers: issued`: part after/);
+  assert.throws(() => parts(good.replace(`\n  ${SKILL_POINTER}\n`, '')), /no pointer at the manual/);
+  // A pointer before the modes, or between them, does not follow both.
+  assert.throws(() => parts(good.replace(`\n  ${SKILL_POINTER}\n`, '').replace(' Look.\n', ` Look. ${SKILL_POINTER}\n`)), /the pointer stands before the end of the two modes/);
+  assert.throws(() => parts(good.replace(`\n  ${SKILL_POINTER}\n`, '').replace(' launch.\n', ` launch. ${SKILL_POINTER}\n`)), /the pointer stands before the end of the two modes/);
+  assert.throws(() => parts(good.replace(`${SKILL_NEXT} x.\n`, '')), /no - Otherwise register: bullet after the pointer/);
+});

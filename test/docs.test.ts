@@ -137,12 +137,33 @@ test('docs: the dispatch guide points an author under issued at the manual and t
   const section = guide.slice(start, end < 0 ? undefined : end).replace(/\s+/g, ' ');
   assert.ok(section.includes('For an author on such a repo: do not launch your own reviewer, it will not count.'), 'the note to authors stays');
   assert.ok(
-    section.includes('(The operating manual\'s "Finishing" step 4 and the section `lodestar init` writes into a repo\'s CLAUDE.md say the same.)'),
-    'the note points at the manual and the init section',
+    section.includes('(The operating manual\'s "Finishing" step 4, the section `lodestar init` writes into a repo\'s CLAUDE.md and section 0 of the `lodestar-review` skill say the same.)'),
+    'the note points at the manual, the init section and the review skill',
+  );
+  // Asking the human is conditional, as in the manual, not a free choice beside waiting.
+  assert.ok(
+    section.includes('Request review as usual and wait for the issued one; if `npx lodestar autonomy` says no reviewer can be issued, or none arrives, ask the human.'),
+    'the note says when to ask the human',
+  );
+  assert.ok(!section.includes('wait for the issued one, or ask the human'), 'asking the human is no longer a free choice');
+  assert.ok(
+    section.includes(
+      'For an author on such a repo: do not launch your own reviewer, it will not count. Request review as usual and wait for the issued one; if `npx lodestar autonomy` says no reviewer can be issued, or none arrives, ask the human. (The operating manual\'s "Finishing" step 4,',
+    ),
+    'the note is one paragraph: forbid, request and wait, when to ask, then the pointer',
   );
   assert.ok(!/still describes the `any` flow|should gain this line/.test(section), 'the note no longer says the manual lacks the line');
   // The pointer is true: the manual's step does say it.
   const manual = read('CLAUDE.md').replace(/\s+/g, ' ');
   const step = manual.slice(manual.indexOf('## Finishing'), manual.indexOf('## Merging'));
   assert.ok(step.includes('- `issued`: do not launch your own reviewer'), 'the manual says what the guide points at');
+  // So does section 0 of the review skill, under `issued` and not under `any`.
+  const skill = read('.claude/skills/lodestar-review/SKILL.md');
+  const zero = skill.slice(skill.indexOf('\n## 0. Be independent\n'), skill.indexOf('\n## 1. ')).replace(/\s+/g, ' ');
+  const anyAt = zero.indexOf('- `reviewers: any`:');
+  const issuedAt = zero.indexOf('- `reviewers: issued`:');
+  const pointerAt = zero.indexOf('The review step of this repo\'s `CLAUDE.md` says the same.');
+  assert.ok(anyAt > 0 && issuedAt > anyAt && pointerAt > issuedAt, 'section 0 of the review skill has the two modes, then its pointer');
+  assert.ok(zero.slice(issuedAt, pointerAt).includes('do not launch your own reviewer'), 'the review skill says what the guide points at, under issued');
+  assert.ok(!zero.slice(anyAt, issuedAt).includes('do not launch your own reviewer'), 'and not under any');
 });
