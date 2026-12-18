@@ -288,27 +288,46 @@ function waitsForHuman(policy: Policy, config: PublishConfig, post: Pick<QueuedP
 
 /**
  * The publish check with steering on. Only for a queued post; `base` is the check as it was
- * (`publishInVerified`), used whenever the issue says nothing that counts or can't be read.
+ * (`publishInVerified`), which reads the checkout. Steering is on because main says verified mode
+ * is on, so from here on nobody on the bus decides as a human, whatever the checkout says
+ * (decisions 0049 and 0077): an actor with the human role is judged as an agent, and no bus
+ * identity counts as a human for the legal gate (the `humans` given is not read).
  *  - unreadable (`missing`: no token, a failed read, a repository mismatch, or setup `unknown`):
  *    `base` decides, but a post that waits for a human (`waitsForHuman`) never passes, whoever
- *    `base` says is deciding: `base` reads the checkout, and steering is on because main says so
- *    (decision 0075). A refusal from `base` is returned as it is; a post with no hold keeps its verdict.
+ *    `base` says is deciding (decision 0075). A refusal from `base` is returned as it is.
  *  - a hold (newest line, `ok` or `shared`): refuse.
+ *  - `shared` (the token belongs to a listed login): an approval can't count and silence proves
+ *    nothing, so a post that waits for a human never passes, as in `missing` (decision 0077). A
+ *    refusal from `base` is returned as it is.
+ *  - a post with no hold, in `missing` and `shared`: `base`'s verdict when the agent rules
+ *    (`approveVerdict` for the actor as an agent) pass too. For an actor with the human role the
+ *    agent rules' verdict is returned instead, since `base` said "a human is deciding".
  *  - `post ID: Approved` (`ok`, unedited): the hold window and the publish check pass; the author
  *    and legal rules still apply (`approveVerdict`).
  *  - silence after a successful read (`ok`): the hold window may pass, as without verified mode.
+ * Pure over the read already made: it calls nothing, and no reason text is matched.
  */
 export function steeredPublish(
   s: Steering,
   input: { policy: Policy; config: PublishConfig; agent: Agent; post: QueuedPost; postIds: readonly string[]; now?: number; humans?: Set<string> },
   base: () => Verdict,
 ): Verdict {
-  const { policy, config, agent, post, postIds, now = Date.now(), humans } = input;
+  const { policy, config, agent, post, postIds, now = Date.now() } = input;
   if (s.setup.state !== 'on' && s.setup.state !== 'unknown') return base();
   if (post.state !== 'queued' || !s.read) return base();
+  // Decision 0049: at main a bus human passes no check, so it is judged as an agent here.
+  const actor: Agent = agent.role === 'human' ? { ...agent, role: 'builder' } : agent;
+  const rules = (p: Policy = policy, c: PublishConfig = config) => approveVerdict(p, c, actor, post, now, new Set());
+  /** `v` is a GO from `base` for a post with no hold: it stands only when the agent rules pass too. */
+  const asAgentRules = (v: Verdict): Verdict => {
+    const a = rules();
+    if (!a.ok) return { ok: false, reason: `${a.reason}. ${VERIFIED_NOTE}` };
+    return actor === agent ? v : a;
+  };
   if (s.read.state === 'missing') {
     const v = base();
-    if (!v.ok || !waitsForHuman(policy, config, post)) return v;
+    if (!v.ok) return v;
+    if (!waitsForHuman(policy, config, post)) return asAgentRules(v);
     const where = s.read.issue ? `issue #${s.read.issue}` : 'the decisions issue';
     return {
       ok: false,
@@ -317,12 +336,20 @@ export function steeredPublish(
   }
   const say = postSay(s, post, postIds);
   if (say?.route.kind === 'post' && !say.route.approve) return { ok: false, reason: `held on GitHub: \`post ${commentId(post.id)}: ...\` by ${say.login} (${say.url}), so it is not published. ${VERIFIED_NOTE}` };
-  if (s.read.state !== 'ok') return base();
+  if (s.read.state !== 'ok') {
+    const v = base();
+    if (!v.ok) return v;
+    if (!waitsForHuman(policy, config, post)) return asAgentRules(v);
+    return {
+      ok: false,
+      reason: `${s.read.reason ?? 'agents share a listed account'}. ${VERIFIED_NOTE}; while agents share a listed account a \`post ${commentId(post.id)}: Approved\` line on issue #${s.read.issue} can't count and a hold window can't pass on silence, so this post waits. It ends when agents have their own account, or verified mode is turned off (humans.verified: false in ${CONFIG} on main)`,
+    };
+  }
   if (say?.route.kind === 'post' && say.route.approve) {
-    const v = approveVerdict({ ...policy, checks: { ...policy.checks, publish: 'auto' } }, { ...config, holdHours: {} }, agent, post, now, humans);
+    const v = rules({ ...policy, checks: { ...policy.checks, publish: 'auto' } }, { ...config, holdHours: {} });
     return v.ok ? { ok: true, reason: `approved on GitHub by ${say.login} (${say.url})` } : v;
   }
-  const v = approveVerdict(policy, config, agent, post, now, humans);
+  const v = rules();
   if (v.ok) return v;
   return waitsForHuman(policy, config, post) ? { ok: false, reason: `${v.reason}. ${VERIFIED_NOTE}; a listed login can pass it with a comment line \`post ${commentId(post.id)}: Approved\` on issue #${s.read.issue}` } : v;
 }
