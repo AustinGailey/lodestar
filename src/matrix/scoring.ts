@@ -13,6 +13,7 @@
 import YAML from 'yaml';
 import { z } from 'zod';
 import type { Message } from '../bus/messages.ts';
+import { issueList } from '../untrusted.ts';
 import { EFFORT_POINTS, OPP_ID, Opportunity } from './schema.ts';
 import { SCORE_KEYS, type ScoreKey } from './rationale.ts';
 
@@ -200,6 +201,6 @@ export function applyScores(text: string, decision: Extract<Decision, { kind: 'a
   doc.set('rationale', doc.createNode({ ...kept, ...decision.rationale }));
   const out = doc.toString();
   const parsed = Opportunity.safeParse(YAML.parse(out));
-  if (!parsed.success) throw new Error(`the scored item would be invalid: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}`);
+  if (!parsed.success) throw new Error(`the scored item would be invalid: ${issueList(parsed.error.issues)}`);
   return out;
 }

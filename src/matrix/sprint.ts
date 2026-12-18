@@ -19,7 +19,7 @@ import { MAX_ITEM_BYTES, readerEnv } from './external.ts';
 import { refProblem } from './index.ts';
 import { NOTE_MAX, oneLine } from './pi.ts';
 import { OPP_ID, Opportunity, day } from './schema.ts';
-import { issueLine, nameText, yamlErrorText } from '../untrusted.ts';
+import { issueLine, issueList, nameText, yamlErrorText } from '../untrusted.ts';
 
 export const SPRINT_DIR = join('matrix', 'sprints');
 /** `SPRINT-01` to `SPRINT-99`, then `SPRINT-100` on: one spelling per number. */
@@ -148,7 +148,7 @@ export function planAcceptance(text: string, { by, on, note = '' }: { by: string
   while (lines.length && lines[lines.length - 1] === '') lines.pop();
   const out = [...lines, ...block, ''].join(eol);
   const parsed = Sprint.safeParse(YAML.parse(out));
-  if (!parsed.success) return { ok: false, problems: [`the accepted sprint would be invalid: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}`] };
+  if (!parsed.success) return { ok: false, problems: [`the accepted sprint would be invalid: ${issueList(parsed.error.issues)}`] };
   return { ok: true, text: out };
 }
 

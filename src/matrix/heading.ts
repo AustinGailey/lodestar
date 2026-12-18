@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { BusConflict, transact, type BusView } from '../bus/bus.ts';
 import { identityOf, requireHuman, RoleUnknown, type Agent } from '../bus/agents.ts';
 import { stampOf } from '../bus/events.ts';
+import { issueList, yamlErrorText } from '../untrusted.ts';
 import { EFFORT_POINTS, OPP_ID, PILLARS, THEATERS, TYPES, theaterOf, type Opportunity } from './schema.ts';
 
 const ids = z.array(z.string().regex(OPP_ID));
@@ -66,10 +67,16 @@ export const CONFIG_FILE = 'lodestar.yaml';
 export function fileHeading(repo: string): Heading | null {
   const file = join(repo, CONFIG_FILE);
   if (!existsSync(file)) return null;
-  const doc = YAML.parse(readFileSync(file, 'utf8')) as { heading?: unknown } | null;
+  let doc: { heading?: unknown } | null;
+  try {
+    doc = YAML.parse(readFileSync(file, 'utf8')) as { heading?: unknown } | null;
+  } catch (e) {
+    // The parser's own message runs over several lines and quotes the file.
+    throw new Error(`${CONFIG_FILE}: invalid YAML: ${yamlErrorText(e)}`);
+  }
   if (doc?.heading === undefined || doc.heading === null) return null;
   const parsed = Heading.safeParse(doc.heading);
-  if (!parsed.success) throw new Error(`${CONFIG_FILE}: heading is invalid: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}`);
+  if (!parsed.success) throw new Error(`${CONFIG_FILE}: heading is invalid: ${issueList(parsed.error.issues)}`);
   return parsed.data;
 }
 
