@@ -11,7 +11,7 @@ import { branchFor, claim, claimRefusal, readClaim, claimsHeld, heartbeat, unnam
 import { inbox, listMessages, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
 import { bodyLines, fieldText, renderMessage, visible } from './bus/render.ts';
-import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
+import { DEFAULT_TEMPLATE, INCIDENT_ID, TEMPLATE_FILE, closeIncident, createWriteup, listIncidents, openIncident, openIncidents, renderWriteup, writeupFile, writeupFolder, type Incident, type WriteupFile } from './bus/incidents.ts';
 import { crossCheckExternal, loadMatrix, MATRIX_DIR } from './matrix/load.ts';
 import { resolveExternal } from './matrix/external.ts';
 import { blockLabel, isQualified, type ExternalDeps } from './matrix/ids.ts';
@@ -2047,6 +2047,17 @@ async function main(argv: string[]) {
           const id = positionals[1];
           if (!id && !flags.check) fail('incident close requires an incident id, or --check <name> for the open incident of that check');
           if (!flags.resolution) fail('incident close requires --resolution: what fixed it, or why it was a false alarm');
+          // The write-up's location is worked out from the incident id and checked on this checkout
+          // (decision 0076). The folder, and for a typed id the entry too, are checked before the bus
+          // is touched, so a refusal there closes nothing. With --check the id is known only afterwards.
+          const once = 'once the folder is a plain directory and the entry is absent or a regular file';
+          let w: WriteupFile | undefined;
+          try {
+            writeupFolder(repo);
+            if (id && INCIDENT_ID.test(id)) w = writeupFile(repo, id);
+          } catch (e) {
+            fail(`${(e as Error).message} This call closed nothing and wrote nothing. Run the same command again ${once}.`);
+          }
           let r;
           try {
             r = closeIncident(repo, agent, id ? { id } : { check: flags.check }, { resolution: flags.resolution, owner: flags.owner, due: flags.due });
@@ -2054,14 +2065,17 @@ async function main(argv: string[]) {
             fail((e as Error).message);
           }
           const i = r.incident;
-          const file = join(repo, i.writeup!);
-          const wrote = !existsSync(file);
-          if (wrote) {
-            const template = existsSync(join(repo, TEMPLATE_FILE)) ? readFileSync(join(repo, TEMPLATE_FILE), 'utf8') : DEFAULT_TEMPLATE;
-            mkdirSync(join(file, '..'), { recursive: true });
-            writeFileSync(file, renderWriteup(i, template));
+          try {
+            w ??= writeupFile(repo, i.id);
+          } catch (e) {
+            fail(`${(e as Error).message} This call closed the incident for the ${flags.check} check on the bus; its write-up was not written. Run \`lodestar incident close\` again with the incident's id (\`lodestar incident list --all\` shows it) ${once}: that writes it.`);
           }
-          console.log(`${r.closed ? 'closed' : 'already closed:'} ${i.id}. Write-up: ${i.writeup} (owner ${i.owner}, due ${i.due})${wrote ? '; commit it in a PR' : ', already on this checkout'}`);
+          if (!w.exists) {
+            const template = existsSync(join(repo, TEMPLATE_FILE)) ? readFileSync(join(repo, TEMPLATE_FILE), 'utf8') : DEFAULT_TEMPLATE;
+            createWriteup(w, renderWriteup(i, template));
+          }
+          if (i.writeup !== undefined && i.writeup !== w.path) console.error('note: the record names another write-up; using the one worked out from the id');
+          console.log(`${r.closed ? 'closed' : 'already closed:'} ${i.id}. Write-up: ${w.path} (owner ${i.owner}, due ${i.due})${w.exists ? ', already on this checkout' : '; commit it in a PR'}`);
           return;
         }
         case 'list': {

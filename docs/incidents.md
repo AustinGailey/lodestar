@@ -145,7 +145,8 @@ from [`docs/incidents/TEMPLATE.md`](incidents/TEMPLATE.md) (a built-in copy is u
 has none). The owner defaults to whoever closes it and the due date to five days later. Commit the
 file in a PR, usually the one that carries the fix; the owner fills in what happened, the cause
 and the follow-ups. `--check uptime` closes the open incident for that check without its id.
-Closing an incident that is already closed changes nothing.
+Closing an incident that is already closed changes nothing. The write-up location always comes from
+the incident id, and a record whose id is not a plain incident id is refused.
 
 Closing also closes what the incident asked of the human: the same bus transaction answers the
 `blocker` message with the resolution, and the log and the Observatory stop listing that blocker

@@ -1,0 +1,15 @@
+id: OPP-0167
+title: "incident close --check: pick the open record with a plain incident id"
+type: build
+pillar: security-stability
+status: candidate
+summary: A check can have two open records, one with a plain incident id
+  (decision 0076) and one of another shape. `closeIncident` by `--check`
+  (src/bus/incidents.ts) should pick the one with the plain id, the one
+  `incident open` attaches runs to, and refuse only when no such record is open
+  for the check.
+source:
+  - OPP-0162
+depends_on: []
+agent_mode: agent+review
+acceptance: []

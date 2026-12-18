@@ -10,6 +10,8 @@
  * It is safe to call again: while an incident for the same check is open, a repeat call attaches
  * to it (a new run url is added to the record) and writes no second item, event or message.
  */
+import { lstatSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { BusConflict, transact, type BusView } from './bus.ts';
 import { identityOf, type Agent } from './agents.ts';
 import type { Message } from './messages.ts';
@@ -53,6 +55,14 @@ export const INCIDENTS_DIR = 'docs/incidents';
 export const TEMPLATE_FILE = `${INCIDENTS_DIR}/TEMPLATE.md`;
 /** Days after closing that the write-up is due, unless `--due` says otherwise. */
 export const WRITEUP_DUE_DAYS = 5;
+
+/**
+ * A plain incident id, the form `openIncident` writes: `INC-<8 digits>-<slug>`, the slug being
+ * lower-case letters, digits and single hyphens, at most 64 characters in all. An id read from a
+ * record is held to it before any location, on the bus or on the checkout, is worked out from it
+ * (decision 0076).
+ */
+export const INCIDENT_ID = /^(?=.{1,64}$)INC-\d{8}-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export const incidentPath = (id: string) => `incidents/${id}.json`;
 const json = (i: Incident) => JSON.stringify(i, null, 2) + '\n';
@@ -183,7 +193,8 @@ export function openIncident(
   let result!: OpenResult;
   transact(repo, `incident: ${check} failed, reported by ${agent.id}`, identityOf(agent), (view) => {
     const all = listIncidents(view);
-    const open = all.find((i) => i.state === 'open' && i.check === check);
+    // A run attaches only to a record with a plain incident id: the record is written back under it.
+    const open = all.find((i) => i.state === 'open' && i.check === check && INCIDENT_ID.test(i.id));
     if (open) {
       if (open.urls.includes(o.url)) {
         result = { incident: open, created: false, attached: false };
@@ -219,10 +230,62 @@ export function openIncident(
 
 const addDays = (iso: string, days: number) => new Date(Date.parse(iso) + days * 24 * 3600_000).toISOString().slice(0, 10);
 
-/** `docs/incidents/2026-12-15-uptime.md`, from the incident's id. */
+/** `docs/incidents/2026-12-15-uptime.md`, from the incident's id. Only a plain incident id names a write-up. */
 export function writeupPath(id: string): string {
-  const m = /^INC-(\d{4})(\d{2})(\d{2})-(.+)$/.exec(id);
-  return `${INCIDENTS_DIR}/${m ? `${m[1]}-${m[2]}-${m[3]}-${m[4]}` : id.toLowerCase()}.md`;
+  if (!INCIDENT_ID.test(id)) throw new Error('refused: only a plain incident id (INC-<date>-<check>) names a write-up');
+  return `${INCIDENTS_DIR}/${id.slice(4, 8)}-${id.slice(8, 10)}-${id.slice(10, 12)}-${id.slice(13)}.md`;
+}
+
+/** What is at a name, judged without following a link; nothing when the name is free. */
+const entryOf = (file: string) => lstatSync(file, { throwIfNoEntry: false });
+
+/**
+ * The write-up folder on a checkout, checked before anything is created in it: each part of
+ * `docs/incidents` that exists is that very directory inside the checkout, with links followed.
+ * A part that does not exist yet is made by `createWriteup`. Returns the checkout's real root.
+ */
+export function writeupFolder(repo: string): string {
+  const root = realpathSync(repo);
+  let at = root;
+  for (const part of INCIDENTS_DIR.split('/')) {
+    at = join(at, part);
+    if (!entryOf(at)) break;
+    let plain = false;
+    try {
+      plain = realpathSync(at) === at && statSync(at).isDirectory();
+    } catch {
+      // an entry that leads nowhere is not a directory
+    }
+    if (!plain) throw new Error(`refused: ${INCIDENTS_DIR} on this checkout is not a plain directory inside it.`);
+  }
+  return root;
+}
+
+/** Where an incident's write-up is on a checkout. Worked out from the id, never read from a record. */
+export interface WriteupFile {
+  /** Relative to the checkout: `docs/incidents/2026-12-15-uptime.md`. */
+  path: string;
+  file: string;
+  /** The write-up is already on the checkout, as a regular file. */
+  exists: boolean;
+}
+
+/**
+ * The write-up of an incident on a checkout: the folder is checked (`writeupFolder`), and the entry
+ * itself is absent or a regular file, judged without following a link.
+ */
+export function writeupFile(repo: string, id: string): WriteupFile {
+  const path = writeupPath(id);
+  const file = join(writeupFolder(repo), path);
+  const entry = entryOf(file);
+  if (entry && !entry.isFile()) throw new Error(`refused: the write-up's entry in ${INCIDENTS_DIR} on this checkout is not a regular file.`);
+  return { path, file, exists: entry !== undefined };
+}
+
+/** Create a write-up that is not on the checkout yet. The write only ever makes a new file at that name. */
+export function createWriteup(w: WriteupFile, text: string): void {
+  mkdirSync(join(w.file, '..'), { recursive: true });
+  writeFileSync(w.file, text, { flag: 'wx' });
 }
 
 export interface CloseResult {
@@ -255,6 +318,13 @@ export function closeIncident(
     const all = listIncidents(view);
     const found = ref.id ? all.find((i) => i.id === ref.id) : all.find((i) => i.state === 'open' && i.check === ref.check);
     if (!found) throw new BusConflict(ref.id ? `no incident ${ref.id} (see \`lodestar incident list --all\`)` : `no open incident for the ${ref.check} check`);
+    // Before the open/closed branch: the record's bus path and the write-up are both named from this id.
+    if (!INCIDENT_ID.test(found.id)) {
+      throw new BusConflict(
+        `refused: the record of ${ref.id ? `incident ${ref.id}` : `the open incident for the ${ref.check} check`} does not hold a plain incident id (INC-<date>-<check>), so no write-up location is worked out from it. ` +
+          'Nothing was closed and nothing was written. Tell the human: the record needs repair; until then the heading\'s `exclude` keeps its fix item from jumping the queue (docs/incidents.md, "Working it").',
+      );
+    }
     if (found.state === 'closed') {
       result = { incident: found, closed: false };
       return [];

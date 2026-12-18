@@ -1,0 +1,14 @@
+id: OPP-0166
+title: "Incident reader: a record's id is the name of its bus file"
+type: build
+pillar: security-stability
+status: candidate
+summary: "`listIncidents` (src/bus/incidents.ts) should accept a record only
+  when its `id` is the name of the bus file it was read from
+  (`incidents/<id>.json`), and report any other with the skipped records, so
+  every reader and writer names one record the same way."
+source:
+  - OPP-0162
+depends_on: []
+agent_mode: agent+review
+acceptance: []

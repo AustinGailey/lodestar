@@ -2,7 +2,7 @@ id: OPP-0162
 title: "incident close: work out the write-up location from the incident id"
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: "`incident close` should work out the write-up location from the
   incident id and not take it from the record (src/cli.ts, the `incident close`
   case; src/bus/incidents.ts has the function that names the write-up from an
@@ -11,7 +11,31 @@ source:
   - OPP-0128
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "The incident id read from a record is checked to be a plain incident id (the
+    form `incident open` writes: `INC-<8 digits>-<slug of lower-case letters,
+    digits and single hyphens>`, at most 64 characters) before any location, on
+    the bus or on the checkout, is worked out from it"
+  - "`incident close` on an open incident and on an already closed one names the
+    same write-up, worked out from the id; the record's `writeup` field is never
+    used as a location"
+  - "Before anything is created, each existing part of `docs/incidents` on the
+    checkout resolves, links followed, to that same folder inside the checkout,
+    and the write-up entry is absent or a regular file, judged without following
+    a link; the file is created with the exclusive flag. Otherwise `incident
+    close` refuses, exits 1, creates nothing on the checkout, and the line says
+    what the call did on the bus"
+  - "When the id fails the check, `incident close` refuses with one line, exits 1,
+    and changes nothing: no bus write, no folder, no file"
+  - "When an already closed record's stored `writeup` differs from the one worked
+    out, the command uses and prints the worked-out one and adds one note line
+    saying so; the stored value is not printed and the record is not rewritten"
+  - "`incident open` attaches a run only to an open record with a plain incident
+    id; when the open record for the check has an id of another shape, a new
+    incident is opened (record, item, event, one message) and that record is
+    left as it is"
+  - "Each changed source line or branch has a test that fails when it is
+    reverted"
 scores:
   value: 3
   time_criticality: 5
@@ -40,3 +64,13 @@ rationale:
   effort: "A few lines and an id check with tests proven by reverting each; the
     two one-line fixes before it (OPP-0142, OPP-0079) were estimated 1 and took
     2. Confidence high. Evidence: OPP-0142, OPP-0079, test/incident.test.ts."
+actuals:
+  effort: 3
+  completed_at: '2026-12-18'
+  pr: https://github.com/AustinGailey/lodestar/pull/90
+  notes: "More than the estimate. The plan review added the attach branch of `incident open`, a
+    check of the real location on the checkout (folder and parents with links followed, the entry
+    without, an exclusive create) and a refusal that says what the call did on the bus. One
+    function now names a write-up, from a checked id; decision 0076 records the rule.
+    test/incident-writeup.test.ts has 14 tests and each changed line was reverted alone against
+    them. Two follow-ups are filed as candidates with this item as their source."
