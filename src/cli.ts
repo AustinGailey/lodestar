@@ -10,7 +10,7 @@ import { ensureRegistered, readAgent, hello, humansOf, identityOf, reviewersOf, 
 import { branchFor, claim, claimRefusal, readClaim, claimsHeld, heartbeat, unnamedClaimRefusal, isStaleFor, listClaims, release, type Claim } from './bus/claims.ts';
 import { inbox, listMessages, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
-import { renderMessage } from './bus/render.ts';
+import { bodyLines, renderMessage } from './bus/render.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
 import { crossCheckExternal, loadMatrix, MATRIX_DIR } from './matrix/load.ts';
 import { resolveExternal } from './matrix/external.ts';
@@ -2086,6 +2086,8 @@ async function main(argv: string[]) {
         if (note) lines.push(note.startsWith('held: ') ? `HELD: ${note.slice('held: '.length)}` : `SENDING: ${note}`);
         return lines;
       };
+      // The body is the author's text: every line of it sits behind the gutter (`bodyLines`), and the
+      // notes above never do, so no body line can pass for a HELD or SENDING note (decision 0072).
       // The first line is record-written text: each part is one bounded line, so none can start a
       // line of its own. Over a held note it is `recordText` as well, so it cannot fake the command
       // the note gives just under it.
@@ -2093,7 +2095,7 @@ async function main(argv: string[]) {
         const notes = lockShown(p);
         const field = (v: unknown) => (notes.length ? recordText(v, 200) || '-' : oneLine(String(v ?? ''), 200));
         console.log(
-          `${field(p.id)}  [${field(p.state)}] ${field(kindOf(p))} → ${field(p.channel)} (${field(p.theater)}) by ${field(p.author)}${p.opp ? ` · ${field(p.opp)}` : ''}${p.ref ? ` · ref ${field(p.ref)}` : ''}${legalOf(p) && ` · legal: ${field(legalState(config, p))}`}${p.scheduledFor ? ` · at ${field(p.scheduledFor)}` : ''}${p.attempts?.length ? ` · last send failed: ${field(p.attempts.at(-1)!.error)}` : ''}\n${notes.map((l) => `   ${l}\n`).join('')}   ${p.body.replace(/\n/g, '\n   ')}\n`,
+          `${field(p.id)}  [${field(p.state)}] ${field(kindOf(p))} → ${field(p.channel)} (${field(p.theater)}) by ${field(p.author)}${p.opp ? ` · ${field(p.opp)}` : ''}${p.ref ? ` · ref ${field(p.ref)}` : ''}${legalOf(p) && ` · legal: ${field(legalState(config, p))}`}${p.scheduledFor ? ` · at ${field(p.scheduledFor)}` : ''}${p.attempts?.length ? ` · last send failed: ${field(p.attempts.at(-1)!.error)}` : ''}\n${notes.map((l) => `   ${l}\n`).join('')}${bodyLines(p.body, process.stdout.isTTY ? process.stdout.columns : undefined).join('\n')}\n`,
         );
       };
       const withLegal = (p: QueuedPost) => ({ ...p, kind: kindOf(p), legalState: legalState(config, p) });
@@ -2191,7 +2193,7 @@ async function main(argv: string[]) {
           const stuck = stuckPosts(all);
           if (!due.length) console.log('Nothing is due.');
           due.forEach(show);
-          for (const p of stuck) console.log(`blocked   ${p.id} to ${p.channel}: ${scheduleProblem(p)}`);
+          for (const p of stuck) console.log(`blocked   ${shownId(p.id)} to ${shownChannel(p.channel)}: ${scheduleProblem(p)}`);
           return;
         }
         case 'run': {

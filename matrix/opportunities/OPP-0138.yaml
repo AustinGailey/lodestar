@@ -2,7 +2,7 @@ id: OPP-0138
 title: posts run blocked reasons show record text uncleaned
 type: build
 pillar: golden-path
-status: scored
+status: done
 summary: "Found while fixing OPP-0124: the reasons `posts run` gives for a
   blocked post echo record-written text with only `oneLine` cleaning, so
   backticks survive. `legalCleared` prints `legal.by` and `legal.note`,
@@ -43,3 +43,14 @@ rationale:
   effort: "About six interpolations in three verdict functions, one test per
     reason, and a decision on how posts list marks a body. Confidence medium.
     Evidence: src/publish/rules.ts, src/cli.ts, OPP-0124."
+actuals:
+  effort: 3
+  completed_at: '2026-12-18'
+  pr: https://github.com/AustinGailey/lodestar/pull/82
+  notes: "Every record-written field in a posts run reason goes through recordText: legalCleared,
+    legalRecordVerdict, approveVerdict, sendVerdict and scheduleProblem (rules.ts), and the
+    not-approved refusals of lockTransition and publishTransition (posts.ts), which the plan review
+    found. A GitHub comment line names a post only when its id is a plain post id (commentId).
+    Rules still compare raw fields. A post body prints behind the inbox gutter with wrapping
+    (bodyLines in render.ts), wherever a post is shown, so no body line can pass for a HELD or
+    SENDING note. Adapter and bus error text stays on oneLine, out of scope. Decision 0072."

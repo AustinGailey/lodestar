@@ -103,6 +103,21 @@ export interface RenderOptions {
 }
 
 /**
+ * Text someone else wrote (a message body, a post body) as printed lines, every one behind the
+ * gutter: hidden characters shown as tokens, and with a known terminal width each line wrapped
+ * behind the gutter, so the text never reaches column 0 and no line of it can pass for a line the
+ * tool prints itself.
+ */
+export function bodyLines(text: unknown, columns?: number): string[] {
+  const room = columns ? Math.max(columns - width(GUTTER) - 1, 1) : 0;
+  const out: string[] = [];
+  for (const line of visible(String(text ?? ''), '\n\t').split('\n')) {
+    for (const piece of room ? wrap(line, room) : [line]) out.push((GUTTER + piece).trimEnd());
+  }
+  return out;
+}
+
+/**
  * A message as the lines `inbox` and `thread` print, safe to write to a terminal. No printed line
  * is wider than the terminal (one column spare), so the terminal never wraps one and sender text
  * never reaches column 0: tool lines are cut, body lines wrap behind the gutter. Without a known
@@ -118,11 +133,7 @@ export function renderMessage(m: Message, o: RenderOptions = {}): string {
   const max = o.columns ? Math.max(o.columns - 1, 1) : LINE_MAX;
   const tool = (line: string) => cut(line, max);
   const lines = [tool(`── ${id}`), tool(`   from ${field(m.from)} → ${to}  [${meta}]${o.when ? `  ${visible(o.when)}` : ''}`), tool('   ┌ message body')];
-  const room = o.columns ? Math.max(o.columns - width(GUTTER) - 1, 1) : 0;
-  const body = visible(String(m.body ?? ''), '\n\t');
-  for (const line of body.split('\n')) {
-    for (const piece of room ? wrap(line, room) : [line]) lines.push((GUTTER + piece).trimEnd());
-  }
+  lines.push(...bodyLines(m.body, o.columns));
   lines.push(tool(`   └ end of ${id}`), '');
   return lines.join('\n');
 }

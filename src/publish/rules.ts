@@ -27,7 +27,22 @@ export function legalGateFor(config: PublishConfig, post: { kind?: string; chann
 export function isHumanActor(agent: Agent, humans?: Set<string>): boolean {
   return agent.role === 'human' && (humans === undefined || humans.has(agent.id));
 }
-const NOT_REGISTERED = (id: string) => `${id} declares the human role but is not registered as a human on the bus (\`lodestar hello --role human\`); it is treated as an agent`;
+/** The longest record-written name, id, state or time put into a reason; a legal note gets `NOTE_MAX`. */
+const FIELD_MAX = 100;
+const NOTE_MAX = 200;
+/**
+ * A record-written field, safe inside a reason a person reads before acting on a post (OPP-0138,
+ * docs/decisions/0072-record-text-in-post-reasons.md): `recordText`, so one bounded line with no
+ * backticks, quotes or command characters, or this code's own words when nothing printable is left.
+ * For printing only: every rule above and below compares the raw fields.
+ */
+const shown = (v: unknown, fallback: string, max = FIELD_MAX) => recordText(v, max) || fallback;
+const who = (id: unknown) => shown(id, 'an identity that cannot be shown');
+const stateOf = (state: unknown) => shown(state, 'in a state that cannot be shown');
+const NOT_REGISTERED = (id: string) => `${who(id)} declares the human role but is not registered as a human on the bus (\`lodestar hello --role human\`); it is treated as an agent`;
+
+const kindShown = (post: { kind?: string }) => shown(kindOf(post), 'post');
+const channelShown = (channel: unknown) => shown(channel, 'a channel that cannot be shown');
 
 export type LegalState = 'off' | 'pending' | 'pass' | 'fail';
 
@@ -37,17 +52,23 @@ export function legalState(config: PublishConfig, post: Pick<QueuedPost, 'kind' 
   return legalGateFor(config, post) === 'off' ? 'off' : 'pending';
 }
 
+/** A legal note in brackets, as cleaned data; nothing when there is none or none of it can be shown. */
+const legalNote = (note: unknown) => {
+  const text = recordText(note, NOTE_MAX);
+  return text ? ` (${text})` : '';
+};
+
 /** Has the post cleared the legal gate? Give `humans` (the human identities) to hold `gate: human` to a human's pass. */
 export function legalCleared(config: PublishConfig, post: Pick<QueuedPost, 'kind' | 'legal' | 'author'> & { channel?: string }, humans?: Set<string>): Verdict {
   const gate = legalGateFor(config, post);
   if (gate === 'off') return { ok: true, reason: 'the legal gate is off' };
-  const who = gate === 'human' ? 'a human' : 'an agent other than its author';
-  if (!post.legal) return { ok: false, reason: `waiting at the legal gate: ${who} must record a pass (\`lodestar posts legal ID --pass\`)` };
-  if (post.legal.verdict === 'fail') return { ok: false, reason: `legal: fail by ${post.legal.by}${post.legal.note ? ` (${post.legal.note})` : ''}; ${who} must record a pass to clear it` };
+  const passer = gate === 'human' ? 'a human' : 'an agent other than its author';
+  if (!post.legal) return { ok: false, reason: `waiting at the legal gate: ${passer} must record a pass (\`lodestar posts legal ID --pass\`)` };
+  if (post.legal.verdict === 'fail') return { ok: false, reason: `legal: fail by ${who(post.legal.by)}${legalNote(post.legal.note)}; ${passer} must record a pass to clear it` };
   // Records are written by agents: a pass only counts if it came from someone allowed to give it.
   if (post.legal.by === post.author) return { ok: false, reason: 'the legal pass was recorded by the author; it does not count' };
-  if (gate === 'human' && humans && !humans.has(post.legal.by)) return { ok: false, reason: `the legal pass is from ${post.legal.by}, not a human; a human must record a pass` };
-  return { ok: true, reason: `legal pass by ${post.legal.by}` };
+  if (gate === 'human' && humans && !humans.has(post.legal.by)) return { ok: false, reason: `the legal pass is from ${who(post.legal.by)}, not a human; a human must record a pass` };
+  return { ok: true, reason: `legal pass by ${who(post.legal.by)}` };
 }
 
 /**
@@ -65,7 +86,7 @@ export function legalRecordVerdict(
   if (by.id === post.author) return { ok: false, reason: 'the author of a post cannot record its legal verdict' };
   if (verdict === 'fail') return { ok: true, reason: 'anyone but the author can fail a post at the legal gate' };
   if (isHumanActor(by, humans)) return { ok: true, reason: 'a human is passing the legal gate' };
-  if (legalGateFor(config, post) === 'human') return { ok: false, reason: by.role === 'human' ? NOT_REGISTERED(by.id) : `only a human can pass the legal gate for a ${kindOf(post)} on ${post.channel ?? 'this channel'} here` };
+  if (legalGateFor(config, post) === 'human') return { ok: false, reason: by.role === 'human' ? NOT_REGISTERED(by.id) : `only a human can pass the legal gate for a ${kindShown(post)} on ${post.channel === undefined ? 'this channel' : channelShown(post.channel)} here` };
   if (post.decidedBy === by.id) return { ok: false, reason: 'the agent that approved the post cannot also pass its legal gate' };
   return { ok: true, reason: 'legal gate: an agent other than the author' };
 }
@@ -81,7 +102,7 @@ export function legalRecordVerdict(
  * declares the human role under its own id is held to the agent rules.
  */
 export function approveVerdict(policy: Policy, config: PublishConfig, agent: Agent, post: QueuedPost, now = Date.now(), humans?: Set<string>): Verdict {
-  if (post.state !== 'queued') return { ok: false, reason: `the post is already ${post.state}` };
+  if (post.state !== 'queued') return { ok: false, reason: `the post is already ${stateOf(post.state)}` };
   if (agent.id === post.author) return { ok: false, reason: 'the author of a post never approves it, whatever role it declares' };
   if (isHumanActor(agent, humans)) return { ok: true, reason: 'a human is deciding' };
   if (agent.role === 'human') return { ok: false, reason: NOT_REGISTERED(agent.id) };
@@ -91,7 +112,7 @@ export function approveVerdict(policy: Policy, config: PublishConfig, agent: Age
   const window = holdHoursFor(config, post);
   const mode = policy.checks.publish;
   if (window === undefined || mode === 'human') return publishVerdict(policy, agent, post, now);
-  if (window === 0) return { ok: true, reason: `no hold window for this ${kindOf(post)} on ${post.channel}` };
+  if (window === 0) return { ok: true, reason: `no hold window for this ${kindShown(post)} on ${channelShown(post.channel)}` };
   return holdVerdict(post.queuedAt, window, now);
 }
 
@@ -106,7 +127,7 @@ export function isDue(post: Pick<QueuedPost, 'state' | 'scheduledFor'>, now = Da
 /** Why an approved post can never come due on its own: its schedule is not a time. Undefined when it is fine. */
 export function scheduleProblem(post: Pick<QueuedPost, 'state' | 'scheduledFor'>): string | undefined {
   if (post.state !== 'approved' || post.scheduledFor === undefined || !Number.isNaN(Date.parse(post.scheduledFor))) return undefined;
-  return `its schedule ${JSON.stringify(String(post.scheduledFor).slice(0, 40))} is not a readable time, so it will never come due; a human should reject it so it can be queued again`;
+  return `its schedule "${recordText(String(post.scheduledFor), 40)}" is not a readable time, so it will never come due; a human should reject it so it can be queued again`;
 }
 
 /** Approved posts stuck on an unreadable schedule: shown as blocked instead of silently never sent. */
@@ -123,17 +144,17 @@ export function duePosts(posts: QueuedPost[], now = Date.now()): QueuedPost[] {
  * written by agents) approved by someone allowed to and past the legal gate.
  */
 export function sendVerdict(config: PublishConfig, post: QueuedPost, now = Date.now(), humans?: Set<string>): Verdict {
-  if (post.state !== 'approved') return { ok: false, reason: `post ${post.id} is ${post.state}; only approved posts can be sent` };
+  if (post.state !== 'approved') return { ok: false, reason: `post ${shown(post.id, 'with an id that cannot be shown')} is ${stateOf(post.state)}; only approved posts can be sent` };
   const stuck = scheduleProblem(post);
   if (stuck) return { ok: false, reason: stuck };
-  if (!isDue(post, now)) return { ok: false, reason: `scheduled for ${post.scheduledFor}` };
+  if (!isDue(post, now)) return { ok: false, reason: `scheduled for ${shown(post.scheduledFor, 'a time that cannot be shown')}` };
   if (!post.decidedBy) return { ok: false, reason: 'the post is marked approved but records no approver; it does not count' };
   if (post.decidedBy === post.author) return { ok: false, reason: 'the post was approved by its author; that does not count' };
   const legal = legalCleared(config, post, humans);
   if (!legal.ok) return legal;
   // One identity in both roles is only ever a human: an agent's record like that was written around the API.
   if (humans && post.legal?.verdict === 'pass' && post.legal.by === post.decidedBy && !humans.has(post.decidedBy)) {
-    return { ok: false, reason: `${post.decidedBy} both passed the legal gate and approved the post, and is not a human; that does not count` };
+    return { ok: false, reason: `${who(post.decidedBy)} both passed the legal gate and approved the post, and is not a human; that does not count` };
   }
   return { ok: true, reason: 'approved, due and past the legal gate' };
 }
