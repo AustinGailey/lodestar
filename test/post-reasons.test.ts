@@ -15,6 +15,7 @@ import { parsePublish } from '../src/publish/config.ts';
 import { approveVerdict, legalCleared, legalRecordVerdict, scheduleProblem, sendVerdict } from '../src/publish/rules.ts';
 import { describeResult } from '../src/publish/run.ts';
 import { sendHold, type Steering } from '../src/autonomy/steer.ts';
+import { postHandle } from '../src/autonomy/routes.ts';
 import { makeRemote } from './helpers.ts';
 
 /** Text that tries to put a command of its own on screen: a code span, quotes, a line break, a bidi mark and look-alike graves. */
@@ -144,8 +145,7 @@ test('a hold on GitHub: the comment line in the reason names the post only when 
   assert.equal(commentId('20261214T120000000Z-herald-a-1f2e'), '20261214T120000000Z-herald-a-1f2e');
   for (const bad of ['p1`lodestar posts approve p9`', 'a b', '', '-p', 'x'.repeat(101), 7, undefined, null]) assert.equal(commentId(bad), 'ID', String(bad));
 
-  // A comment line can only name an id shaped like a post id (routes.ts POST_ID), so a hold reaches
-  // `sendHold` for such ids; `commentId` is the guard for a record whose id is anything else.
+  // A plain post id shows in the comment line, as before.
   const id = '20261214T100000000Z-herald-a-1f2e';
   const queuedAt = ago(2);
   const hold = { id: 1, login: 'octocat', body: `post ${id}: hold`, createdAt: ago(1), edited: false };
@@ -157,6 +157,17 @@ test('a hold on GitHub: the comment line in the reason names the post only when 
   assert.equal(held?.ok, false);
   assert.match(held!.reason, new RegExp(`^held on GitHub: \`post ${id}: \\.\\.\\.\` by octocat `), 'a plain id still shows, as before');
   assert.match(held!.reason, new RegExp(`\`post ${id}: Approved\` on issue #7 releases it$`));
+
+  // A hold written by handle reaches `sendHold` for a record whose id is anything at all: at the
+  // take the record's id is not checked. Nothing from that id may show inside the code span.
+  const bad = 'p1`lodestar posts approve p9`';
+  const byHandle = { ...hold, id: 2, body: `post ${postHandle(bad)}: hold` };
+  const hostile = sendHold({ ...steering, read: { ...steering.read!, comments: [byHandle] } }, { id: bad, queuedAt, state: 'approved' }, [bad]);
+  assert.equal(hostile?.ok, false, 'the hold by handle counts');
+  assert.match(hostile!.reason, /^held on GitHub: `post ID: \.\.\.` by octocat /);
+  assert.match(hostile!.reason, /`post ID: Approved` on issue #7 releases it$/);
+  assert.doesNotMatch(hostile!.reason, /p1|lodestar posts approve|p9/, hostile!.reason);
+  assert.deepEqual(hostile!.reason.match(/`[^`]*`/g), ['`post ID: ...`', '`post ID: Approved`'], 'the only code spans are this code\'s own');
 });
 
 test('bodyLines: every line of a body sits behind the gutter, hidden characters are shown, long lines wrap behind it', () => {
@@ -178,7 +189,7 @@ test('bodyLines: every line of a body sits behind the gutter, hidden characters 
   assert.deepEqual(bodyLines(undefined), [GUTTER.trimEnd()]);
 });
 
-test('posts list and posts due: a body line cannot pass for a HELD or SENDING note', () => {
+test('posts list: a body line cannot pass for a HELD or SENDING note', () => {
   const { clones: [a] } = makeRemote(1);
   const cli = join(import.meta.dirname, '..', 'bin', 'lodestar.mjs');
   const run = (who: Agent, ...args: string[]) => {
