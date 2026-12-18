@@ -80,7 +80,7 @@ test('INCIDENT_ID: every id `incident open` writes is a plain incident id, and a
   const other: Record<string, string[]> = {
     prefix: [OTHER_PREFIX, 'inc-20261215-uptime', 'INC20261215-uptime', '20261215-uptime'],
     digits: [OTHER_DIGITS, 'INC-2026121-uptime', 'INC-202612150-uptime', 'INC-2026121x-uptime', 'INC--uptime'],
-    'upper-case letters in the slug': ['INC-20261215-Uptime', 'INC-20261215-upTime', 'INC-20261215-UPTIME'],
+    'upper-case letters in the slug': ['INC-20261215-Uptime', 'INC-20261215-upTime', 'INC-20261215-UPTIME', 'INC-20261215-up-Time', 'INC-20261215-up-tiMe', 'INC-20261215-up-time-A'],
     'a doubled hyphen': ['INC-20261215-up--time'],
     'a leading hyphen in the slug': ['INC-20261215--uptime'],
     'a trailing hyphen in the slug': ['INC-20261215-uptime-'],
@@ -95,6 +95,7 @@ test('INCIDENT_ID: every id `incident open` writes is a plain incident id, and a
     const c = String.fromCharCode(code);
     if (/[a-z0-9-]/.test(c)) continue;
     assert.equal(INCIDENT_ID.test(`INC-20261215-up${c}time`), false, `U+${code.toString(16)} in the slug`);
+    assert.equal(INCIDENT_ID.test(`INC-20261215-up-ti${c}me`), false, `U+${code.toString(16)} in a later part of the slug`);
   }
   assert.equal(INCIDENT_ID.flags, '', 'no flag: `$` is the end of the id');
 
