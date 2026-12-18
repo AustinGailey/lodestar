@@ -3,7 +3,7 @@ title: Review skill tells an author not to launch a reviewer where reviewers are
   issued
 type: build
 pillar: governance
-status: scored
+status: done
 summary: "The lodestar-review skill's section 0 (\"Be independent\") tells an
   author who wrote the code to launch a fresh-context reviewer subagent, with no
   word about `review.reviewers: issued`
@@ -19,7 +19,56 @@ source:
   - OPP-0079
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "Section 0 of `.claude/skills/lodestar-review/SKILL.md` tells an author who wrote the code to
+    check `npx lodestar autonomy`, which prints `reviewers: any` or `reviewers: issued`."
+  - "Under `reviewers: any` it says the author may launch a fresh-context reviewer subagent with the
+    skill and a new identity (`LODESTAR_AGENT=reviewer-<4 hex> LODESTAR_ROLE=reviewer`) when no
+    reviewer agent is around, as the manual does. That launch line appears under `any` only."
+  - "Under `reviewers: issued` it says: do not launch your own reviewer, its approval does not
+    count; request review as the repo's CLAUDE.md spells it (the command is named without flags)
+    and wait for the reviewer the dispatcher issues; if `npx lodestar autonomy` says no reviewer can
+    be issued, or none arrives, ask the human with a blocker message (the command is spelled out)."
+  - "Section 0 points at the review step of the repo's `CLAUDE.md`, after both modes and outside
+    them (tested)."
+  - "This PR's diff of the skill is confined to the first bullet of section 0: the other two
+    bullets of section 0, the front matter, the heading text and sections 1 to 5 are untouched
+    (shown by the diff in the PR body, not pinned by a test)."
+  - "A repo set up by `lodestar init` gets the same section with every command spelled
+    `scripts/lodestar`, and no `npx lodestar` in it."
+  - "Tests bind each instruction to its mode and to the structure of the file as written, in the
+    skill file and in the init'd copy, and fail when a phrase moves to the other mode or is removed.
+    The quoted strings (`reviewers: any`, `reviewers: issued`, `no reviewer can be issued`) are the
+    ones `describeReviewers` prints."
+  - "`docs/dispatch.md`'s note to authors makes asking the human conditional, as the manual does,
+    instead of reading as a free choice, and names the skill's section 0 beside the manual and the
+    init section (asserted in test/docs.test.ts)."
+actuals:
+  effort: 2
+  completed_at: '2026-12-18'
+  pr: https://github.com/AustinGailey/lodestar/pull/91
+  notes: "Section 0 of the lodestar-review skill now says what an author does under each reviewer
+    mode, in the words of the manual's review step: check `lodestar autonomy`; under `reviewers:
+    any`, if no reviewer agent is around, launch the fresh-context reviewer; under `reviewers:
+    issued` do not launch one, request review as the repo's CLAUDE.md spells it and wait for the
+    reviewer the dispatcher issues, and ask the human with a blocker message when none can be issued
+    or none arrives. A closing paragraph points at the review step of the repo's CLAUDE.md. `lodestar
+    init` copies the skill, so an init'd repo gets the same section with `scripts/lodestar`; no
+    change to src/. docs/dispatch.md's note to authors makes asking the human conditional and names
+    the skill beside the manual and the init section. Text only: no code path changed and nothing
+    turns `issued` on. Who decided: no human decided this wording. It repeats what the manual
+    already says (OPP-0079) under decision 0067. The plan check here was auto and a reviewer agent
+    approved the plan with two rulings and seven conditions, all built: `review request` is named
+    without flags, `any` keeps the manual's condition, the dispatch assertions live in
+    test/docs.test.ts, and sections 1 to 5 are not pinned by a test (the PR body shows the skill's
+    diff instead). A human can veto the PR. The plan-reviewer sentence of the manual is left out
+    (the skill reviews PRs) and the `Otherwise register` bullet is untouched. Tests: 13 added in
+    test/init.test.ts, each run on the repo's skill and on the copy init writes into a fresh repo,
+    and one extended in test/docs.test.ts. Mutation pass: 42 one-at-a-time changes to the skill's
+    new text (each phrase removed, moved to the other mode, the modes swapped, the pointer folded
+    into the `issued` bullet or moved, bullets re-indented) and 8 to the dispatch note; a test
+    failed for every one; the table is in the PR body. Effort as estimated: the wording was settled
+    by the plan review, the tests took the time."
 scores:
   value: 3
   time_criticality: 1
