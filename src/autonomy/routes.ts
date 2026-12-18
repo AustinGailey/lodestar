@@ -3,7 +3,7 @@
  * grammar of a decision line, shared by every route.
  *
  * A comment is split into lines first. A line is a command only when its raw text starts with a
- * keyword (`post`, `pickup`, `heading`, `plan`), so a quoted `> pickup: pause` or a line that
+ * keyword (`post`, `pickup`, `heading`, `plan`, and decision 0070's `order`, `release`, `pi`, `sprint`), so a quoted `> pickup: pause` or a line that
  * mentions a command mid-sentence never matches. The line is then bounded and stripped of control
  * and bidi characters (`oneLineText`) before anything in it is read, and every id and value must
  * match a strict pattern or enum before it is used (a post is named by its full id or by its short
@@ -17,6 +17,8 @@ import { createHash } from 'node:crypto';
 import { APPROVE } from './policy.ts';
 import { Heading } from '../matrix/heading.ts';
 import { EFFORT_POINTS, PILLARS, THEATERS, TYPES } from '../matrix/schema.ts';
+import { PI_ID } from '../matrix/pi.ts';
+import { SPRINT_ID } from '../matrix/sprint.ts';
 
 /** One line, no control or bidi characters, bounded: the only shape GitHub text is shown in. */
 export function oneLineText(s: string, max = 120): string {
@@ -72,7 +74,15 @@ export type Route =
   /** `heading: key=value ...` sets the course; `heading: clear` goes back to lodestar.yaml. */
   | { kind: 'heading'; heading: Heading | null }
   /** `plan OPP-XXXX: <say>`, read by the plan check (decision 0049). */
-  | { kind: 'plan'; opp: string; approve: boolean };
+  | { kind: 'plan'; opp: string; approve: boolean }
+  /** `order OPP-XXXX: Approved` orders the work; any other text withdraws it (decision 0070). */
+  | { kind: 'order'; opp: string; approve: boolean }
+  /** `release <full 40-hex sha>: Approved` approves releasing that commit; any other text is a no (decision 0070). Lower case. */
+  | { kind: 'release'; sha: string; approve: boolean }
+  /** `pi PI-NN: Approved` selects the PI; any other text rejects it (decision 0070). */
+  | { kind: 'pi'; id: string; approve: boolean }
+  /** `sprint SPRINT-NN: Approved` accepts the sprint; any other text is a no (decision 0070). */
+  | { kind: 'sprint'; id: string; approve: boolean };
 
 /** A command-shaped line: what it says, or why it can't be read. */
 export interface CommandLine {
@@ -98,10 +108,22 @@ export const REFUSALS = {
   edited: 'an edited comment never approves or widens',
   shared: 'agents share a listed account, so only a hold or a pause counts',
   notListed: 'only a listed account can steer',
+  oppId: 'not an item id',
+  sha: 'not a full 40-character commit sha',
+  piId: 'not a pi id',
+  sprintId: 'not a sprint id',
 } as const;
 export type Refusal = keyof typeof REFUSALS;
 
-const KEYWORD = /^(post|pickup|heading|plan)\b/i;
+const KEYWORD = /^(post|pickup|heading|plan|order|release|pi|sprint)\b/i;
+
+/** The strict id each decision-line keyword of decision 0070 takes, and its refusal. */
+const NAMED: Record<'order' | 'release' | 'pi' | 'sprint', { id: RegExp; norm: (s: string) => string; refused: Refusal }> = {
+  order: { id: /^OPP-\d{4,}$/, norm: (s) => s.toUpperCase(), refused: 'oppId' },
+  release: { id: /^[0-9a-f]{40}$/, norm: (s) => s.toLowerCase(), refused: 'sha' },
+  pi: { id: PI_ID, norm: (s) => s.toUpperCase(), refused: 'piId' },
+  sprint: { id: SPRINT_ID, norm: (s) => s.toUpperCase(), refused: 'sprintId' },
+};
 
 /** The heading a `heading:` line sets, or the refusal. Any unknown key or value refuses the whole line. */
 export function parseHeadingLine(rest: string): { heading: Heading | null } | { refused: Refusal } {
@@ -165,6 +187,16 @@ export function parseLine(raw: string, index: number): CommandLine | null {
     if (HANDLE.test(post[1]!)) return { index, text, route: { kind: 'post', handle: post[1]!.toLowerCase(), approve } };
     return { index, text, refused: 'postId' };
   }
+  const named = /^(order|release|pi|sprint)\s+(\S+)\s*:(.*)$/i.exec(text);
+  if (named) {
+    const kind = named[1]!.toLowerCase() as keyof typeof NAMED;
+    const rule = NAMED[kind];
+    const id = rule.norm(named[2]!);
+    if (!rule.id.test(id)) return { index, text, refused: rule.refused };
+    const approve = APPROVE.test(oneLineText(named[3]!));
+    const route: Route = kind === 'order' ? { kind, opp: id, approve } : kind === 'release' ? { kind, sha: id, approve } : { kind, id, approve };
+    return { index, text, route };
+  }
   const pickup = /^pickup\s*:\s*(pause|resume)$/i.exec(text);
   if (pickup) return { index, text, route: { kind: 'pickup', pause: pickup[1]!.toLowerCase() === 'pause' } };
   const heading = /^heading\s*:(.*)$/i.exec(text);
@@ -191,6 +223,10 @@ export function widens(r: Route): boolean {
   switch (r.kind) {
     case 'post':
     case 'plan':
+    case 'order':
+    case 'release':
+    case 'pi':
+    case 'sprint':
       return r.approve;
     case 'pickup':
       return !r.pause;
@@ -210,6 +246,14 @@ export function routeName(r: Route): string {
       return r.pause ? 'pickup: pause' : 'pickup: resume';
     case 'heading':
       return r.heading ? 'heading: set' : 'heading: clear';
+    case 'order':
+      return r.approve ? 'order: approved' : 'order: withdrawn';
+    case 'release':
+      return r.approve ? 'release: approved' : 'release: no';
+    case 'pi':
+      return r.approve ? 'pi: selected' : 'pi: rejected';
+    case 'sprint':
+      return r.approve ? 'sprint: accepted' : 'sprint: no';
   }
 }
 
