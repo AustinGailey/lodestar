@@ -29,6 +29,7 @@ acceptance:
 actuals:
   effort: 3
   completed_at: '2026-12-18'
+  pr: https://github.com/AustinGailey/lodestar/pull/83
   notes: "Scoring run over the 22 waiting candidates. 14 scored with `lodestar score`, a reason,
     confidence and evidence per score, after reading each file, the code and decisions it names, its
     thread and the nearest finished items: OPP-0029, 0030, 0078, 0079, 0080, 0081, 0085, 0128, 0129,
