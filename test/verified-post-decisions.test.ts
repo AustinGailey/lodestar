@@ -319,3 +319,29 @@ test('a short handle two posts share: a hold by handle holds both, an approval b
   assert.deepEqual(r.ok && [r.post.state, r.authority.url], ['rejected', urlOf(hold.id)]);
   assert.equal(w.stored(TWIN).state, 'queued', 'the other post is held, not rejected: nobody ran the command for it');
 });
+
+test('a hold in an edited comment: the post stays held, no rejection is recorded and the record is byte for byte as it was; the same hold unedited is recorded', async () => {
+  const w = world();
+  const p = w.queue('held by a comment that was changed later');
+  const hold = line(`post ${p.id}: hold`, p);
+  const edited = { ...hold, updated_at: new Date(Date.parse(hold.created_at) + 60_000).toISOString() };
+  const before = w.raw(p.id);
+  const head = w.busHead();
+  const s = await ok([edited]);
+  assert.equal(s.read!.comments[0]!.edited, true);
+  // The hold itself still stops the post.
+  assert.match(approval(w, s, APPROVER, p.id, { policy: AUTO }), /^held on GitHub/);
+  for (const actor of [APPROVER, BUS_HUMAN]) {
+    assert.deepEqual(reject(w, s, actor, p.id), {
+      ok: false,
+      reason: `${VERIFIED_NOTE}. Rejecting a post on the bus records a hold a listed login gave with a comment line \`post ${p.id}: hold\` on the decisions issue, and the newest line that counts for this post is a hold in an edited comment, which is never recorded: the hold itself still stops the post. Nothing was written`,
+    });
+  }
+  // A comment with no proof it was never changed counts as edited.
+  const { updated_at: _, ...unproven } = hold;
+  assert.equal(reject(w, await ok([unproven]), APPROVER, p.id).ok, false);
+  assert.equal(w.raw(p.id), before);
+  assert.equal(w.busHead(), head, 'nothing was written to the bus');
+  const r = reject(w, await ok([hold]), APPROVER, p.id);
+  assert.deepEqual(r.ok && [r.post.state, r.authority.url], ['rejected', urlOf(hold.id)]);
+});

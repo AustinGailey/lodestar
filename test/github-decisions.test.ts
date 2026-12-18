@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Agent } from '../src/bus/agents.ts';
@@ -11,8 +11,8 @@ import { makeRemote } from './helpers.ts';
 import { resolve, workVerdict, releaseVerdict } from '../src/autonomy/policy.ts';
 import { parseLine, REFUSALS, routeName, widens } from '../src/autonomy/routes.ts';
 import type { Comment, Fetcher, VerifiedConfig } from '../src/autonomy/verified.ts';
-import type { SteerRead, Steering } from '../src/autonomy/steer.ts';
-import { checkoutOf, decidedNotes, decisionNote, fileAnchor, fileDecider, githubFileDecision, githubOrder, githubRejectVerdict, githubReleaseVerdict, githubWorkVerdict, newestSaid, once, PARTIAL_REFUSAL, quickWork, releaseDecision, routeUnavailable, verifiedMaybe, workDecision } from '../src/autonomy/github-decisions.ts';
+import { counted, editRule, type SteerRead, type Steering } from '../src/autonomy/steer.ts';
+import { checkoutOf, decidedNotes, decisionNote, fileAnchor, fileDecider, githubFileDecision, githubOrder, githubRejectVerdict, githubReleaseVerdict, githubWorkVerdict, newestSaid, once, PARTIAL_REFUSAL, quickWork, releaseDecision, routeUnavailable, unedited, verifiedMaybe, workDecision } from '../src/autonomy/github-decisions.ts';
 
 delete process.env.LODESTAR_AGENT;
 delete process.env.LODESTAR_ROLE;
@@ -64,6 +64,14 @@ test('grammar: order, release, pi and sprint lines (decision 0070)', () => {
   assert.equal(r(' order OPP-0042: Approved'), null, 'start of line only');
   assert.equal(r('please order OPP-0042: Approved'), null);
   assert.equal(r('pickup: pause')?.route?.kind, 'pickup', 'pi does not swallow pickup');
+  // A line that starts with another keyword and names an order, release, pi or sprint later is not that route.
+  const later = [
+    ['pickup: pause until order OPP-0042: Approved', 'grammar'],
+    [`heading: clear and release ${SHA}: Approved`, 'headingKey'],
+    ['pickup: pause, pi PI-03: Approved', 'grammar'],
+    ['pickup: resume; sprint SPRINT-01: Approved', 'grammar'],
+  ] as const;
+  for (const [text, refused] of later) assert.deepEqual(r(text), { index: 0, text, refused }, text);
   assert.equal(r(`order OPP-0042: Approved ${'x'.repeat(200)}`)?.refused, 'long');
   assert.deepEqual(r('order OPP-0042‮: Approved')?.route, { kind: 'order', opp: 'OPP-0042', approve: true }, 'bidi stripped before reading');
   assert.equal(r('order OPP-0042: Approvedish')?.route && widens(r('order OPP-0042: Approvedish')!.route!), false);
@@ -194,16 +202,25 @@ const OFF_WHY = "verified mode is off in lodestar.yaml on main as just read (or 
 /** Escape codes, a line break and a right-to-left override, as text from outside could hold them. */
 const ESC = '\u001b[31m';
 const BIDI = '\u202e';
+/** A hidden character the one-line helper leaves in place. */
+const WORD_JOINER = '\u2060';
 const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
 const steerTrap = async (): Promise<Steering> => {
   throw new Error('the decisions issue must not be read here');
 };
 
 test('post reject on the bus: only from an ok read at main, and only when the newest counted line after queuedAt is a hold', () => {
-  const held = steering([comment('octocat', `post ${POST}: hold`, '2026-12-15T09:00:00Z', true)]);
+  const held = steering([comment('octocat', `post ${POST}: hold`, '2026-12-15T09:00:00Z')]);
   const hold = githubRejectVerdict(held, QUEUED, [POST]);
   const url = `https://github.com/acme/app/issues/7#issuecomment-${held.read!.comments[0]!.id}`;
-  assert.deepEqual(hold, { ok: true, said: hold.ok ? hold.said : undefined, reason: `held on GitHub by octocat (${url})` }, 'a hold counts even from an edited comment');
+  assert.deepEqual(hold, { ok: true, said: hold.ok ? hold.said : undefined, reason: `held on GitHub by octocat (${url})` }, 'a hold in a comment that was never edited');
+  // A hold in an edited comment still stops the post (steering counts it), but no rejection is recorded from it.
+  const EDITED = { ok: false, reason: `${HOW}, and the newest line that counts for this post is a hold in an edited comment, which is never recorded: the hold itself still stops the post. Nothing was written` };
+  const at = (h: number) => `2026-12-15T${String(h).padStart(2, '0')}:00:00Z`;
+  assert.deepEqual(githubRejectVerdict(steering([comment('octocat', `post ${POST}: hold`, at(9), true)]), QUEUED, [POST]), EDITED);
+  assert.deepEqual(githubRejectVerdict(steering([comment('octocat', 'unrelated', at(9)), comment('octocat', `post ${POST}: hold`, at(10), true)]), QUEUED, [POST]), EDITED, 'another comment being unedited does not help');
+  assert.deepEqual(githubRejectVerdict(steering([comment('octocat', `post ${POST}: hold`, at(9)), comment('octocat', `post ${POST}: hold`, at(10), true)]), QUEUED, [POST]), EDITED, 'the newest counted line decides, not an older unedited one');
+  assert.equal(githubRejectVerdict(steering([comment('octocat', `post ${POST}: hold`, at(9), true), comment('octocat', `post ${POST}: hold`, at(10))]), QUEUED, [POST]).ok, true, 'a newer hold in an unedited comment is recorded');
   assert.deepEqual(hold.ok && [hold.said.login, hold.said.url], ['octocat', url]);
   const notAHold = { ok: false, reason: `${HOW}, and the newest line that counts for this post is not a hold. Nothing was written` };
   assert.deepEqual(githubRejectVerdict(steering([comment('octocat', `post ${POST}: hold`, '2026-12-15T07:00:00Z')]), QUEUED, [POST]), notAHold, 'before queuedAt');
@@ -505,4 +522,140 @@ test('a PI or sprint anchor: one request for the newest commit on main touching 
   assert.deepEqual(await githubFileDecision(atAnchor, env, 'pi', 'PI-03', path, true), { ok: false, reason: `${HOWTO} no such line counts yet. Nothing was written` });
   const others = steering([comment('octocat', 'pi PI-04: Approved', '2026-12-15T11:00:00Z'), comment('octocat', 'sprint SPRINT-03: Approved', '2026-12-15T11:00:00Z')]);
   assert.equal((await githubFileDecision(others, env, 'pi', 'PI-03', path, true)).ok, false);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Review round one.
+
+test('an edited comment never passes or records anything, on each of the five routes', async () => {
+  const at = '2026-12-15T11:00:00Z';
+  const path = 'matrix/pis/PI-03.yaml';
+  const spath = 'matrix/sprints/SPRINT-01.yaml';
+  const anchor = [{ commit: { committer: { date: '2026-12-15T10:00:00Z' } } }];
+  const env = { token: 't', slug: 'acme/app', fetcher: fixtures({ '/user': { login: 'lodestar-bot' }, [commitsPath(path)]: anchor, [commitsPath(spath)]: anchor }) };
+  const one = (body: string, edited: boolean) => steering([comment('octocat', body, at, edited)]);
+  const none = steering([]);
+
+  // Approvals: steering's own rule drops them before any route reads them (`editRule` and `counted`
+  // in src/autonomy/steer.ts), so an edited approval is the same as no line at all.
+  const approvals = ['order OPP-0042: Approved', `release ${SHA}: Approved`, 'pi PI-03: Approved', 'sprint SPRINT-01: Approved', `post ${POST}: Approved`];
+  for (const body of approvals) {
+    const line = parseLine(body, 0)!.route!;
+    assert.equal(editRule(line, { edited: true }, 'ok'), 'edited', body);
+    assert.equal(editRule(line, { edited: false }, 'ok'), undefined, body);
+    assert.deepEqual(counted(read([comment('octocat', body, at, true)])), [], body);
+    assert.equal(counted(read([comment('octocat', body, at)])).length, 1, body);
+  }
+  // 1. order: the work check.
+  assert.equal(githubWorkVerdict(MANUAL, agent, one('order OPP-0042: Approved', false), 'OPP-0042').ok, true);
+  assert.deepEqual(githubWorkVerdict(MANUAL, agent, one('order OPP-0042: Approved', true), 'OPP-0042'), githubWorkVerdict(MANUAL, agent, none, 'OPP-0042'));
+  assert.equal(githubOrder(one('order OPP-0042: Approved', true), 'OPP-0042'), undefined);
+  // 2. release.
+  const clean = { head: SHA, clean: true };
+  assert.equal(githubReleaseVerdict(MANUAL, agent, one(`release ${SHA}: Approved`, false), clean).ok, true);
+  assert.deepEqual(githubReleaseVerdict(MANUAL, agent, one(`release ${SHA}: Approved`, true), clean), githubReleaseVerdict(MANUAL, agent, none, clean));
+  // 3. pi: a selection and a rejection.
+  const HOWTO = (ask: string) => `${VERIFIED_NOTE}. A listed login decides this with a comment line \`${ask}\` on the decisions issue, written after the file's newest commit on main, and`;
+  const EDITED = 'the newest line that counts is in an edited comment, which is never recorded. Nothing was written';
+  assert.equal((await githubFileDecision(one('pi PI-03: Approved', false), env, 'pi', 'PI-03', path, true)).ok, true);
+  assert.deepEqual(await githubFileDecision(one('pi PI-03: Approved', true), env, 'pi', 'PI-03', path, true), { ok: false, reason: `${HOWTO('pi PI-03: Approved')} no such line counts yet. Nothing was written` });
+  assert.equal((await githubFileDecision(one('pi PI-03: no', false), env, 'pi', 'PI-03', path, false)).ok, true);
+  assert.deepEqual(await githubFileDecision(one('pi PI-03: no', true), env, 'pi', 'PI-03', path, false), { ok: false, reason: `${HOWTO('pi PI-03: no')} ${EDITED}` });
+  const mixed = steering([comment('octocat', 'unrelated', at), comment('octocat', 'pi PI-03: no', '2026-12-15T12:00:00Z', true)]);
+  assert.deepEqual(await githubFileDecision(mixed, env, 'pi', 'PI-03', path, false), { ok: false, reason: `${HOWTO('pi PI-03: no')} ${EDITED}` }, 'another comment being unedited does not help');
+  const older = steering([comment('octocat', 'pi PI-03: no', at), comment('octocat', 'pi PI-03: no thanks', '2026-12-15T12:00:00Z', true)]);
+  assert.deepEqual(await githubFileDecision(older, env, 'pi', 'PI-03', path, false), { ok: false, reason: `${HOWTO('pi PI-03: no')} ${EDITED}` }, 'the newest counted line decides');
+  // An edited no still stops: it is the newest counted line, so the older approval selects nothing.
+  const stopped = steering([comment('octocat', 'pi PI-03: Approved', at), comment('octocat', 'pi PI-03: no', '2026-12-15T12:00:00Z', true)]);
+  assert.match(((await githubFileDecision(stopped, env, 'pi', 'PI-03', path, true)) as { reason: string }).reason, /says the opposite/);
+  // 4. sprint.
+  assert.equal((await githubFileDecision(one('sprint SPRINT-01: Approved', false), env, 'sprint', 'SPRINT-01', spath, true)).ok, true);
+  assert.deepEqual(await githubFileDecision(one('sprint SPRINT-01: Approved', true), env, 'sprint', 'SPRINT-01', spath, true), { ok: false, reason: `${HOWTO('sprint SPRINT-01: Approved')} no such line counts yet. Nothing was written` });
+  assert.deepEqual(await githubFileDecision(one('sprint SPRINT-01: no', true), env, 'sprint', 'SPRINT-01', spath, false), { ok: false, reason: `${HOWTO('sprint SPRINT-01: no')} ${EDITED}` });
+  // 5. post: an edited approval lifts no hold, and an edited hold records no rejection.
+  assert.equal(githubRejectVerdict(steering([comment('octocat', `post ${POST}: hold`, '2026-12-15T09:00:00Z'), comment('octocat', `post ${POST}: Approved`, '2026-12-15T10:00:00Z', true)]), QUEUED, [POST]).ok, true, 'the unedited hold is still the newest counted line');
+  assert.match(githubRejectVerdict(one(`post ${POST}: hold`, true), QUEUED, [POST]).reason, /a hold in an edited comment, which is never recorded: the hold itself still stops the post\. Nothing was written$/);
+
+  // The lookup itself: by the counted line's comment id, in this read; a comment that is not there is not unedited.
+  const s = steering([comment('octocat', 'a', at), comment('octocat', 'b', at, true)]);
+  const [plain, changed] = s.read!.comments.map((c) => c.id) as [number, number];
+  assert.equal(unedited(s, { comment: plain }), true);
+  assert.equal(unedited(s, { comment: changed }), false);
+  assert.equal(unedited(s, { comment: 1 }), false, 'not in the read');
+  assert.equal(unedited(OFF, { comment: plain }), false, 'nothing was read');
+});
+
+test('a PI or sprint decision from an edited comment: who decides is refused and the file is byte for byte as it was', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lodestar-edited-'));
+  const anchor = [{ commit: { committer: { date: '2026-12-15T10:00:00Z' } } }];
+  const env = { token: 't', slug: 'acme/app', fetcher: fixtures({ '/user': { login: 'lodestar-bot' }, [commitsPath('matrix/pis/PI-03.yaml')]: anchor, [commitsPath('matrix/sprints/SPRINT-01.yaml')]: anchor }) };
+  const human = { id: 'austin', human: true, refusal: 'only a human decides this' };
+  const asks = [
+    { kind: 'pi' as const, id: 'PI-03', approve: true, body: 'pi PI-03: Approved', why: 'no such line counts yet' },
+    { kind: 'pi' as const, id: 'PI-03', approve: false, body: 'pi PI-03: no', why: 'the newest line that counts is in an edited comment, which is never recorded' },
+    { kind: 'sprint' as const, id: 'SPRINT-01', approve: true, body: 'sprint SPRINT-01: Approved', why: 'no such line counts yet' },
+  ];
+  for (const { body, why, ...ask } of asks) {
+    const file = join(dir, `${ask.id}.yaml`);
+    writeFileSync(file, `id: ${ask.id}\nstatus: proposed\n`);
+    const before = readFileSync(file);
+    const edited = steering([comment('octocat', body, '2026-12-15T11:00:00Z', true)]);
+    const d = await fileDecider(true, human, ask, async () => edited, env);
+    assert.deepEqual(d, { ok: false, reason: `${VERIFIED_NOTE}. A listed login decides this with a comment line \`${ask.kind} ${ask.id}: ${ask.approve ? 'Approved' : 'no'}\` on the decisions issue, written after the file's newest commit on main, and ${why}. Nothing was written` }, body);
+    assert.ok(readFileSync(file).equals(before), body);
+    // The same line in a comment that was never edited decides.
+    const plain = steering([comment('octocat', body, '2026-12-15T11:00:00Z')]);
+    assert.equal((await fileDecider(true, human, ask, async () => plain, env)).ok, true, body);
+  }
+});
+
+test('the anchor is the first commit GitHub answers with (the newest), whatever else the answer holds', async () => {
+  const path = 'matrix/pis/PI-03.yaml';
+  const commit = (date: string) => ({ commit: { committer: { date } } });
+  const newest = '2026-12-15T10:00:00Z';
+  const oldest = '2026-12-14T10:00:00Z';
+  assert.equal(await fileAnchor(async () => [commit(newest), commit(oldest)], 'acme/app', path), newest);
+  assert.equal(await fileAnchor(async () => [commit(oldest), commit(newest)], 'acme/app', path), oldest, 'the order GitHub gives, not a sort');
+  // A line written between the two commits is before the anchor: it does not count.
+  const env = { token: 't', slug: 'acme/app', fetcher: fixtures({ '/user': { login: 'lodestar-bot' }, [commitsPath(path)]: [commit(newest), commit(oldest)] }) };
+  const between = steering([comment('octocat', 'pi PI-03: Approved', '2026-12-15T09:00:00Z')]);
+  assert.equal((await githubFileDecision(between, env, 'pi', 'PI-03', path, true)).ok, false);
+});
+
+test('a read given with a setup that is not on decides nothing on any route (built by hand: the reader never returns that pair)', async () => {
+  const WAIT = 'automation level manual: a human assigns work here. Wait for an order, or ask the human.';
+  const SHIPS = 'automation level manual: a human ships releases here';
+  const UNKNOWN = 'whether verified mode is on in main is unknown, so no line counts';
+  const at = '2026-12-15T09:00:00Z';
+  const unknown = (body: string): Steering => ({ setup: { state: 'unknown', reason: 'offline' }, read: read([comment('octocat', body, at)]) });
+  assert.deepEqual(githubWorkVerdict(MANUAL, agent, unknown('order OPP-0042: Approved'), 'OPP-0042'), { ok: false, reason: `${WAIT}. ${VERIFIED_NOTE}; a work order is a comment line \`order OPP-0042: Approved\` on the decisions issue, and ${UNKNOWN}` });
+  assert.deepEqual(githubReleaseVerdict(MANUAL, agent, unknown(`release ${SHA}: Approved`), { head: SHA, clean: true }), {
+    ok: false,
+    reason: `${SHIPS}. ${VERIFIED_NOTE}; a listed login approves a release with a comment line \`release <full HEAD sha>: Approved\` on the decisions issue, and ${UNKNOWN}`,
+  });
+  assert.equal(githubRejectVerdict(unknown(`post ${POST}: hold`), QUEUED, [POST]).ok, false);
+  assert.equal((await githubFileDecision(unknown('pi PI-03: Approved'), { token: 't', slug: 'acme/app', fetcher: trap }, 'pi', 'PI-03', 'matrix/pis/PI-03.yaml', true)).ok, false);
+  // With the setup on, the same reads pass: the guard is what refuses.
+  assert.equal(githubWorkVerdict(MANUAL, agent, steering([comment('octocat', 'order OPP-0042: Approved', at)]), 'OPP-0042').ok, true);
+  assert.equal(githubReleaseVerdict(MANUAL, agent, steering([comment('octocat', `release ${SHA}: Approved`, at)]), { head: SHA, clean: true }).ok, true);
+});
+
+test('safe text, round two: the item id a work refusal echoes and the reason GitHub could not be opened', async () => {
+  const WAIT = 'automation level manual: a human assigns work here. Wait for an order, or ask the human.';
+  // `--opp` is shown in the line to write only when it is a plain item id.
+  for (const typed of [`OPP-0042\`; rm -rf x ${ESC}${BIDI}`, 'opp-0042', 'OPP-042', 'XOPP-0042', 'OPP-0042 ', '']) {
+    for (const s of [steering([]), steering([], 'missing')]) {
+      const v = githubWorkVerdict(MANUAL, agent, s, typed);
+      assert.equal(v.ok, false);
+      assert.match(v.reason, /a comment line `order OPP-XXXX: Approved` on /, JSON.stringify(typed));
+      assert.doesNotMatch(v.reason, HIDDEN);
+      assert.doesNotMatch(v.reason, /rm -rf/);
+    }
+  }
+  assert.deepEqual(githubWorkVerdict(MANUAL, agent, steering([]), 'OPP-12345'), { ok: false, reason: `${WAIT}. ${VERIFIED_NOTE}; a listed login orders it with a comment line \`order OPP-12345: Approved\` on issue #7` }, 'five digits is an item id an order line takes');
+  // The reason GitHub could not be opened for the anchor may quote GitHub: hidden characters are shown as tokens.
+  const s = steering([comment('octocat', 'pi PI-03: Approved', '2026-12-15T11:00:00Z')]);
+  const failing = { token: 't', slug: 'acme/app', fetcher: () => async () => Promise.reject(new Error(`denied${WORD_JOINER}here`)) };
+  const d = await githubFileDecision(s, failing, 'pi', 'PI-03', 'matrix/pis/PI-03.yaml', true);
+  assert.deepEqual(d, { ok: false, reason: `${VERIFIED_NOTE}. A listed login decides this with a comment line \`pi PI-03: Approved\` on the decisions issue, written after the file's newest commit on main, and GitHub can't be read: GitHub could not be read (denied<U+2060>here), so evidence of a human decision counts as missing. Nothing was written` });
 });

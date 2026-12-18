@@ -559,7 +559,7 @@ async function describeVerified(repo: string): Promise<string | null> {
  * Verified mode on: `autonomy:` and `humans:` come from one fetched origin/main commit, and count
  * only when that lodestar.yaml's provenance is proven; otherwise the check waits, saying why.
  */
-type Gated = { wait: string } | { wait?: undefined; verified: ReturnType<typeof verifiedConfig>; policy: Policy; humans: Set<string>; provenance?: string };
+type Gated = { wait: string; verified?: undefined } | { wait?: undefined; verified: ReturnType<typeof verifiedConfig>; policy: Policy; humans: Set<string>; provenance?: string };
 async function gatedPolicy(repo: string, bus: BusView | null | (() => BusView | null), atMain = false): Promise<Gated> {
   const viewOf = () => (typeof bus === 'function' ? bus() : bus);
   const off = (verified: ReturnType<typeof verifiedConfig>): Gated => {
@@ -1688,7 +1688,7 @@ async function main(argv: string[]) {
       const humans = gated.wait === undefined ? gated.humans : decidingHumans(repo, view);
       const policy = gated.wait === undefined ? gated.policy : currentPolicy(repo, view, humans);
       // In verified mode a bus identity with the human role is judged as an agent here (decision 0049).
-      const verified = gated.wait === undefined ? gated.verified : undefined;
+      const verified = gated.verified;
       const decider = deciderOf(repo, agent, verified);
       // Verified mode is main's (decision 0071), never this checkout's: there only a GitHub `order` line orders work
       // (decision 0070). With `--for-human` the work verdict is not used, so the decisions issue is not read for it.

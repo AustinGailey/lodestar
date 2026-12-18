@@ -94,4 +94,8 @@ actuals:
     answers, so spawned tests cover the refusing side and the functions cover
     the rest (OPP-0174 would add the fixture seam). Left for others: OPP-0149
     (legal gate, spend cap, Observatory text), OPP-0173 (a structured authority
-    field), OPP-0150 (config from main at more sites). Decision 0070."
+    field), OPP-0150 (config from main at more sites). Decision 0070. Review
+    round one: a line in an edited comment is never recorded (a post's
+    rejection, a PI or sprint decision), three lines gained the test that
+    catches them, and the claim site lost its one choice; what the review left
+    open is OPP-0175."

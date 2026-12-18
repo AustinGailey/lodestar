@@ -67,6 +67,25 @@ hold; the reviewer refused that part of the second plan and it is not built. `se
 and unchanged. The second plan did not spell out PI rejection under a shared read (a `pi PI-NN: no`
 line is not an approval, so the edit rule lets it count); it is refused by the same reasoning.
 
+### A line in an edited comment is never recorded
+A comment keeps its author's login when it is edited, and anyone with write access can edit one
+(decision 0049), so a line in an edited comment cannot be attributed to the listed login. Decision
+0049 still lets such a line stop (a hold, a no, a pause), because a stop can only stop more. A
+record lasts and names the login. So a post's rejection, a PI selection or rejection and a sprint
+acceptance are recorded only when the newest counted line comes from a comment that was never
+edited (`unedited` in `src/autonomy/github-decisions.ts` looks the comment up in the read by the
+counted line's comment id). Otherwise the command refuses in fixed words and writes nothing; for a
+post, the hold itself still stops it. An approving line in an edited comment is not counted at all
+(`editRule` and `counted` in `src/autonomy/steer.ts`), so an edited `order`, `release`, `pi` or
+`sprint` approval passes nothing on any route; a test pins that for each of the five routes. The
+first review of this change found that a hold or a `pi PI-NN: no` in an edited comment was
+recorded; it no longer is.
+
+### A handle two posts share
+A hold written by a short handle that two queued posts share holds both (decision 0067), and
+`posts reject` can then record a rejection for each of them, one command per post. A hold is
+lifted by a newer approval; a rejection is not. A login that means one post writes the full id.
+
 ### Actor and authority
 The agent that runs `posts reject` is the actor: the record's `decidedBy` is its id. The listed
 login is the authority. `posts reject` prints both, each on its side of one line (`recorded by

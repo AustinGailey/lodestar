@@ -405,13 +405,16 @@ While it is on:
   |---|---|---|
   | `order OPP-XXXX: Approved` (other text withdraws) | the `work` check for that item (`autonomy check work`, `claim`); bus orders never count in verified mode | newest line for the item (no other anchor, as with a bus order) |
   | `release <full 40-hex sha>: Approved` | the `release` check | the sha is this checkout's `HEAD` and the working tree is clean; anything unreadable waits |
-  | `pi PI-NN: Approved` (other text rejects) | `lodestar pi select` / `pi reject`, recorded as `by: github:<login>` | written after the newest commit on main touching the PI file; a failed read decides nothing |
-  | `sprint SPRINT-NN: Approved` | `lodestar sprint accept`, recorded as `by: github:<login>` | the same anchor, on the sprint file |
-  | `post <id or handle>: hold` | lets any agent record that rejection with `lodestar posts reject` | the newest counted line for the post, after it was queued, is a hold, and it was read with an account agents do not share (an `ok` read) |
+  | `pi PI-NN: Approved` (other text rejects) | `lodestar pi select` / `pi reject`, recorded as `by: github:<login>` | written after the newest commit on main touching the PI file, in a comment that was never edited; a failed read decides nothing |
+  | `sprint SPRINT-NN: Approved` | `lodestar sprint accept`, recorded as `by: github:<login>` | the same anchor, on the sprint file, in a comment that was never edited |
+  | `post <id or handle>: hold` | lets any agent record that rejection with `lodestar posts reject` | the newest counted line for the post, after it was queued, is a hold in a comment that was never edited, and it was read with an account agents do not share (an `ok` read) |
 
   A hold stops a post from a shared read too, but nothing is written to a file or a record from
   one: while agents use a listed login's account nobody can tell who wrote a line, so a post's
-  rejection, a PI decision and a sprint acceptance are recorded only from an `ok` read. A
+  rejection, a PI decision and a sprint acceptance are recorded only from an `ok` read. A line in
+  an edited comment is never recorded either: an edited approval is not counted on any of the five
+  routes, and a hold or a `no` in an edited comment still stops but makes no record (the command
+  refuses and writes nothing; the hold itself still stops the post). A
   rejection keeps the agent that ran the command as `decidedBy`; `posts reject` prints who recorded
   it and which listed login decided it. `pi select`, `pi reject`, `sprint accept` and
   `posts reject` take this path when verified mode is on in this checkout or in main as last

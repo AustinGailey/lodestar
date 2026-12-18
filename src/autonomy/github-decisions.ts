@@ -15,6 +15,8 @@
  * nothing that widens. What is written to a file or a record (a PI or sprint decision, a post's
  * rejection) is recorded only from a read with an account agents don't share (`ok`): while agents
  * share a listed account nobody can tell who wrote a line, and a record outlives verified mode.
+ * For the same reason a line in an edited comment is never recorded: an approval in one is not
+ * counted at all (`editRule`), and a hold or a no in one, which still stops, makes no record.
  *
  * The CLI keeps one call per site: which verdict, who decided, the note and every refusal are
  * chosen here, by functions that take the verified setting, the steering and the fetcher.
@@ -76,6 +78,19 @@ export function routeUnavailable(s: Steering): string | undefined {
 /** Why nothing is recorded from a read that is not `ok`, in fixed words. */
 const NOT_OK = "agents share a listed account (or verified mode on main is unknown), so nobody can tell who wrote a line and nothing is recorded from it";
 
+/** Why no line counts when a read is given with a setup that is not `on` (`readSteering` never returns that pair). */
+const UNKNOWN_SETUP = 'whether verified mode is on in main is unknown, so no line counts';
+
+/**
+ * Is this counted line in a comment that was never edited? The comment is looked up in the read by
+ * the line's comment id; one that is not there is not unedited. A comment keeps its author's login
+ * when it is edited, so a line in an edited comment can't be attributed: it may still stop (a hold,
+ * a no), but nothing is recorded from it.
+ */
+export function unedited(s: Steering, said: Pick<Said, 'comment'>): boolean {
+  return s.read?.comments.some((c) => c.id === said.comment && !c.edited) ?? false;
+}
+
 const where = (s: Steering) => (s.read?.issue ? `issue #${s.read.issue}` : 'the decisions issue');
 
 // ---------------------------------------------------------------------------------------------
@@ -90,13 +105,18 @@ export function githubOrder(s: Steering, opp: string): Said | undefined {
   return said && widens(said.route) ? said : undefined;
 }
 
+/** An item id as an `order` line takes it (`parseLine`). */
+const ORDER_ID = /^OPP-\d{4,}$/;
+
 /** The work check in verified mode. */
 export function githubWorkVerdict(policy: Policy, agent: Agent, s: Steering, opp: string | undefined): Verdict {
   const base = workVerdict(policy, agent, { opp, messages: [], humans: new Set() });
   if (base.ok) return base;
-  const line = `\`order ${opp ?? 'OPP-XXXX'}: Approved\``;
+  // `opp` is the caller's own argument: the line to write shows it only when it is a plain item id.
+  const line = `\`order ${opp !== undefined && ORDER_ID.test(opp) ? opp : 'OPP-XXXX'}: Approved\``;
   const why = routeUnavailable(s);
   if (why) return { ok: false, reason: `${base.reason}. ${VERIFIED_NOTE}; a work order is a comment line ${line} on the decisions issue, which can't be read now: ${why}` };
+  if (s.setup.state !== 'on') return { ok: false, reason: `${base.reason}. ${VERIFIED_NOTE}; a work order is a comment line ${line} on the decisions issue, and ${UNKNOWN_SETUP}` };
   if (!opp) return { ok: false, reason: `${base.reason}. ${VERIFIED_NOTE}; a listed login orders an item with a comment line ${line} on ${where(s)}` };
   const said = githubOrder(s, opp);
   if (said) return { ok: true, reason: `ordered on GitHub by ${byWhom(said)}` };
@@ -162,6 +182,7 @@ export function githubReleaseVerdict(policy: Policy, agent: Agent, s: Steering, 
   const wait = (why: string) => ({ ok: false, reason: `${base.reason}. ${VERIFIED_NOTE}; a listed login approves a release with a comment line \`release <full HEAD sha>: Approved\` on the decisions issue, and ${why}` });
   const why = routeUnavailable(s);
   if (why) return wait(`it can't be read now: ${why}`);
+  if (s.setup.state !== 'on') return wait(UNKNOWN_SETUP);
   if (!checkout.head) return wait("this checkout's HEAD could not be read");
   if (checkout.clean !== true) return wait('the working tree has uncommitted changes (or could not be read), which no approval covers');
   const said = newestSaid(s, (r) => r.kind === 'release' && r.sha === checkout.head);
@@ -194,7 +215,8 @@ export type FileDecision = { ok: true; by: string; url: string; login: string } 
 /**
  * A PI or sprint decision from GitHub: the newest counted `pi`/`sprint` line for `id`, written
  * after the file's newest commit on main, must say what `approve` asks for (select / accept: an
- * approval; reject: any other text). Every failed read decides nothing.
+ * approval; reject: any other text), in a comment that was never edited. Every failed read decides
+ * nothing.
  */
 export async function githubFileDecision(s: Steering, env: SteerEnv, kind: 'pi' | 'sprint', id: string, path: string, approve: boolean): Promise<FileDecision> {
   const ask = `\`${kind} ${id}: ${approve ? 'Approved' : 'no'}\``;
@@ -203,7 +225,7 @@ export async function githubFileDecision(s: Steering, env: SteerEnv, kind: 'pi' 
   if (why) return refuse(`it can't be read now: ${why}`);
   if (s.setup.state !== 'on' || s.read?.state !== 'ok') return refuse(NOT_OK);
   const access = await openEvidence(s.setup.cfg, env);
-  if (access.state === 'missing') return refuse(`GitHub can't be read: ${access.reason}`);
+  if (access.state === 'missing') return refuse(`GitHub can't be read: ${visible(access.reason)}`);
   let anchor: string;
   try {
     anchor = await fileAnchor(access.fetch, access.slug, path.replace(/\\/g, '/'));
@@ -213,6 +235,7 @@ export async function githubFileDecision(s: Steering, env: SteerEnv, kind: 'pi' 
   const said = newestSaid(s, (r) => r.kind === kind && r.id === id, anchor);
   if (!said) return refuse('no such line counts yet');
   if (widens(said.route) !== approve) return refuse(`the newest line that counts says the opposite (${fieldText(said.url, 200)})`);
+  if (!unedited(s, said)) return refuse('the newest line that counts is in an edited comment, which is never recorded');
   return { ok: true, by: `github:${said.login}`, url: said.url, login: said.login };
 }
 
@@ -254,9 +277,11 @@ export function decisionNote(from: string | undefined, typed: string | undefined
 /**
  * In verified mode an agent may record a post's rejection on the bus only when main's setup is on,
  * the decisions issue was read with an account agents don't share (`ok`), and the newest counted
- * line about that post, written after it was queued, is a hold: the bus act then records a no a
- * listed login already gave, so it can only narrow. With a shared read the line may be an agent's,
- * and a rejection, unlike a hold, does not end when verified mode is turned off: it is refused.
+ * line about that post, written after it was queued, is a hold in a comment that was never edited:
+ * the bus act then records a no a listed login already gave, so it can only narrow. A hold in an
+ * edited comment still stops the post, but no rejection is recorded from it. With a shared read the
+ * line may be an agent's, and a rejection, unlike a hold, does not end when verified mode is turned
+ * off: it is refused.
  * The post id comes from a bus record, so the comment line shows it only when it is a plain post
  * id (`commentId`, decisions 0072 and 0074).
  */
@@ -266,8 +291,9 @@ export function githubRejectVerdict(s: Steering, post: Pick<QueuedPost, 'id' | '
   if (why) return { ok: false, reason: `${how}, which can't be read now: ${why}. Nothing was written` };
   if (s.setup.state !== 'on' || s.read?.state !== 'ok') return { ok: false, reason: `${how}, and ${NOT_OK}: the hold itself still stops the post. Nothing was written` };
   const said = postSay(s, post, ids);
-  if (said && !widens(said.route)) return { ok: true, said, reason: `held on GitHub by ${byWhom(said)}` };
-  return { ok: false, reason: `${how}, and the newest line that counts for this post is not a hold. Nothing was written` };
+  if (!said || widens(said.route)) return { ok: false, reason: `${how}, and the newest line that counts for this post is not a hold. Nothing was written` };
+  if (!unedited(s, said)) return { ok: false, reason: `${how}, and the newest line that counts for this post is a hold in an edited comment, which is never recorded: the hold itself still stops the post. Nothing was written` };
+  return { ok: true, said, reason: `held on GitHub by ${byWhom(said)}` };
 }
 
 /** Who decided a rejection an agent recorded: the listed login and its comment, as read in this run. */
