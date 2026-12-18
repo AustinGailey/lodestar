@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0168",
+  "agent": "builder-0161",
+  "title": "Review gate: clean the commit status description sent to GitHub, and never split a surrogate pair",
+  "at": "2026-12-18T12:19:09.971Z"
+}
