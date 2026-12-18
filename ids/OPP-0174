@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0174",
+  "agent": "builder-0119",
+  "title": "Spawned CLI tests can answer GitHub reads from fixtures in verified mode",
+  "at": "2026-12-18T17:35:18.768Z"
+}
