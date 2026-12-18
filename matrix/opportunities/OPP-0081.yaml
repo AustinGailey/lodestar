@@ -2,7 +2,7 @@ id: OPP-0081
 title: Vault key rotation and an OS keychain key provider
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: The vault takes its key from one environment variable. Add re-sealing
   under a new key (the key_id column is already stored and bound) and an OS
   keychain implementation of the KeyProvider hook, so the key need not sit in
@@ -12,3 +12,36 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 4
+  time_criticality: 1
+  risk_reduction: 4
+  feasibility: 5
+  effort: 8
+  toil_hours_per_week: 0
+rationale:
+  value: "The vault's key sits in one environment variable that every process and
+    module adapter in that environment can read, and there is no way to change a
+    key without putting every secret in again; this adds both. It pays only once
+    real connectors run with a vault. Confidence medium. Evidence:
+    docs/vault.md, src/vault/crypto.ts, src/vault/vault.ts."
+  time_criticality: "docs/vault.md lists it as left for later with hosted secret
+    managers; nothing waits on it and no key has had to be rotated. Confidence
+    high. Evidence: docs/vault.md, OPP-0016."
+  risk_reduction: "docs/vault.md names the key in the process environment as
+    something the vault does not protect; a keychain provider narrows who can
+    read it, and re-sealing limits the damage of a leaked key. A compromised
+    host process still sees the key in memory. Confidence medium. Evidence:
+    docs/vault.md, src/vault/crypto.ts."
+  feasibility: "Re-sealing is plain: key_id is stored and bound into the
+    associated data, and KeyProvider is the hook. The keychain half differs per
+    operating system, needs a system tool or a native module (the project ships
+    no native dependency), and cannot run in a headless test, so it is tested
+    against a stub only; the plan should say which systems are in scope.
+    Confidence medium. Evidence: src/vault/crypto.ts, src/vault/vault.ts,
+    package.json."
+  effort: "Two features in one item: a re-seal command that is atomic and audited,
+    and a keychain provider with its failure modes, docs and threat model
+    update; OPP-0016 built the whole vault in 8, and this is the size of its
+    harder half. Confidence medium. Evidence: OPP-0016, src/vault/vault.ts,
+    src/vault/cli.ts."

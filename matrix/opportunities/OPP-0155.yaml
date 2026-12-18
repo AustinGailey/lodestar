@@ -1,0 +1,45 @@
+id: OPP-0155
+title: Score the waiting candidates (scoring run)
+type: skill
+pillar: risks-opportunities
+status: done
+summary: "One-off ask, registered with `lodestar quick`: Score the waiting
+  candidates (scoring run)"
+source:
+  - quick:buddy-5c02
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - Score the waiting candidates (scoring run)
+actuals:
+  effort: 3
+  completed_at: '2026-12-18'
+  notes: "Scoring run over the 22 waiting candidates. 14 scored with `lodestar score`, a reason,
+    confidence and evidence per score, after reading each file, the code and decisions it names, its
+    thread and the nearest finished items: OPP-0029, 0030, 0078, 0079, 0080, 0081, 0085, 0128, 0129,
+    0142, 0143, 0144, 0146, 0150. Velocity calibration for build items is x1.01, so every effort is
+    the raw guess. OPP-0029 and OPP-0030 use the answers on their threads, which a builder recorded
+    for the human; their feasibility says so. OPP-0128 is scored for what is left after PR 82
+    (OPP-0138, decision 0072): the status table, the audit of other printing commands and the send
+    error. Two stay candidates with a question to the human: OPP-0098 (value: does anyone run a
+    self-hosted instance) and OPP-0145 (feasibility: may an agent run the live test, and where).
+    OPP-0099 was not scored: main already does it (the confluence source reads its three values
+    through credential() with the grant confluence:read, tested in test/vault.test.ts, PR 12), so
+    it should be recorded as done instead. The five human-led items (OPP-0075, 0092, 0095, 0097,
+    0147) are a human's to score. Acceptance lists were left as they are: scoring never edits
+    acceptance. Ran over the placeholder 1: twenty-two items to dig into is a 3."

@@ -2,17 +2,52 @@ id: OPP-0078
 title: Observatory and report show the issued-reviewer gate, not the any verdict
 type: build
 pillar: governance
-status: candidate
-summary: "Under `review.reviewers: issued` (decision 0067) the Observatory's gate list and
-  `lodestar report` still compute the review gate with plain `evaluate`, so they can show a PR as
-  approved that `lodestar review status` holds as pending. The dashboard's Merge command already
-  uses the real gate and refuses, so nothing merges wrongly, but the display misleads. Have both
-  read the gate through `gateFor` and show the reviewer mode."
+status: scored
+summary: "Under `review.reviewers: issued` (decision 0067) the Observatory's
+  gate list and `lodestar report` still compute the review gate with plain
+  `evaluate`, so they can show a PR as approved that `lodestar review status`
+  holds as pending. The dashboard's Merge command already uses the real gate and
+  refuses, so nothing merges wrongly, but the display misleads. Have both read
+  the gate through `gateFor` and show the reviewer mode."
 source:
   - OPP-0045
 depends_on: []
 agent_mode: agent+review
 acceptance:
-  - Under `issued` the Observatory gate list and the report show the same verdict as
-    `lodestar review status` for every open PR
-  - The reviewer mode and any "no reviewer can be issued" notice appear in the dashboard's Needs you
+  - Under `issued` the Observatory gate list and the report show the same
+    verdict as `lodestar review status` for every open PR
+  - The reviewer mode and any "no reviewer can be issued" notice appear in the
+    dashboard's Needs you
+scores:
+  value: 3
+  time_criticality: 1
+  risk_reduction: 3
+  feasibility: 7
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "Under review.reviewers issued the Observatory gate list and the report
+    can show a PR as approved that review status holds as pending; a person
+    reading the page is told the wrong thing, but only on a repo that turned
+    issued on. Confidence high. Evidence: src/warroom/model.ts,
+    src/report/report.ts, src/review/issue.ts,
+    docs/decisions/0067-issued-reviewers.md."
+  time_criticality: "This repo runs reviewers any (lodestar.yaml has no review
+    key), so nothing shown here is wrong today; it matters the day a repo sets
+    issued. Confidence high. Evidence: lodestar.yaml, docs/dispatch.md."
+  risk_reduction: "Display only: the dashboard's Merge command already goes
+    through judgeFor and refuses, so nothing merges wrongly; the risk is a human
+    trusting an approved mark. Confidence high. Evidence:
+    src/warroom/commands.ts, src/review/issue.ts."
+  feasibility: "Both places still call plain evaluate (model.ts review entries,
+    report.ts open PRs) and gateFor exists to replace it; they need the review
+    settings, the humans and the dispatch limit passed in, and the Needs-you
+    notice can reuse describeReviewers. Not higher: both are built from a pure
+    input and the Observatory files are in active use by other work. Confidence
+    medium. Evidence: src/warroom/model.ts, src/report/report.ts,
+    src/review/issue.ts, OPP-0094."
+  effort: "Two call sites, their inputs, a reviewer-mode line and notice in Needs
+    you, and tests for both under issued; OPP-0094 did the same two sites for
+    unreadable reviews in 2 points and OPP-0107 in 3, and this adds the notice.
+    Confidence medium. Evidence: OPP-0094, OPP-0107,
+    test/issued-reviewers.test.ts."

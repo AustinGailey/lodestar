@@ -2,12 +2,51 @@ id: OPP-0029
 title: "Architecture: merge the SRE product and FDE Toolkit plans"
 type: build
 pillar: governance
-status: candidate
-summary: "The human, in chat 2026-10-03, asked whether the repo builds the SRE product, the FDE
-  Toolkit or a merge of the two: \"merge the two.\" Scope and output format are for the agent
-  to propose and the human to approve before writing."
+status: scored
+summary: "The human, in chat 2026-10-03, asked whether the repo builds the SRE
+  product, the FDE Toolkit or a merge of the two: \"merge the two.\" Scope and
+  output format are for the agent to propose and the human to approve before
+  writing."
 source:
   - chat:2026-10-03
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 5
+  time_criticality: 3
+  risk_reduction: 3
+  feasibility: 7
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "First link of the chain OPP-0029, OPP-0030, OPP-0019 that the cloud
+    discovery connector (OPP-0020) waits on, and the one place the merged
+    architecture would be written down; decision 0005 already carries the six
+    answers the merge raised, so the document adds the whole picture, not new
+    choices. Confidence medium. Evidence:
+    docs/decisions/0005-runner-access-tenancy-automation-engine.md,
+    docs/decisions/0004-vcs-connector-oracle-and-infrastructure.md, OPP-0030,
+    OPP-0020."
+  time_criticality: "The human said infrastructure is some way off, and no ready
+    item waits on this except OPP-0030; it has been open since October with
+    nothing breaking. Confidence medium. Evidence:
+    docs/decisions/0004-vcs-connector-oracle-and-infrastructure.md, OPP-0030."
+  risk_reduction: "Without one architecture document later build items rest on two
+    plans that are not in this repo and on six separate answers; a written merge
+    lowers the chance of building against the wrong plan, but changes no check.
+    Confidence medium. Evidence:
+    docs/decisions/0005-runner-access-tenancy-automation-engine.md,
+    docs/vision.md."
+  feasibility: "The earlier question is answered on the bus: the two source plans
+    stay out of this public repo, the merge is drawn from docs/vision.md and
+    decisions 0004 and 0005, and the output is docs/architecture.md plus
+    decision records. Not higher: the answer was relayed by a builder for the
+    human, and the document can only go as deep as those sources. Confidence
+    medium. Evidence: bus:20261216T034421849Z-builder-a749-d088, docs/vision.md,
+    docs/decisions/0005-runner-access-tenancy-automation-engine.md."
+  effort: "One architecture document from about 170 lines of sources, decision
+    records for any choice it makes, and a plan review; OPP-0031 recorded six
+    ready answers in 1 point, and this has to compose them. Confidence medium.
+    Evidence: bus:20261216T034424769Z-builder-a749-de01, OPP-0031,
+    docs/vision.md."

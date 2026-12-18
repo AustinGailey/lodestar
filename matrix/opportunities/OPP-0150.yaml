@@ -3,7 +3,7 @@ title: "Verified mode: proven main policy in the dispatch planner, posts
   approve/publish and Observatory settings"
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: "The rest of OPP-0120, staged out by its plan approval (decision 0071).
   OPP-0120 reads the automation policy from lodestar.yaml on main, counted only
   when its provenance is proven, in every `lodestar autonomy check`, in the work
@@ -18,9 +18,44 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance:
-  - "With verified mode on, the dispatch planner plans nothing and logs why
-    when lodestar.yaml on main is not proven; posts approve and publish, the
-    score command, heading show and the Observatory settings view use the policy
-    from main, and wait or say so when it is not proven"
+  - "With verified mode on, the dispatch planner plans nothing and logs why when
+    lodestar.yaml on main is not proven; posts approve and publish, the score
+    command, heading show and the Observatory settings view use the policy from
+    main, and wait or say so when it is not proven"
   - "Verified mode off: unchanged, with no fetch and no GitHub call (a test)"
   - "Tests use fixtures only"
+scores:
+  value: 5
+  time_criticality: 2
+  risk_reduction: 6
+  feasibility: 6
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "Decision 0071 proves the policy from main only in autonomy check, next,
+    claim and quick; the dispatch planner, posts approve and publish, the score
+    command, heading show and the Observatory settings still read currentPolicy
+    from the checkout, so with verified mode on a branch's lodestar.yaml can
+    still raise the level for those. Confidence high. Evidence:
+    docs/decisions/0071-verified-policy-from-main-with-provenance.md,
+    src/dispatch/dispatch.ts, src/warroom/settings.ts, src/cli.ts."
+  time_criticality: "The staged rest of OPP-0120 with no date; it matters only
+    with verified mode on, and its sites are in dispatch and the Observatory,
+    which other open work is changing. Confidence medium. Evidence: OPP-0120,
+    docs/decisions/0071-verified-policy-from-main-with-provenance.md."
+  risk_reduction: "The planner launching work and posts approve are the two places
+    where an unproven policy acts rather than reports: a checkout that says
+    publish auto lets an agent approve a post that main holds for a human. One
+    below OPP-0120, which closed the checks themselves. Confidence medium.
+    Evidence: src/dispatch/dispatch.ts, src/cli.ts, OPP-0120."
+  feasibility: "gatedPolicy in src/cli.ts is the async preflight to reuse and
+    provenance.ts holds the proof. The planner and the settings view read the
+    policy synchronously inside a context object, so the preflight has to move
+    ahead of them, and verified mode off must stay free of any fetch. Confidence
+    medium. Evidence: src/cli.ts, src/autonomy/provenance.ts,
+    src/dispatch/dispatch.ts, src/warroom/settings.ts, test/provenance.test.ts."
+  effort: "Six sites in three files (the CLI, the dispatch planner, the
+    Observatory settings), a wait reason for each, the planner's log line, and
+    fixture tests for proven, unproven and verified off per site; OPP-0120 was 8
+    with the proof itself, and this is the wiring without it. Confidence medium.
+    Evidence: OPP-0120, test/provenance.test.ts, test/dispatch.test.ts."
