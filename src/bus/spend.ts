@@ -23,6 +23,7 @@ import { z } from 'zod';
 import { BusConflict, transact, type BusView } from './bus.ts';
 import { identityOf, requireHuman, RoleUnknown, type Agent } from './agents.ts';
 import { stampOf } from './events.ts';
+import { issueList, yamlErrorText } from '../untrusted.ts';
 
 export const UNITS = ['usd', 'tokens'] as const;
 export type Unit = (typeof UNITS)[number];
@@ -143,11 +144,17 @@ export function weekStart(now: number): number {
 export function fileCap(repo: string): Cap | null {
   const file = join(repo, CONFIG_FILE);
   if (!existsSync(file)) return null;
-  const doc = YAML.parse(readFileSync(file, 'utf8')) as Record<string, unknown> | null;
+  let doc: Record<string, unknown> | null;
+  try {
+    doc = YAML.parse(readFileSync(file, 'utf8')) as Record<string, unknown> | null;
+  } catch (e) {
+    // The parser's own message runs over several lines and quotes the file.
+    throw new Error(`${CONFIG_FILE}: invalid YAML: ${yamlErrorText(e)}`);
+  }
   // A key that is present must parse: `spend:` left empty is a mistake, not "no cap".
   if (!doc || typeof doc !== 'object' || !('spend' in doc)) return null;
   const parsed = Cap.safeParse(doc.spend);
-  if (!parsed.success) throw new Error(`${CONFIG_FILE}: spend is invalid: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}`);
+  if (!parsed.success) throw new Error(`${CONFIG_FILE}: spend is invalid: ${issueList(parsed.error.issues)}`);
   return parsed.data;
 }
 

@@ -97,6 +97,13 @@ export function issueText(issue: core.$ZodIssue): string {
 export const issueLine = (where: string, issue: core.$ZodIssue): string => `${where}: ${pathText(issue.path)}: ${issueText(issue)}`;
 
 /**
+ * Several schema issues on one line, `path: message; path: message`, for a message that puts them
+ * after its own prefix (`the selected item would be invalid: ...`). Each path and message is
+ * rendered as in `issueLine`, and the whole goes through `safeLine`, so it stays one bounded line.
+ */
+export const issueList = (issues: readonly core.$ZodIssue[]): string => safeLine(issues.map((i) => `${pathText(i.path)}: ${issueText(i)}`).join('; '));
+
+/**
  * A whole error line, as the last guard before it is printed: hidden characters written as
  * escapes (a line break as `\n`, so one error stays one line) and the line cut at `max`. Plain
  * text, the usual case, passes unchanged.

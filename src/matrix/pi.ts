@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { EFFORT_POINTS, OPP_ID, Opportunity, PILLARS, day } from './schema.ts';
 import { FEASIBILITY_FLOOR, rank, toilFactor } from './score.ts';
 import { DEFAULT_WEEKS, MIN_SAMPLES, buildVelocity, calibrate } from './velocity.ts';
-import { issueLine, nameText, yamlErrorText } from '../untrusted.ts';
+import { issueLine, issueList, nameText, yamlErrorText } from '../untrusted.ts';
 
 export const PI_DIR = join('matrix', 'pis');
 /** `PI-01` to `PI-99`, then `PI-100` on: one spelling per number, so a number is never taken twice. */
@@ -436,7 +436,7 @@ function recordDecision(piText: string, status: 'selected' | 'rejected', decisio
   while (lines.length && lines[lines.length - 1] === '') lines.pop();
   const out = [...lines, ...block, ''].join(eol);
   const parsed = Pi.safeParse(YAML.parse(out));
-  if (!parsed.success) throw new Error(`the decided PI would be invalid: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}`);
+  if (!parsed.success) throw new Error(`the decided PI would be invalid: ${issueList(parsed.error.issues)}`);
   return out;
 }
 
@@ -454,7 +454,7 @@ export function selectItemText(text: string): string {
   lines[hits[0]!] = `status: selected${m[1]}`;
   const out = lines.join(eol);
   const parsed = Opportunity.safeParse(YAML.parse(out));
-  if (!parsed.success) throw new Error(`the selected item would be invalid: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}`);
+  if (!parsed.success) throw new Error(`the selected item would be invalid: ${issueList(parsed.error.issues)}`);
   if (parsed.data.status !== 'selected') throw new Error('the item file did not end up selected');
   return out;
 }

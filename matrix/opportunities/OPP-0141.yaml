@@ -2,7 +2,7 @@ id: OPP-0141
 title: Planner and config-reader errors print file text on one safe line
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: "Loader errors from item, sprint and PI files now print through
   safeLine in every command (OPP-0113, OPP-0125). Other error lists still join
   raw text: the 'would be invalid' planner checks (sprint.ts:150, pi.ts:438 and
@@ -16,7 +16,16 @@ source:
   - OPP-0113
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "The 'would be invalid' planner checks (sprint accept, PI decision, item
+    selection, score) name each issue as `path: message` on one safe line."
+  - "The heading, autonomy, spend, channels and runtime-manifest readers print
+    a hostile unknown key quoted, escaped and bounded, with a test per reader."
+  - "A YAML error from the milestones, rationale-legacy, channels, heading,
+    autonomy, spend and score-proposal readers is one safe line."
+  - "due --check, pi select and the score proposal check print file or flag
+    text through the last guard."
+  - Each changed source line fails a test when it alone is reverted.
 scores:
   value: 4
   time_criticality: 2
@@ -42,3 +51,17 @@ rationale:
     each with its own hostile-key test; the breadth, not any one fix, is the
     cost. Confidence medium. Evidence: src/cli.ts, src/bus/spend.ts,
     src/runtime/manifest.ts, OPP-0113."
+actuals:
+  effort: 3
+  completed_at: '2026-12-18'
+  pr: https://github.com/AustinGailey/lodestar/pull/84
+  notes: "New issueList in src/untrusted.ts (several schema issues on one safe line, as
+    `path: message`). The four 'would be invalid' checks (sprint accept, PI decision, item
+    selection, score), the heading, autonomy, spend and runtime-manifest readers use it; the
+    channels reader quotes an unknown key with issueText; milestones, rationale-legacy, channels
+    and the score proposal print a YAML error through yamlErrorText; fileHeading, fileSettings and
+    fileCap catch a parser error and throw one line instead of the parser text that quotes the
+    file. In the commands, due --check, pi select and the score proposal lines are guarded. Four
+    command lines were left as they are (due's milestone errors, pi reject, sprint draft, sprint
+    accept): no file or flag text reaches them, so no test could prove a guard there. Every changed
+    line was reverted alone and fails a test. The readers this item did not name are OPP-0156."
