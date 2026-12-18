@@ -53,9 +53,17 @@ Registered as `buddy`? Intake and scoring follow the `opportunity-buddy` skill (
 2. `npm run check` must pass (typecheck, tests, matrix validation).
 3. Push your branch, open the PR, then request review:
    `npx lodestar review request --pr N --opp OPP-XXXX --url <pr url>`.
-4. Review uses the **`lodestar-review` skill** and must come from a *different* agent. If no
-   reviewer agent is around, launch a fresh-context subagent with that skill and its own
-   identity (`LODESTAR_AGENT=reviewer-<hex> LODESTAR_ROLE=reviewer`). Never approve your own work.
+4. Review uses the **`lodestar-review` skill** and must come from a *different* agent. Which agents
+   count is a repo setting: `npx lodestar autonomy` prints `reviewers: any` or `reviewers: issued`.
+   - `any`: if no reviewer agent is around, launch a fresh-context subagent with that skill and its
+     own identity (`LODESTAR_AGENT=reviewer-<hex> LODESTAR_ROLE=reviewer`).
+   - `issued`: do not launch your own reviewer, its approval does not count. Request review as in
+     step 3 and wait for the reviewer the dispatcher issues. If `npx lodestar autonomy` says no
+     reviewer can be issued, or none arrives, ask the human
+     (`npx lodestar post --to human --kind blocker --opp OPP-XXXX -`). The same holds for the
+     reviewer of a plan where the plan check is `auto` (`docs/dispatch.md`).
+
+   Never approve your own work.
 5. Address `request-changes` findings by pushing fixes, then re-request. Every push needs a new approval.
 
 ## Merging (agents do all gitops, but only through the gate)

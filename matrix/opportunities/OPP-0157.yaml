@@ -1,0 +1,22 @@
+id: OPP-0157
+title: Review skill tells an author not to launch a reviewer where reviewers are
+  issued
+type: build
+pillar: governance
+status: candidate
+summary: "The lodestar-review skill's section 0 (\"Be independent\") tells an
+  author who wrote the code to launch a fresh-context reviewer subagent, with no
+  word about `review.reviewers: issued`
+  (docs/decisions/0067-issued-reviewers.md). Under `issued` that reviewer's
+  verdict does not count. `lodestar init` copies the skill into other repos, so
+  the gap travels. OPP-0079 made the operating manual (CLAUDE.md Finishing step
+  4) and the section init writes say what an author does under each mode; the
+  skill should say the same and point there: check `lodestar autonomy`, and
+  under `issued` request review and wait for the reviewer the dispatcher issues,
+  or ask the human when none can be issued or none arrives. A test should bind
+  the wording to the mode, as test/init.test.ts does for the manual."
+source:
+  - OPP-0079
+depends_on: []
+agent_mode: agent+review
+acceptance: []
