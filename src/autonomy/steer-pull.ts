@@ -13,6 +13,7 @@ import { fetchBus, transact } from '../bus/bus.ts';
 import { stampOf } from '../bus/events.ts';
 import { listMessages } from '../bus/messages.ts';
 import { listPosts } from '../bus/posts.ts';
+import { fieldText, visible } from '../bus/render.ts';
 import { answeredIds, busPostIds, planPull, receiptPath, RECEIPT_DIR, type PullPlan, type Receipt, type Steering } from './steer.ts';
 import { oneLineText } from './routes.ts';
 
@@ -87,10 +88,14 @@ export async function steerPull(
   return result;
 }
 
-/** One line per receipt for the terminal. */
+/**
+ * One line per receipt for the terminal. The comment id and the answer come from GitHub's answer
+ * (the id is never checked as a number), so the id is shown as a field and the answer as a foreign
+ * line (decision 0074): no receipt starts a second row.
+ */
 export function describePull(r: PullResult): string {
   const head = `${r.dryRun ? 'would record' : 'recorded'} ${r.receipts.length} comment(s) from issue #${r.issue}${r.deferred ? `; ${r.deferred} left for the next run` : ''}${r.state === 'shared' ? ' (shared credentials: no answers are posted)' : ''}`;
-  const rows = r.receipts.map((x) => `  comment ${x.comment}: ${x.answer ? `${x.answer.text} [answer ${x.answer.result}]` : x.outcome === 'not listed' ? 'not a listed login' : (x.lines ?? []).map((l) => `${l.outcome} ${l.command ?? 'a line'}`).join('; ')}`);
+  const rows = r.receipts.map((x) => `  comment ${fieldText(x.comment, 20)}: ${x.answer ? `${visible(x.answer.text)} [answer ${x.answer.result}]` : x.outcome === 'not listed' ? 'not a listed login' : (x.lines ?? []).map((l) => `${l.outcome} ${l.command ?? 'a line'}`).join('; ')}`);
   return [head, ...rows].join('\n');
 }
 

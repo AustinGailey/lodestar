@@ -1,0 +1,22 @@
+id: OPP-0171
+title: "Check GitHub answers on read: ids and numbers as integers, a bounded
+  error message, errors outside main"
+type: build
+pillar: security-stability
+status: candidate
+summary: "Found by OPP-0161, which made the print sites safe and left the
+  readers alone. (1) A comment id, an issue number and a PR number from GitHub
+  are typed as numbers and never checked: a string there reaches sort
+  comparisons, receipt paths and URLs (src/autonomy/verified.ts `issueComments`,
+  src/sync/github-issues.ts, src/branches/prune.ts). Refuse or skip an answer
+  whose id is not a positive integer. (2) `api()` (src/github.ts) puts GitHub's
+  whole response body in its error message, unbounded; the print is bounded now,
+  the message is not. (3) The handler at the end of src/cli.ts covers what
+  `main` throws; an unhandled rejection in a floating promise or a throw in an
+  event handler is still printed by Node as written. Decide whether process-wide
+  handlers are wanted. One item, three parts; may be split when scored."
+source:
+  - OPP-0161
+depends_on: []
+agent_mode: agent+review
+acceptance: []

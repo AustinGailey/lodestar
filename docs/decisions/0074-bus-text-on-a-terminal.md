@@ -62,7 +62,7 @@ lines are joined. A line break inside a field shows as `␊`, so no field starts
 This covers `--out FILE` too.
 
 ## Audit: every place that prints text read from the bus
-Line numbers are `src/cli.ts` at commit 1d0ec54 unless a file is named. State: SAFE (helper
+Line numbers are `src/cli.ts` at commit 1d0ec54 unless a file or another commit is named. State: SAFE (helper
 named), CHECKED (the check on read named), RAW (printed as written; the item that carries it is
 named). **A RAW row is not fixed by this change.**
 
@@ -84,7 +84,7 @@ named). **A RAW row is not fixed by this change.**
 | rank, next, status, incident list | every table cell | `table()` | SAFE: `visible` per cell, widths measured on the cells as shown (this change) |
 | incident list | id, check, opp, writeup, owner, due, url | 2007, 2063 | SAFE: `table()` (this change); state CHECKED |
 | review status | review at, reviewer, sha | 384 | SAFE: `fieldText` (this change); verdict CHECKED (`VERDICTS`) |
-| review status, gate-all | gate description (reviewer ids, unreadable record paths) | 388, 408 | SAFE: `visible(line)` (this change). The commit status sent to GitHub by `setStatus` is not terminal output and is unchanged (OPP-0161) |
+| review status, gate-all | gate description (reviewer ids, unreadable record paths) | 388, 408 | SAFE: `visible(line)` (this change). The commit status sent to GitHub by `setStatus` is not terminal output and is unchanged (OPP-0168) |
 | review request, submit | own id, own flags | 354, 367 | own input |
 | posts list, due, legal, approve, reject, published | body | 2098 `show` | SAFE: `bodyLines` (decision 0072) |
 | same | first line: id, kind, channel, author, opp, ref, schedule, last send error | 2094 to 2098 `show`, `field` | SAFE: `fieldText(v, 200)` with no note under the line (this change); `recordText` under a HELD or SENDING note (decision 0072). State and theater are CHECKED on read (`POST_STATES`, `POST_THEATERS`) |
@@ -123,9 +123,15 @@ named). **A RAW row is not fixed by this change.**
 | privacy check --bus | bus path of a finding | src/privacy/cli.ts 114 | RAW: OPP-0163 |
 | dashboard | agents, claims | writes an HTML file | not terminal output: OPP-0160 |
 | observatory | everything | src/warroom | not audited here: OPP-0160 |
-| steer pull, branches prune, issues sync | GitHub text | 1870, 1593, 2296 | not bus text, RAW: OPP-0161 |
-| rank, next and others | the cross-repo dependency warning (`externalOf`; portfolio index text) | 283 | not bus text, RAW: OPP-0161 |
-| any command | an uncaught error that is not a bus conflict, printed by Node | the `throw e` at 2316 | not bus text as far as found, RAW: OPP-0161 |
+| steer pull | the result block: comment id, answer text (GitHub's answer; the id is never checked as a number) | src/autonomy/steer-pull.ts `describePull`, printed at 1879 (92a0b2b) | not bus text. SAFE: `fieldText(id, 20)`, `visible(answer)` where the row is worded (OPP-0161). The refusal goes through `fail` |
+| branches prune | keep line: branch, PR number, reason (GitHub's branch names and PR numbers) | 1602 (92a0b2b) | not bus text. SAFE: `fieldText(branch, 120)`, `fieldText(pr, 20)`, `visible(reason)` (OPP-0161) |
+| branches prune | delete and would-delete line: branch, PR number | 1603 (92a0b2b) | not bus text. SAFE: `fieldText(branch, 120)`, `fieldText(pr, 20)` (OPP-0161) |
+| branches prune | failed line (stderr): branch, the first line of GitHub's error | 1604 (92a0b2b) | not bus text. SAFE: `safeLine` on the whole line (OPP-0161) |
+| issues sync | update and close lines: the issue number GitHub answered | 2317 (92a0b2b) | not bus text. SAFE: `fieldText(ref, 20)` (OPP-0161) |
+| issues sync | duplicate warning: key | 2315 (92a0b2b) | CHECKED: only what the marker pattern matched, `OPP-` and digits (OPP-0161) |
+| issues sync | create and update title, close key | 2317 (92a0b2b) | matrix text on this checkout, not GitHub text. RAW: OPP-0169 |
+| rank, next, dispatch, autonomy check select | the cross-repo dependency warning (`externalOf`) | 292 (92a0b2b) | not bus text. CHECKED at the source: a fixed source name, a YAML line number, schema paths through `pathText` with fixed reasons, a project id that passed the id pattern; no value from the index file is repeated. Source unchanged; pinned by a test in its three forms (OPP-0161) |
+| any command | an uncaught error that is not a bus conflict (GitHub's response body, git's stderr, a file's text) | the catch at the end of src/cli.ts | SAFE: one `error:` line, the message through `safeLine` (1000), exit 1, no stack; `LODESTAR_DEBUG=1` adds the stack, each line through `safeLine(line, 4000)` (OPP-0161). An error outside `main`'s promise is still Node's: OPP-0171 |
 | new, event, whoami, pi, sprint, similar, velocity, due, init | own input, the matrix or config on this checkout | | not bus text (OPP-0141 covered the config readers) |
 
 Limits of this audit: it was made by reading `src/cli.ts` end to end and the modules it calls for
@@ -141,6 +147,9 @@ Observatory was not read at all.
 - Scripts that read the text of `status`, `rank` or the report see tokens only when a record holds
   hidden characters. `--json` is unchanged everywhere.
 - A later print site follows one of the three rules; a reviewer can ask which.
+- An uncaught error no longer prints a stack by default: one `error:` line, exit 1 as before.
+  `LODESTAR_DEBUG=1` brings the stack back (OPP-0161).
+- `branches prune` cuts a branch name at 120 characters, with `…` (OPP-0161).
 
 ## Not in scope
 Every RAW row above. They are carried by OPP-0159 (reasons and refusals worded in other modules,
@@ -148,3 +157,33 @@ Every RAW row above. They are carried by OPP-0159 (reasons and refusals worded i
 sites), OPP-0160 (the Observatory and the dashboard file) and OPP-0161 (text that is not from the
 bus). OPP-0128's second acceptance criterion asks for every command; it is met only together with
 those items.
+
+## Amended by OPP-0161 (2026-12-18)
+The rows for text that is not from the bus (`steer pull`, `branches prune`, `issues sync`, the
+`externalOf` warning, an uncaught error) moved from RAW to SAFE or CHECKED in the table above.
+Nothing in this record is reversed; rule 3 gained one application:
+
+- **An uncaught error.** The handler at the end of `src/cli.ts` no longer rethrows. Anything `main`
+  throws that is not a `BusConflict` (and not `similar`'s exit 2, which is unchanged) prints one
+  line, `error: <message>`, the whole message through `safeLine` (1000 characters, a line break
+  shown as `\n`), and exits 1, as Node did. The reason is the one given for a `BusConflict`: this
+  code did not word the message (`api()` puts GitHub's response body in it whole), so none of its
+  line breaks are ours. A thrown value that is not an `Error` is shown as `String(value)`. The
+  line carries no error class name and no hint.
+- **The switch.** A developer loses the stack trace, Node's source excerpt, the error's class name
+  and its `cause`. `LODESTAR_DEBUG=1` (that value only) prints the stack after the error line,
+  each line through `safeLine(line, 4000)`. Under the switch a line break inside the message
+  starts a line, because the stack is Node's text; hidden bytes stay escaped.
+- **Its limit.** Only what `main`'s promise rejects with is covered. An unhandled rejection in a
+  floating promise, or a throw in an event handler, is still printed by Node as written
+  (OPP-0171).
+- **`steer pull`** is fixed where the row is worded (`describePull`), not at the print line:
+  `visible(block, '\n')` there would keep a line feed inside a comment id, which forges a row.
+- **Not changed:** the commit status description `setStatus` sends to GitHub stays as written, as
+  this record says; OPP-0168 carries it and writes its own record. Matrix text printed outside
+  `table()` is OPP-0169; `oneLineText` not being the `hidden()` predicate is OPP-0170; GitHub
+  answers checked on read (ids as integers, a bounded `api()` message) are OPP-0171.
+
+Decided by: the builder (builder-0161) proposed the plan on the bus; the reviewer (reviewer-5a7d)
+approved it with six rulings and eleven binding conditions, which this section includes. The plan
+check was `auto`, so no human decided this. A human can veto it.
