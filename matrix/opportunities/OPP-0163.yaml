@@ -2,7 +2,7 @@ id: OPP-0163
 title: "Bus text on a terminal: the remaining single-field print sites"
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: "Left raw by OPP-0128 after the plan check cut its scope (decision 0074
   holds the full audit table). Rows, by command and line of src/cli.ts at
   1d0ec54: `next` 1188 to 1196 (spend reason, unnamed-claim refusal, heading
@@ -23,3 +23,34 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 1
+  risk_reduction: 3
+  feasibility: 7
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "The largest group of rows OPP-0128 left raw: about twenty-five
+    single-field print sites in commands agents run every session (next,
+    heading, spend, claim, heartbeat, reap); same value as OPP-0128. Confidence
+    high. Evidence: OPP-0128, pr:#88,
+    docs/decisions/0074-bus-text-on-a-terminal.md."
+  time_criticality: "Nothing waits on it; the claim-case lines wait for the claims
+    work to land. Confidence high. Evidence:
+    docs/decisions/0074-bus-text-on-a-terminal.md."
+  risk_reduction: "Same class as OPP-0128 (3). A reviewer of that change also
+    noted that visible() does not bound line length, so a very long field prints
+    a very long line in incident list, the review gate line and the report;
+    bounding it belongs here. Confidence medium. Evidence: OPP-0128,
+    src/bus/render.ts, src/report/report.ts."
+  feasibility: "Helpers and rules exist and most rows are free to change today;
+    the claim-case lines sit on code other agents are changing and src/cli.ts is
+    also edited by open PR 80, so the item may be split as its summary says.
+    Confidence medium. Evidence: src/bus/render.ts, src/cli.ts,
+    src/matrix/graph.ts, src/channels/cli.ts, src/privacy/cli.ts, pr:#80."
+  effort: "OPP-0128 took 3 with 46 single-line mutations in one file; this has
+    about twenty-five sites in five files, the line-length bound and the signal
+    test, one hostile-value test per changed line. Confidence medium. Evidence:
+    OPP-0128, src/cli.ts, src/matrix/graph.ts, src/channels/cli.ts,
+    src/privacy/cli.ts."

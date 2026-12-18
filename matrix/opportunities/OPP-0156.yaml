@@ -3,7 +3,7 @@ title: Signals, review, dispatch, publish, humans and Observatory readers print
   schema and YAML errors on one safe line
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: "OPP-0141 routed the planner checks and the heading, autonomy, spend,
   channels, milestones, rationale-legacy and runtime-manifest readers through
   src/untrusted.ts (issueList, yamlErrorText, errorLines). The same raw pattern
@@ -19,9 +19,48 @@ summary: "OPP-0141 routed the planner checks and the heading, autonomy, spend,
   that keep the first line of an error raw (spend records, signals, warnings on
   stderr). Route each through the helpers, with a hostile-key and a hostile-YAML
   test per reader, each proven by reverting the line. Several of these files sit
-  in areas other items hold, so check claims and open PRs first."
+  in areas other items hold, so check claims and open PRs first. Two notes from the
+  review of OPP-0141's change: the duplicate-handle line of the channels
+  cross-checks prints the handle as written (src/channels/registry.ts, the same
+  handle check), and a failure to read lodestar.yaml is labelled invalid YAML in
+  the heading, autonomy and spend readers, because the read sits inside the try
+  that catches the parser."
 source:
   - OPP-0141
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 1
+  risk_reduction: 3
+  feasibility: 7
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "Finishes what OPP-0141 began: about a dozen config and manifest readers
+    still join a schema key or a parser line into an error as written; a
+    maintainer reading validate or CI output is the one served, and no feature
+    waits on it. Confidence high. Evidence: OPP-0141, pr:#84,
+    src/review/config.ts, src/runtime/manifest.ts."
+  time_criticality: "Nothing waits on it, and several of its files are being
+    changed by other open work, so waiting costs nothing. Confidence high.
+    Evidence: OPP-0141, pr:#80."
+  risk_reduction: "Same class and size of risk as OPP-0141 (scored 4) with the
+    most-read readers already done; also covers a throw loadChannels promises
+    not to make and a read failure that is labelled invalid YAML in the heading,
+    autonomy and spend readers. Confidence medium. Evidence:
+    src/channels/registry.ts, src/matrix/heading.ts, src/autonomy/policy.ts,
+    src/bus/spend.ts."
+  feasibility: "The helpers exist and OPP-0141 shows the pattern, but the
+    dispatch, publish and Observatory readers sit in code other agents are
+    changing and src/autonomy/verified.ts is in open PR 80, so part of it must
+    wait or be agreed first; the rest can be built today. Confidence medium.
+    Evidence: src/untrusted.ts, src/dispatch/config.ts, src/publish/config.ts,
+    src/warroom/project.ts, src/autonomy/verified.ts, pr:#80."
+  effort: "OPP-0141 took 3 for a like number of sites in files nobody else held;
+    here there are about twelve readers in eight modules, the alias throw, the
+    bus-read lines and the two notes from the source review, each with a test
+    proven by reverting the line. Confidence medium. Evidence: OPP-0141,
+    src/review/config.ts, src/warroom/settings.ts, src/runtime/dispatcher.ts,
+    src/signals/config.ts."

@@ -2,7 +2,7 @@ id: OPP-0162
 title: "incident close: work out the write-up location from the incident id"
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: "`incident close` should work out the write-up location from the
   incident id and not take it from the record (src/cli.ts, the `incident close`
   case; src/bus/incidents.ts has the function that names the write-up from an
@@ -12,3 +12,31 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 5
+  risk_reduction: 6
+  feasibility: 9
+  effort: 2
+  toil_hours_per_week: 0
+rationale:
+  value: "incident close then always names the write-up the same way, from the id,
+    whether the incident was open or already closed; a small correctness gain
+    for whoever closes an incident. Confidence high. Evidence: src/cli.ts,
+    src/bus/incidents.ts."
+  time_criticality: "The need is already written down in a public bus message, so
+    it should not sit in the backlog; no incident is open, which keeps it from
+    being higher. Confidence medium. Evidence:
+    bus:20261218T070327790Z-builder-0128-4430, OPP-0128."
+  risk_reduction: "The only item of this batch where a command takes a file
+    location from a bus record; the fix must also check that the incident id
+    read from the record is a plain incident id before any location is worked
+    out from it. Confidence medium. Evidence: src/cli.ts, src/bus/incidents.ts,
+    docs/decisions/0074-bus-text-on-a-terminal.md."
+  feasibility: "One case in src/cli.ts; the function that names the write-up from
+    an id exists and the close path for an open incident already uses it;
+    neither file is held by other open work. Confidence high. Evidence:
+    src/cli.ts, src/bus/incidents.ts, test/incident.test.ts."
+  effort: "A few lines and an id check with tests proven by reverting each; the
+    two one-line fixes before it (OPP-0142, OPP-0079) were estimated 1 and took
+    2. Confidence high. Evidence: OPP-0142, OPP-0079, test/incident.test.ts."

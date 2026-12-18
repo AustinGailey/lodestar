@@ -3,7 +3,7 @@ title: Review skill tells an author not to launch a reviewer where reviewers are
   issued
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: "The lodestar-review skill's section 0 (\"Be independent\") tells an
   author who wrote the code to launch a fresh-context reviewer subagent, with no
   word about `review.reviewers: issued`
@@ -20,3 +20,29 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 1
+  risk_reduction: 2
+  feasibility: 9
+  effort: 2
+  toil_hours_per_week: 0
+rationale:
+  value: "The review skill still tells an author to launch its own reviewer with
+    no word about issued reviewers, and init copies the skill into other repos;
+    same value as OPP-0079, which fixed the manual. Confidence high. Evidence:
+    .claude/skills/lodestar-review/SKILL.md, OPP-0079, pr:#86,
+    docs/decisions/0067-issued-reviewers.md."
+  time_criticality: "This repo runs reviewers any, so the skill is right here
+    today; it matters once a repo turns issued on. Confidence high. Evidence:
+    lodestar.yaml, docs/dispatch.md."
+  risk_reduction: "No check depends on the wording: under issued the gate ignores
+    a self-launched reviewer whatever the skill says; it saves a wasted run and
+    a confused wait. Confidence high. Evidence: OPP-0079, src/review/issue.ts."
+  feasibility: "A text edit to section 0 of one skill file, which init reads from
+    that same file, and a test shaped like the one OPP-0079 added for the
+    manual. Confidence high. Evidence: .claude/skills/lodestar-review/SKILL.md,
+    src/init/init.ts, test/init.test.ts."
+  effort: "OPP-0079 was estimated 1 and took 2 because the test binds each
+    instruction to its mode; this is the same shape for one file, so 2 and not
+    1. Confidence high. Evidence: OPP-0079, test/init.test.ts."

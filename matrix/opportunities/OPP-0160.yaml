@@ -2,7 +2,7 @@ id: OPP-0160
 title: "Observatory: check what it shows of agent notes, claim notes and message text"
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: "Left out of OPP-0128 (decision 0074): src/warroom was off limits.
   Audit every place the Observatory page and its data put bus text (agent id and
   note, claim agent, branch and note, message from and body, post fields,
@@ -15,3 +15,34 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 1
+  risk_reduction: 4
+  feasibility: 5
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "The Observatory and the dashboard file are the two places decision
+    0074's audit did not read at all; the human watches agents there, so it
+    should show bus text as safely as the terminal now does. Confidence medium.
+    Evidence: docs/decisions/0074-bus-text-on-a-terminal.md, OPP-0128,
+    src/warroom/page.html."
+  time_criticality: "Nothing waits on it and the Observatory is under design
+    review, so an audit now may be redone after that work lands. Confidence
+    medium. Evidence: pr:#81, src/warroom/page.html."
+  risk_reduction: "One above the terminal items (3): the text lands in a page a
+    browser renders; the page has an escape helper, but nobody has checked that
+    every field goes through it. Confidence medium. Evidence:
+    src/warroom/page.html, src/dashboard/text.ts, src/warroom/sources.ts."
+  feasibility: "At the floor: the audit and its tests are plain work over about
+    3,100 lines, but src/warroom is being changed by other agents and the human
+    decides the Observatory's design, so the plan goes to the human and any fix
+    that changes what the page shows is the human's call. Confidence medium.
+    Evidence: src/warroom/page.html, src/warroom/model.ts,
+    src/warroom/server.ts, pr:#81."
+  effort: "OPP-0128 took 3 for an audit of one file with helpers ready; here the
+    audit covers a page, its data, the settings panel and the dashboard file,
+    with a hostile-value test per field and page code that needs a way to be
+    tested. Confidence medium. Evidence: OPP-0128, src/warroom/page.html,
+    src/dashboard/render.ts."

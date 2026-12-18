@@ -3,7 +3,7 @@ title: "Steering: a shared read's silence and a bus human pass a post's hold
   when main has verified mode on and the checkout has it off"
 type: build
 pillar: governance
-status: candidate
+status: scored
 summary: "Two neighbours of OPP-0142's fix (decision 0075), both with verified
   mode on in lodestar.yaml on main and off in the working checkout, as in a
   worktree cut before main turned it on. (a) The steering read is shared (the
@@ -24,3 +24,35 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 1
+  risk_reduction: 4
+  feasibility: 6
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "Makes a post's hold mean the same from a stale checkout as from main in
+    two more cases, for repos that run verified mode; this repo does not run it,
+    so nobody here meets it today. Confidence medium. Evidence: OPP-0142,
+    pr:#87,
+    docs/decisions/0075-a-missing-steering-read-keeps-a-hold-window-shut.md,
+    lodestar.yaml."
+  time_criticality: "No repo known to run verified mode with a checkout behind
+    main waits on it, and the send step still re-reads a hold. Confidence
+    medium. Evidence: docs/decisions/0069-github-hold-stops-an-approved-post.md,
+    lodestar.yaml."
+  risk_reduction: "One step above OPP-0142 (3): two ways a human's hold on a post
+    can pass early, both reproduced by its builder, against one there; below
+    OPP-0150 (6), which moves the whole policy read to main. Confidence medium.
+    Evidence: OPP-0142, OPP-0150, src/autonomy/steer.ts,
+    docs/decisions/0050-reply-to-steer.md."
+  feasibility: "Case (a) is a change beside the one OPP-0142 made in
+    steeredPublish; case (b) overlaps OPP-0150 and needs one of the two to carry
+    it; src/publish is being changed by other agents and open PR 80 edits
+    test/steer.test.ts, so the plan has to settle the split first. Confidence
+    medium. Evidence: src/autonomy/steer.ts, OPP-0150, pr:#80,
+    test/steer-missing-read.test.ts."
+  effort: "OPP-0142 took 2 for one branch with a decision record and a mutation
+    table; two branches, one shared with OPP-0150, is a 3. Confidence medium.
+    Evidence: OPP-0142, src/autonomy/steer.ts, test/steer-missing-read.test.ts."
