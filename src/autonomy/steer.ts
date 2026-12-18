@@ -277,8 +277,22 @@ export function postSay(s: Steering, post: Pick<QueuedPost, 'id' | 'queuedAt'>, 
 }
 
 /**
+ * Does this post wait for a human: the publish check is `human`, or it has a hold window (its own
+ * `publish.hold_hours` above 0, or none of its own under `publish: hold`)? A per-post window of 0
+ * means no hold under `hold` or `auto`.
+ */
+function waitsForHuman(policy: Policy, config: PublishConfig, post: Pick<QueuedPost, 'kind' | 'channel'>): boolean {
+  const window = holdHoursFor(config, post);
+  return policy.checks.publish === 'human' || (window === undefined ? policy.checks.publish === 'hold' : window > 0);
+}
+
+/**
  * The publish check with steering on. Only for a queued post; `base` is the check as it was
  * (`publishInVerified`), used whenever the issue says nothing that counts or can't be read.
+ *  - unreadable (`missing`: no token, a failed read, a repository mismatch, or setup `unknown`):
+ *    `base` decides, but a post that waits for a human (`waitsForHuman`) never passes, whoever
+ *    `base` says is deciding: `base` reads the checkout, and steering is on because main says so
+ *    (decision 0075). A refusal from `base` is returned as it is; a post with no hold keeps its verdict.
  *  - a hold (newest line, `ok` or `shared`): refuse.
  *  - `post ID: Approved` (`ok`, unedited): the hold window and the publish check pass; the author
  *    and legal rules still apply (`approveVerdict`).
@@ -291,7 +305,16 @@ export function steeredPublish(
 ): Verdict {
   const { policy, config, agent, post, postIds, now = Date.now(), humans } = input;
   if (s.setup.state !== 'on' && s.setup.state !== 'unknown') return base();
-  if (post.state !== 'queued' || !s.read || s.read.state === 'missing') return base();
+  if (post.state !== 'queued' || !s.read) return base();
+  if (s.read.state === 'missing') {
+    const v = base();
+    if (!v.ok || !waitsForHuman(policy, config, post)) return v;
+    const where = s.read.issue ? `issue #${s.read.issue}` : 'the decisions issue';
+    return {
+      ok: false,
+      reason: `${s.read.reason ?? 'the decisions issue could not be read'}. ${VERIFIED_NOTE}; a listed login can hold this post on ${where}, and while that can't be read its hold window stays shut. It ends when the decisions issue can be read again`,
+    };
+  }
   const say = postSay(s, post, postIds);
   if (say?.route.kind === 'post' && !say.route.approve) return { ok: false, reason: `held on GitHub: \`post ${commentId(post.id)}: ...\` by ${say.login} (${say.url}), so it is not published. ${VERIFIED_NOTE}` };
   if (s.read.state !== 'ok') return base();
@@ -301,9 +324,7 @@ export function steeredPublish(
   }
   const v = approveVerdict(policy, config, agent, post, now, humans);
   if (v.ok) return v;
-  const window = holdHoursFor(config, post);
-  const waits = policy.checks.publish === 'human' || (window === undefined ? policy.checks.publish === 'hold' : window > 0);
-  return waits ? { ok: false, reason: `${v.reason}. ${VERIFIED_NOTE}; a listed login can pass it with a comment line \`post ${commentId(post.id)}: Approved\` on issue #${s.read.issue}` } : v;
+  return waitsForHuman(policy, config, post) ? { ok: false, reason: `${v.reason}. ${VERIFIED_NOTE}; a listed login can pass it with a comment line \`post ${commentId(post.id)}: Approved\` on issue #${s.read.issue}` } : v;
 }
 
 /**
