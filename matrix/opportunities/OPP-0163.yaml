@@ -1,0 +1,25 @@
+id: OPP-0163
+title: "Bus text on a terminal: the remaining single-field print sites"
+type: build
+pillar: security-stability
+status: candidate
+summary: "Left raw by OPP-0128 after the plan check cut its scope (decision 0074
+  holds the full audit table). Rows, by command and line of src/cli.ts at
+  1d0ec54: `next` 1188 to 1196 (spend reason, unnamed-claim refusal, heading
+  line, pause reason); `heading` 750; `spend` show, cap, resume 798 to 807 and
+  `spend record` 836; `claim` 1660 to 1664 (existing claim's opp and branch;
+  incident id and url, with the plain-id rule for the code span); `heartbeat`
+  1742; `score` 1510 (question recipient); `reap` 1827 to 1834 (claim agent and
+  opp, held note, unreadable message paths); `incident open` 2033, 2034 and
+  `incident close` 2055. Outside src/cli.ts: `graph` (`labelText` in
+  src/matrix/graph.ts 40, 117); src/channels/cli.ts 100 and 212 (snapshot error)
+  and its own could-not-reach-the-bus warning at 206; src/privacy/cli.ts 114
+  (bus path of a finding); a test that a hostile signal record is skipped, not
+  printed. The claim-case lines wait for the claims work to land. Use fieldText,
+  visible and safeLine as decision 0074 sets them; one hostile-value test per
+  changed line. May be split when scored."
+source:
+  - OPP-0128
+depends_on: []
+agent_mode: agent+review
+acceptance: []

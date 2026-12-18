@@ -10,7 +10,7 @@ import { ensureRegistered, readAgent, hello, humansOf, identityOf, reviewersOf, 
 import { branchFor, claim, claimRefusal, readClaim, claimsHeld, heartbeat, unnamedClaimRefusal, isStaleFor, listClaims, release, type Claim } from './bus/claims.ts';
 import { inbox, listMessages, markRead, newMessage, post, thread, KINDS, type Kind, type Message } from './bus/messages.ts';
 import { reserveId } from './bus/ids.ts';
-import { bodyLines, renderMessage } from './bus/render.ts';
+import { bodyLines, fieldText, renderMessage, visible } from './bus/render.ts';
 import { DEFAULT_TEMPLATE, TEMPLATE_FILE, closeIncident, listIncidents, openIncident, openIncidents, renderWriteup, type Incident } from './bus/incidents.ts';
 import { crossCheckExternal, loadMatrix, MATRIX_DIR } from './matrix/load.ts';
 import { resolveExternal } from './matrix/external.ts';
@@ -253,8 +253,15 @@ Review gate (a PR merges only when another agent approved its current head)
   review gate-all                  CI: publish the gate as a commit status on every open PR
 `;
 
+/**
+ * An error as printed: each of its lines through `safeLine`, so text from a bus record or a file
+ * that reached the message shows as escapes. The line breaks are the caller's (a list of problems,
+ * the help text). 4000, so that a line `validate` already cut at 1000 is not cut a second time.
+ */
+const errorText = (message: string) => `error: ${message}`.split('\n').map((line) => safeLine(line, 4000)).join('\n');
+
 function fail(message: string): never {
-  console.error(`error: ${message}`);
+  console.error(errorText(message));
   process.exit(1);
 }
 
@@ -263,9 +270,11 @@ const ago = (iso: string) => {
   return mins < 60 ? `${mins}m ago` : mins < 2880 ? `${Math.round(mins / 60)}h ago` : `${Math.round(mins / 1440)}d ago`;
 };
 
+/** A table for the terminal. Every cell is shown with `visible`, so no table prints a cell's hidden characters; widths are those of the cells as shown. */
 function table(rows: string[][]): string {
-  const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => (r[i] ?? '').length)));
-  return rows.map((r) => r.map((c, i) => c.padEnd(widths[i]!)).join('  ').trimEnd()).join('\n');
+  const shown = rows.map((r) => r.map((c) => visible(c)));
+  const widths = shown[0]!.map((_, i) => Math.max(...shown.map((r) => (r[i] ?? '').length)));
+  return shown.map((r) => r.map((c, i) => c.padEnd(widths[i]!)).join('  ').trimEnd()).join('\n');
 }
 
 function matrixOrDie(repo: string) {
@@ -319,7 +328,7 @@ function humansForMarks(view: BusView | null): Set<string> {
   try {
     return humansOf(view);
   } catch (e) {
-    console.error(`warning: stale marks go by heartbeat alone, a human's claim may show as stale (${(e as Error).message.split('\n')[0]})`);
+    console.error(safeLine(`warning: stale marks go by heartbeat alone, a human's claim may show as stale (${(e as Error).message.split('\n')[0]})`));
     return new Set();
   }
 }
@@ -328,7 +337,7 @@ function tryBus(repo: string): BusView | null {
   try {
     return fetchBus(repo);
   } catch (e) {
-    console.error(`warning: could not reach the bus (${(e as Error).message.split('\n')[0]})`);
+    console.error(safeLine(`warning: could not reach the bus (${(e as Error).message.split('\n')[0]})`));
     return null;
   }
 }
@@ -381,11 +390,11 @@ async function review(repo: string, sub: string | undefined, positionals: string
       const { settings } = ctx;
       const { reviews, gate } = judgeFor(view, pr, sha, settings, ctx.humans, maxAgentsOf(repo), await ctx.approval(pr, sha));
       for (const r of reviews) {
-        console.log(`  ${r.at}  ${r.reviewer.padEnd(16)} ${r.verdict.padEnd(16)} @ ${r.sha.slice(0, 7)}${r.sha === sha ? '' : ' (outdated)'}`);
+        console.log(`  ${fieldText(r.at)}  ${fieldText(r.reviewer).padEnd(16)} ${r.verdict.padEnd(16)} @ ${fieldText(r.sha.slice(0, 7))}${r.sha === sha ? '' : ' (outdated)'}`);
       }
       // Under `any` the output is what it always was; `issued` says so, and why nothing may be coming.
       if (settings.mode === 'issued') console.log(describeReviewers(settings, maxAgentsOf(repo)).join('\n'));
-      console.log(`${gate.state.toUpperCase()}: ${gate.description}`);
+      console.log(`${gate.state.toUpperCase()}: ${visible(gate.description)}`);
       if (gate.state !== 'success') process.exit(1);
       return;
     }
@@ -405,7 +414,7 @@ async function review(repo: string, sub: string | undefined, positionals: string
         // Fail closed, as the merge check does: without main, verified mode is unknown and nothing passes.
         const gate: Gate = ctx ? judgeFor(view, p.number, p.sha, ctx.settings, ctx.humans, maxAgentsOf(repo), await ctx.approval(p.number, p.sha)).gate : { state: 'pending', description: unknown };
         await setStatus(token, slug, p.sha, gate, `https://github.com/${slug}/tree/${BUS_BRANCH}/reviews/pr-${p.number}`);
-        console.log(`#${p.number} @ ${p.sha.slice(0, 7)}: ${gate.state} (${gate.description})`);
+        console.log(`#${p.number} @ ${p.sha.slice(0, 7)}: ${gate.state} (${visible(gate.description)})`);
       }
       return;
     }
@@ -791,7 +800,7 @@ async function heading(repo: string, sub: string | undefined, flags: Record<stri
  * mistyped flag or a matrix that cannot be read is exit 2 with one line, and never reads as "a match".
  */
 function usage(message: string): never {
-  console.error(`error: ${message}`);
+  console.error(errorText(message));
   process.exit(2);
 }
 
@@ -1118,7 +1127,7 @@ async function main(argv: string[]) {
       for (const r of ranked) {
         const c = claims.get(r.opp.id);
         const ready = r.readiness.ready ? 'yes' : r.readiness.blockedBy.length ? `blocked:${r.readiness.blockedBy.map((d) => blockLabel(d, external)).join(',')}` : `no:${r.readiness.reason}`;
-        rows.push([r.opp.id, r.wsjf?.toFixed(2) ?? '-', r.opp.status, ready, r.opp.agent_mode, c ? `${c.agent}${isStaleFor(c, humans) ? ' (stale)' : ''}` : '', r.opp.title]);
+        rows.push([r.opp.id, r.wsjf?.toFixed(2) ?? '-', r.opp.status, ready, r.opp.agent_mode, c ? `${fieldText(c.agent)}${isStaleFor(c, humans) ? ' (stale)' : ''}` : '', r.opp.title]);
       }
       return console.log(table(rows));
     }
@@ -1617,10 +1626,10 @@ async function main(argv: string[]) {
       const view = fetchBus(repo);
       const me = currentAgent(repo);
       const agents = listAgents(view).sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
-      console.log(`AGENTS\n${agents.length ? table([['ID', 'ROLE', 'LAST SEEN', 'NOTE'], ...agents.map((a) => [a.id + (a.id === me?.id ? ' *' : ''), a.role, ago(a.lastSeenAt), a.note ?? ''])]) : '(none)'}\n`);
+      console.log(`AGENTS\n${agents.length ? table([['ID', 'ROLE', 'LAST SEEN', 'NOTE'], ...agents.map((a) => [fieldText(a.id) + (a.id === me?.id ? ' *' : ''), a.role, ago(a.lastSeenAt), fieldText(a.note, 200)])]) : '(none)'}\n`);
       const claims = listClaims(view);
       const humans = humansForMarks(view);
-      console.log(`CLAIMS\n${claims.length ? table([['OPP', 'AGENT', 'HEARTBEAT', 'BRANCH', 'NOTE'], ...claims.map((c: Claim) => [c.opp, c.agent, ago(c.heartbeatAt) + (isStaleFor(c, humans) ? ' STALE' : ''), c.branch, (c.humanDecision ? `[for human: ${c.humanDecision}] ` : '') + (c.note ?? '')])]) : '(none)'}\n`);
+      console.log(`CLAIMS\n${claims.length ? table([['OPP', 'AGENT', 'HEARTBEAT', 'BRANCH', 'NOTE'], ...claims.map((c: Claim) => [fieldText(c.opp), fieldText(c.agent), ago(c.heartbeatAt) + (isStaleFor(c, humans) ? ' STALE' : ''), fieldText(c.branch, 120), (c.humanDecision ? `[for human: ${fieldText(c.humanDecision, 200)}] ` : '') + fieldText(c.note, 200)])]) : '(none)'}\n`);
       if (me) console.log(`UNREAD for ${me.id}: ${inbox(view, me).length}`);
       // Only under `issued`: the mode, and a Needs-you line when no reviewer can be issued.
       const reviewers = shownReviewSettings(repo);
@@ -1768,7 +1777,7 @@ async function main(argv: string[]) {
     case 'inbox': {
       const agent = requireAgent(repo);
       const view = fetchBus(repo);
-      const messages = inbox(view, agent, { unreadOnly: !flags.all, warn: (line) => console.log(`warning: ${line}`) });
+      const messages = inbox(view, agent, { unreadOnly: !flags.all, warn: (line) => console.log(safeLine(`warning: ${line}`)) });
       if (!messages.length) console.log(flags.all ? 'No messages.' : 'No unread messages.');
       messages.forEach(printMessage);
       // Only write when there's something to mark: the old cursor stays correct otherwise.
@@ -2088,12 +2097,13 @@ async function main(argv: string[]) {
       };
       // The body is the author's text: every line of it sits behind the gutter (`bodyLines`), and the
       // notes above never do, so no body line can pass for a HELD or SENDING note (decision 0072).
-      // The first line is record-written text: each part is one bounded line, so none can start a
-      // line of its own. Over a held note it is `recordText` as well, so it cannot fake the command
+      // The first line is record-written text: each part, the last send error included, is one
+      // bounded line with hidden characters as tokens (`fieldText`, decision 0074), so none can start
+      // a line of its own. Over a held note it is `recordText` instead, so it cannot fake the command
       // the note gives just under it.
       const show = (p: QueuedPost) => {
         const notes = lockShown(p);
-        const field = (v: unknown) => (notes.length ? recordText(v, 200) || '-' : oneLine(String(v ?? ''), 200));
+        const field = (v: unknown) => (notes.length ? recordText(v, 200) || '-' : fieldText(v, 200));
         console.log(
           `${field(p.id)}  [${field(p.state)}] ${field(kindOf(p))} → ${field(p.channel)} (${field(p.theater)}) by ${field(p.author)}${p.opp ? ` · ${field(p.opp)}` : ''}${p.ref ? ` · ref ${field(p.ref)}` : ''}${legalOf(p) && ` · legal: ${field(legalState(config, p))}`}${p.scheduledFor ? ` · at ${field(p.scheduledFor)}` : ''}${p.attempts?.length ? ` · last send failed: ${field(p.attempts.at(-1)!.error)}` : ''}\n${notes.map((l) => `   ${l}\n`).join('')}${bodyLines(p.body, process.stdout.isTTY ? process.stdout.columns : undefined).join('\n')}\n`,
         );
@@ -2107,7 +2117,7 @@ async function main(argv: string[]) {
             p = queuePost(repo, agent, { channel: flags.channel, body: readBody(positionals.slice(1)), theater: flags.theater as QueuedPost['theater'] | undefined, opp: flags.opp, kind: flags.kind, scheduledFor: flags.at, ref: flags.ref });
           } catch (e) {
             // The same ref again is a job that ran twice, not an error: say which post it is and exit 0.
-            if (e instanceof DuplicateRef) return console.log(`already queued ${e.existing.id} (ref ${flags.ref}, ${e.existing.state}, by ${e.existing.author})`);
+            if (e instanceof DuplicateRef) return console.log(`already queued ${fieldText(e.existing.id)} (ref ${flags.ref}, ${fieldText(e.existing.state)}, by ${fieldText(e.existing.author)})`);
             if (e instanceof BusConflict) throw e;
             fail((e as Error).message.split('\n')[0]!);
           }
@@ -2314,7 +2324,9 @@ process.on('exit', () => {
 try {
   await main(process.argv.slice(2));
 } catch (e) {
-  if (e instanceof BusConflict) fail(e.message);
+  // A refusal from the bus names record fields (a holder id, a heartbeat time): the whole message is
+  // one line, so a line break inside a field cannot start a line of its own.
+  if (e instanceof BusConflict) fail(safeLine(e.message));
   // Anything thrown would otherwise end `similar` with 1, which is its answer for "a match": a
   // mistyped flag, no git repository, no matrix folder. All of them are exit 2, on one line.
   if (process.argv[2] === 'similar') {

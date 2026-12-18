@@ -1,0 +1,22 @@
+id: OPP-0159
+title: Clean record fields where refusals and reasons are worded (autonomy,
+  dispatch, posts run)
+type: build
+pillar: security-stability
+status: candidate
+summary: "Left raw by OPP-0128 (decision 0074) because other open work edits the
+  same code. Rows, by command and line of src/cli.ts at 1d0ec54: `autonomy show`
+  571 and `autonomy set` 597 (`describe(policy)`: setBy, setAt); the six
+  `autonomy check` reasons, about 596 to 740 (message senders, claim holders,
+  post fields); `dispatch` 1708, 1713, 1721, 1732, 1735 (blocked reason, freed
+  slot, WAIT reasons, summary line); `posts run` 2218, 2220 and the reject lock
+  note 2185. Also clean record fields at the source where refusals are worded in
+  src/bus/claims.ts, src/dispatch and src/publish, and the reasons passed
+  straight to `fail` (work.reason, pickup.reason), so a line break inside a
+  field cannot start a line in an error. Use the three rules of decision 0074
+  (fieldText, visible, safeLine); one hostile-value test per changed line."
+source:
+  - OPP-0128
+depends_on: []
+agent_mode: agent+review
+acceptance: []

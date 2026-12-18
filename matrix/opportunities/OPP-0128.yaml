@@ -2,7 +2,7 @@ id: OPP-0128
 title: Print queued post bodies and other bus text safely on a terminal
 type: build
 pillar: golden-path
-status: scored
+status: done
 summary: "OPP-0126 made `inbox` and `thread` show message bodies safely
   (src/bus/render.ts). Other commands still print bus text another agent wrote
   straight to the terminal: `lodestar posts` prints a queued post's body and
@@ -55,3 +55,19 @@ rationale:
     in 1 and OPP-0141 is scored 3 for the config readers, and the largest part
     of this item has already merged. Confidence medium. Evidence: OPP-0126,
     OPP-0141, OPP-0138, test/render.test.ts."
+actuals:
+  effort: 3
+  completed_at: '2026-12-18'
+  pr: https://github.com/AustinGailey/lodestar/pull/88
+  notes: "Decision 0074 sets three rules (a field through fieldText, a line built elsewhere through
+    visible, an error or warning line through safeLine) and holds the audit table. Fixed here:
+    status, rank, incident list (table cells), review status and gate-all, a post's first line
+    (tokens with no note under it; recordText stays under a HELD or SENDING note), posts queue,
+    every line of the text report, and the warning and refusal lines (fail, usage, a bus conflict
+    as one line). Acceptance 2 asks for every command and this change does not meet it alone: the
+    plan check cut the scope, and the rows left raw are carried by OPP-0159 (autonomy show, set
+    and check reasons, dispatch, posts run, refusals worded in other modules), OPP-0163 (next,
+    heading, spend, claim, heartbeat, score, reap, incident open and close, graph, channels,
+    privacy check), OPP-0160 (the Observatory and the dashboard file) and OPP-0161 (text that is
+    not from the bus). OPP-0162 is a separate fix found while auditing. Effort was 3, not 2: 46
+    single-line mutations were each run against the tests."

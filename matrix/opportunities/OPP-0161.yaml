@@ -1,0 +1,18 @@
+id: OPP-0161
+title: "Print text that is not from the bus safely: GitHub text and uncaught errors"
+type: build
+pillar: security-stability
+status: candidate
+summary: "Found by the OPP-0128 audit (decision 0074), outside its scope because
+  the text is not read from the bus. Rows, by command and line of src/cli.ts at
+  1d0ec54: `steer pull` 1870, `branches prune` 1593, `issues sync` 2296 (text
+  from GitHub); the review gate's commit status description sent by `setStatus`
+  (src/review/github.ts); an uncaught error that is not a bus conflict, printed
+  by Node with its message as written (the `throw e` at 2316); the `externalOf`
+  warning line. Apply the rules of decision 0074 with a hostile-value test per
+  line."
+source:
+  - OPP-0128
+depends_on: []
+agent_mode: agent+review
+acceptance: []
