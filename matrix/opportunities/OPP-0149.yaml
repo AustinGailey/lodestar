@@ -14,6 +14,7 @@ summary: "Split from OPP-0119 (decision 0070). In verified mode the legal gate
   src/warroom/commands.ts."
 source:
   - OPP-0119
+  - OPP-0172
 depends_on: []
 agent_mode: agent+review
 acceptance:

@@ -407,15 +407,25 @@ While it is on:
   | `release <full 40-hex sha>: Approved` | the `release` check | the sha is this checkout's `HEAD` and the working tree is clean; anything unreadable waits |
   | `pi PI-NN: Approved` (other text rejects) | `lodestar pi select` / `pi reject`, recorded as `by: github:<login>` | written after the newest commit on main touching the PI file; a failed read decides nothing |
   | `sprint SPRINT-NN: Approved` | `lodestar sprint accept`, recorded as `by: github:<login>` | the same anchor, on the sprint file |
-  | `post <id or handle>: hold` | lets any agent record that rejection with `lodestar posts reject` | the newest counted line for the post, after it was queued, is a hold |
+  | `post <id or handle>: hold` | lets any agent record that rejection with `lodestar posts reject` | the newest counted line for the post, after it was queued, is a hold, and it was read with an account agents do not share (an `ok` read) |
+
+  A hold stops a post from a shared read too, but nothing is written to a file or a record from
+  one: while agents use a listed login's account nobody can tell who wrote a line, so a post's
+  rejection, a PI decision and a sprint acceptance are recorded only from an `ok` read. A
+  rejection keeps the agent that ran the command as `decidedBy`; `posts reject` prints who recorded
+  it and which listed login decided it. `pi select`, `pi reject`, `sprint accept` and
+  `posts reject` take this path when verified mode is on in this checkout or in main as last
+  fetched, so a checkout cut before main turned it on cannot decide on the bus. `quick` reads no
+  order line (its item is new): its refusal names the line a listed login writes once the item
+  exists.
 
 - **Not yet on GitHub (OPP-0149).** The legal gate, the spend cap and its lift, and Observatory
   commands have no GitHub route yet. While verified mode is on they refuse their bus path and say
   so, and a weekly cap set on the bus stops counting (the `spend:` key of `lodestar.yaml` still
   applies). Without a decisions issue a publish hold window cannot pass, and no decision line
-  above can be read. Checks in `auto` are unaffected. Checking who last changed `lodestar.yaml`
-  itself is OPP-0120. Holding or approving a post, pausing pickup and the heading have a route:
-  steering by reply, below.
+  above can be read. Checks in `auto` are unaffected. Who last changed `lodestar.yaml` on main is
+  checked before its policy counts (decision 0071). Holding or approving a post, pausing pickup
+  and the heading have a route: steering by reply, below.
 
 ### Steering by reply
 
