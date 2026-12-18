@@ -3,7 +3,7 @@ title: "Steering: a shared read's silence and a bus human pass a post's hold
   when main has verified mode on and the checkout has it off"
 type: build
 pillar: governance
-status: scored
+status: done
 summary: "Two neighbours of OPP-0142's fix (decision 0075), both with verified
   mode on in lodestar.yaml on main and off in the working checkout, as in a
   worktree cut before main turned it on. (a) The steering read is shared (the
@@ -23,7 +23,42 @@ source:
   - OPP-0142
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "Main verified on, checkout off, read shared, nothing counted on the issue: a
+    queued post that waits for a human (publish human; publish hold with no
+    per-post window; a per-post window above 0) is refused by steeredPublish
+    inside the window and after it, whoever base says is deciding; the refusal
+    starts with the shared read's reason, names the issue from the read and
+    says how it ends. A refusal from base is returned as the same object."
+  - "Main verified on, checkout off, read ok, nothing counted: an actor with the
+    human role is judged as an agent, so it waits inside a hold window and under
+    publish human, with the hint that a listed login can pass it; registered,
+    unregistered or with no human set given. An unregistered human-role id
+    passes what an agent passes (an elapsed window, an unedited approval on
+    GitHub) and is still refused as the author and at a pending legal gate."
+  - "With steering on, an actor with the human role does not skip the author,
+    legal and window rules in any read state (ok silent, ok approved on GitHub,
+    shared, missing), and a bus human's legal pass does not satisfy a human
+    legal gate. In shared and missing, a human-role actor that passes the agent
+    rules on a post with no hold gets the agent rules' verdict, not base's."
+  - "Unchanged, each with a test: steering off or inert, a post that is not
+    queued and a setup with no read return base's own object, for an agent and
+    for a bus human; a post with no hold keeps base's own object for an agent
+    that passes the agent rules, in shared and missing; a counted hold still
+    refuses first in ok and shared; an unedited post ID: Approved read in ok
+    still passes the window and the publish check; a successful silent read
+    still passes an elapsed window; from a checkout with verified on, with a
+    human set given, every verdict is deep-equal to before. With no human set
+    given and a human legal gate it is refused (not a human) in ok, shared and
+    missing, pinned by two tests."
+  - "Nothing is decided by matching reason text. steeredPublish makes no call.
+    Tests use fixtures only (real readSteering, real publishInVerified, temp
+    checkouts, a fetch trap)."
+  - "Only src/autonomy/steer.ts changes in src. src/autonomy/verified.ts,
+    src/cli.ts, src/publish, src/warroom, test/steer.test.ts,
+    test/verified.test.ts and docs/autonomy.md are untouched, and
+    test/steer.test.ts, test/verified.test.ts and
+    test/steer-missing-read.test.ts pass unchanged."
 scores:
   value: 3
   time_criticality: 1
@@ -56,3 +91,18 @@ rationale:
   effort: "OPP-0142 took 2 for one branch with a decision record and a mutation
     table; two branches, one shared with OPP-0150, is a 3. Confidence medium.
     Evidence: OPP-0142, src/autonomy/steer.ts, test/steer-missing-read.test.ts."
+actuals:
+  effort: 3
+  completed_at: '2026-12-18'
+  pr: https://github.com/AustinGailey/lodestar/pull/92
+  notes: "Both cases reproduced with fixtures and fixed inside steeredPublish (decision 0077): with
+    steering on, an actor with the human role is judged as an agent and no bus identity counts as a
+    human for the legal gate; a shared read keeps a post that waits for a human shut; a post with
+    no hold in shared and missing also needs the agent rules. Reproducing (b) showed the same line
+    let a bus human skip the legal gate in every read state, which the plan reviewer ruled in. One
+    verdict turns from WAIT to GO (an unregistered human-role id is judged as the agent it is), and
+    a caller that gives no human set is refused under a human legal gate; both are pinned and in
+    0077. Policy and config from the checkout, the Observatory approve path, posts legal and posts
+    reject, and steering inert from a stale checkout stay with OPP-0150. OPP-0172 is the follow-up
+    for a human legal gate that nothing can pass in verified mode. As estimated: a small source
+    change, most of the work in the test grid and the mutation table."

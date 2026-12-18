@@ -1,0 +1,24 @@
+id: OPP-0172
+title: "Verified mode with a human legal gate: no bus identity can record a
+  legal pass that counts, and the hint to approve on GitHub leads to a refusal"
+type: build
+pillar: governance
+status: candidate
+summary: "With verified mode on and legal.gate human (or a kind or channel in
+  human_kinds), the publish check gives approveVerdict an empty human set, so a
+  legal pass recorded by any bus identity is refused (the legal pass is from X,
+  not a human) and nothing on GitHub records one. A queued post under that gate
+  can therefore never be approved. The ok refusal from steeredPublish still ends
+  with the hint that a listed login can pass it with a comment line post ID:
+  Approved, but that line only passes the hold window and the publish check; the
+  legal rule then refuses it. This is today's behaviour on a checkout with
+  verified mode on, found while building OPP-0158 (decision 0077), which did not
+  change it. It belongs with the legal route in OPP-0119: either a listed
+  login's line on the decisions issue passes the legal gate, or the refusal says
+  plainly that a human legal gate has no route in verified mode and how to end
+  it."
+source:
+  - OPP-0158
+depends_on: []
+agent_mode: agent+review
+acceptance: []
