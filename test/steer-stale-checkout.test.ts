@@ -155,8 +155,8 @@ const LEGAL_PENDING = 'waiting at the legal gate: an agent other than its author
 const notAHuman = (by: string) => `the legal pass is from ${by}, not a human; a human must record a pass`;
 const HELD = `held on GitHub: \`post ${POST_ID}: ...\` by octocat (${COMMENT_URL}), so it is not published. ${VERIFIED_NOTE}`;
 /** The verified publish verdict's own words on a checkout with verified on (src/autonomy/verified.ts). */
-const NO_ROUTE = `. ${VERIFIED_NOTE}; a human's post decision has no GitHub route yet (OPP-0119)`;
-const CANT_PASS = `${VERIFIED_NOTE}. This post's hold window can't pass, because a human's objection to a post can't be read from GitHub yet (OPP-0119): set the publish check to auto with no hold, or humans.verified: false`;
+const NO_ROUTE = `. ${VERIFIED_NOTE}; the only human say on a post that can count is a listed login's comment line on the decisions issue (humans.decisions_issue, decision 0050)`;
+const CANT_PASS = `${VERIFIED_NOTE}. This post's hold window can't pass, because a human's objection to a post can't be read from GitHub yet in a way that makes silence count: that takes a decisions issue (humans.decisions_issue, decision 0050) read with an account agents don't share, and no bus identity counts as a human: set the publish check to auto with no hold, or humans.verified: false`;
 const no = (reason: string): Verdict => ({ ok: false, reason });
 
 // ---------------------------------------------------------------------------------------------

@@ -346,6 +346,14 @@ test('answers: fixed words only, starting `lodestar:`, never a login, an id or t
     { kind: 'heading', heading: null },
     { kind: 'plan', opp: 'OPP-0052', approve: true },
     { kind: 'plan', opp: 'OPP-0052', approve: false },
+    { kind: 'order', opp: 'OPP-0052', approve: true },
+    { kind: 'order', opp: 'OPP-0052', approve: false },
+    { kind: 'release', sha: 'a'.repeat(40), approve: true },
+    { kind: 'release', sha: 'a'.repeat(40), approve: false },
+    { kind: 'pi', id: 'PI-01', approve: true },
+    { kind: 'pi', id: 'PI-01', approve: false },
+    { kind: 'sprint', id: 'SPRINT-01', approve: true },
+    { kind: 'sprint', id: 'SPRINT-01', approve: false },
   ];
   const texts = [answerText({ comment: 42, outcome: 'not listed' })];
   for (const r of routes) {

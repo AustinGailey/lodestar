@@ -188,9 +188,9 @@ export function withVerifiedNote(repo: string, v: Verdict, what?: string): Verdi
   return { ok: false, reason: `${v.reason}. ${VERIFIED_NOTE}${what ? `; ${what}` : ''}` };
 }
 
-/** A decision that has no GitHub route yet in verified mode (follow-up OPP-0119). */
+/** A decision that has no GitHub route yet in verified mode (follow-up OPP-0149; decision 0070 routed the rest). */
 export function noGithubRouteYet(what: string): string {
-  return `${VERIFIED_NOTE}. ${what} has no GitHub route yet (OPP-0119), so it can't be decided while verified mode is on: set humans.verified: false in ${CONFIG} on main (a PR a listed login approves) to decide it on the bus`;
+  return `${VERIFIED_NOTE}. ${what} has no GitHub route yet (OPP-0149), so it can't be decided while verified mode is on: set humans.verified: false in ${CONFIG} on main (a PR a listed login approves) to decide it on the bus`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -760,15 +760,17 @@ export function mergeInputs(access: Access, mode: 'human' | 'hold' | 'auto', got
 }
 
 /**
- * The publish check in verified mode. Approving a post is an agent's act here (no GitHub route for
- * the human yet, OPP-0119), and a hold window waits for a human objection that verified mode can't
- * read yet, so no window may pass: only a post with no hold at all goes through.
+ * The publish check in verified mode, as this checkout reads it. No bus identity decides a post as a
+ * human here, and this check reads nothing from GitHub: a listed login's `post ID:` line is read by
+ * the steered check (`steeredPublish`, decision 0050), which calls this one when it has nothing to
+ * read. So no hold window may pass here: only a post with no hold at all goes through. Both
+ * sentences are fixed words, true whether steering is inert, off on main, unread or shared.
  */
 export function publishInVerified(repo: string, policy: Policy, config: PublishConfig, post: { kind?: string; channel: string }, v: Verdict): Verdict {
   if (!verifiedConfig(repo)) return v;
-  if (!v.ok) return { ok: false, reason: `${v.reason}. ${VERIFIED_NOTE}; a human's post decision has no GitHub route yet (OPP-0119)` };
+  if (!v.ok) return { ok: false, reason: `${v.reason}. ${VERIFIED_NOTE}; the only human say on a post that can count is a listed login's comment line on the decisions issue (humans.decisions_issue, decision 0050)` };
   const window = holdHoursFor(config, post);
   const held = policy.checks.publish === 'human' || (window === undefined ? policy.checks.publish === 'hold' : window > 0);
   if (!held) return v;
-  return { ok: false, reason: `${VERIFIED_NOTE}. This post's hold window can't pass, because a human's objection to a post can't be read from GitHub yet (OPP-0119): set the publish check to auto with no hold, or humans.verified: false` };
+  return { ok: false, reason: `${VERIFIED_NOTE}. This post's hold window can't pass, because a human's objection to a post can't be read from GitHub yet in a way that makes silence count: that takes a decisions issue (humans.decisions_issue, decision 0050) read with an account agents don't share, and no bus identity counts as a human: set the publish check to auto with no hold, or humans.verified: false` };
 }

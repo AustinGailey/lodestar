@@ -1,0 +1,19 @@
+id: OPP-0173
+title: A post decision recorded for a GitHub hold names its authority in a field
+  of its own
+type: build
+pillar: governance
+status: candidate
+summary: "In verified mode an agent records a post's rejection on the bus after
+  a listed login's hold on the decisions issue (decision 0070). The record keeps
+  the agent as decidedBy and carries the listed login and the comment link only
+  inside the free-text reason. Add a structured field for the authority (the
+  github login and the comment link) to the post record, written only by that
+  path, checked on read, and shown by posts list and the Observatory as a field,
+  so a reader never parses the reason to learn who decided. Evidence:
+  decideTransition in src/bus/posts.ts, src/autonomy/github-decisions.ts."
+source:
+  - OPP-0119
+depends_on: []
+agent_mode: agent+review
+acceptance: []

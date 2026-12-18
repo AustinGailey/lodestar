@@ -158,7 +158,7 @@ async function missing(c: Cause, calls: string[] = []): Promise<Steering> {
 const shut = (reason: string, issue: number) =>
   `${reason}. ${VERIFIED_NOTE}; a listed login can hold this post on ${issue ? `issue #${issue}` : 'the decisions issue'}, and while that can't be read its hold window stays shut. It ends when the decisions issue can be read again`;
 /** The verified publish verdict's own refusals (src/autonomy/verified.ts), which stay its own. */
-const BASE_INSIDE = `on hold for a human: 1.0h left in the 2h window. ${VERIFIED_NOTE}; a human's post decision has no GitHub route yet (OPP-0119)`;
+const BASE_INSIDE = `on hold for a human: 1.0h left in the 2h window. ${VERIFIED_NOTE}; the only human say on a post that can count is a listed login's comment line on the decisions issue (humans.decisions_issue, decision 0050)`;
 const BASE_ELAPSED = /^verified mode is on .* This post's hold window can't pass, because a human's objection to a post can't be read from GitHub yet/;
 
 // ---------------------------------------------------------------------------------------------
