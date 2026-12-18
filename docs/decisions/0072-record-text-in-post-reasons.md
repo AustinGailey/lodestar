@@ -20,7 +20,8 @@ post.
 - **Every record-written field in a reason goes through `recordText`** (`src/bus/posts.ts`): one
   bounded line that keeps letters, digits, spaces and `. - _ : / @ + ,`. When nothing printable is
   left, the reason uses this code's own words ("an identity that cannot be shown"). A legal note
-  is bounded at 200 characters, every other field at 100, the quoted schedule of an unreadable time at 40.
+  is bounded at 200 characters, every other field at 100 (a schedule in `scheduled for ...` included), the quoted schedule of an
+  unreadable time at 40.
 - **Only what is printed changes.** Every rule still compares the raw fields, so no verdict changes.
 - **A comment line names a post only when its id is a plain post id** (`commentId`, the test
   `publishedCommand` uses). Any other id prints as the word `ID`. This covers the send step
