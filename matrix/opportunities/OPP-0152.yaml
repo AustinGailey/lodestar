@@ -1,0 +1,44 @@
+id: OPP-0152
+title: Durable logical roles, modelled apart from live worker sessions
+type: build
+pillar: governance
+status: candidate
+summary: "Today a role is one of four words on a presence record
+  (src/bus/agents.ts), and a presence record is a session that comes and goes.
+  Nothing durable says which roles a project has, which role answers to which,
+  or which sessions are filling a role right now. Add a role registry on main:
+  each logical role has a stable id, a title, an optional parent role and a
+  project scope. Loading it rejects a duplicate id, a parent that does not
+  exist and a parent cycle, naming the roles involved. Live bus agents are
+  workers: a pure function maps each presence record onto the role it fills,
+  so one role can have none, one or many workers. A repo with no registry gets
+  the four roles the bus already knows (buddy, builder, reviewer, human) under
+  the same ids, so every current bus agent maps without a change to the bus
+  format or to who counts as a human or a reviewer. The registry reuses the
+  Buddy runtime's manifest parsing (src/runtime/manifest.ts) instead of a
+  second loader, and a role may name the Buddy that fills it. First slice of a
+  read-only Observatory ownership map for Lodestar managing itself."
+source:
+  - chat:2026-12-17
+depends_on: []
+agent_mode: agent+review
+acceptance:
+  - "A role registry file on main is parsed with the runtime's manifest
+    conventions: each role has a stable id, a title, an optional parent and an
+    optional project scope; unknown fields are refused"
+  - "Loading refuses a duplicate role id, a parent that is not in the
+    registry and a parent cycle (a role that is its own ancestor), each with a
+    message naming the role ids"
+  - "A pure function maps bus presence records onto roles as workers; a role
+    can have zero, one or many workers, and a worker whose bus role has no
+    registry entry is reported, not dropped"
+  - "With no registry file the four bus roles are the registry, under their
+    current ids; presence records, rolesOf, humansOf and reviewersOf are
+    unchanged (a test)"
+  - "`lodestar validate` checks the registry offline; nothing here writes to
+    the bus or changes a gate"
+  - "Tests are offline and use synthetic roles and agents only"
+rationale:
+  effort: "Provisional 5 (raw guess 5, `lodestar velocity`: build items run
+    x1.01, use 5). One module with a schema and graph checks, a mapping
+    function, a validate hook, a doc section and tests."

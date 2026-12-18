@@ -1,0 +1,28 @@
+id: OPP-0154
+title: quick-prune test reads TAP lines that Node 23 no longer prints by default
+type: build
+pillar: security-stability
+status: candidate
+summary: "test/quick-prune.test.ts reruns one of its own tests in a child
+  process and matches `# pass 1` and `# fail 0` in the child's output. Those
+  are TAP lines. On Node 22 a test run whose output is not a terminal prints
+  TAP; on Node 23 it prints the spec format (`ℹ pass 1`), so the test fails
+  although the child passed, and `npm run check` cannot pass on Node 23.
+  package.json allows Node 22 and later, and CI runs 22 only, so CI does not
+  see it. Found while running the check for an intake run on Node 23.11. Ask
+  the child for TAP explicitly (`--test-reporter=tap`), and look for the same
+  assumption in the other tests that read a child test run's output."
+source:
+  - OPP-0151
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - "The child run in test/quick-prune.test.ts names its reporter, so the
+    test passes on Node 22 and on Node 23"
+  - "Any other test that parses a child test run's summary lines does the
+    same"
+  - "`npm run check` passes on Node 23 with no other change"
+rationale:
+  effort: "Provisional 1 (raw guess 1, `lodestar velocity`: build items run
+    x1.01, use 1). One argument in one test, and a search for the same
+    pattern."
