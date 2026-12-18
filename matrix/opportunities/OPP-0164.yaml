@@ -1,0 +1,45 @@
+id: OPP-0164
+title: Score the candidates from the 2026-12-18 follow-ups (scoring run)
+type: skill
+pillar: risks-opportunities
+status: done
+summary: "One-off ask, registered with `lodestar quick`: Score the candidates
+  from the 2026-12-18 follow-ups (scoring run)"
+source:
+  - quick:buddy-6d03
+scores:
+  value: 3
+  time_criticality: 3
+  risk_reduction: 1
+  feasibility: 9
+  effort: 1
+  toil_hours_per_week: 0
+rationale:
+  value: "Placeholder from `lodestar quick`: someone asked for it in passing;
+    nobody weighed its value."
+  time_criticality: "Placeholder from `lodestar quick`: asked for now, with no deadline given."
+  risk_reduction: "Placeholder from `lodestar quick`: no risk was named with the ask."
+  feasibility: "Placeholder from `lodestar quick`: the agent taking it is already doing it."
+  effort: "Placeholder from `lodestar quick`: a one-off ask is small by
+    definition. Record the real effort in actuals."
+depends_on: []
+agent_mode: autonomous
+acceptance:
+  - Score the candidates from the 2026-12-18 follow-ups (scoring run)
+actuals:
+  effort: 2
+  completed_at: '2026-12-18'
+  pr: https://github.com/AustinGailey/lodestar/pull/89
+  notes: "Scoring run over the eight candidates the 2026-12-18 changes left behind (PRs 84, 86, 87
+    and 88; decisions 0074 and 0075). All eight scored with `lodestar score`, a reason, confidence
+    and evidence per score, after reading each file, the code it names, its thread and the actuals
+    of its source item: OPP-0156, 0157, 0158, 0159, 0160, 0161, 0162, 0163. Velocity calibration
+    for build items is x1.02, so every effort is the raw guess. OPP-0159 and OPP-0160 sit at the
+    feasibility floor: the first waits in part for open PR 80 and for code other agents are
+    changing, the second is Observatory work whose design the human decides. OPP-0162 ranks first
+    of the eight (its need is already in a public bus message). OPP-0156's summary gained two notes
+    from the review of its source change, both checked in the code. Acceptance lists were left as
+    they are: scoring never edits acceptance; the lines a builder's plan should carry are in the
+    rationale (OPP-0162 risk_reduction, OPP-0163 risk_reduction) and in the PR body. One new
+    candidate, not scored: OPP-0165, reproduced on a temp bus. Ran over the placeholder 1: eight
+    items to dig into and one reproduction is a 2."

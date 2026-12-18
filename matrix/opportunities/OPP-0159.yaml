@@ -3,7 +3,7 @@ title: Clean record fields where refusals and reasons are worded (autonomy,
   dispatch, posts run)
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: "Left raw by OPP-0128 (decision 0074) because other open work edits the
   same code. Rows, by command and line of src/cli.ts at 1d0ec54: `autonomy show`
   571 and `autonomy set` 597 (`describe(policy)`: setBy, setAt); the six
@@ -20,3 +20,33 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 3
+  time_criticality: 1
+  risk_reduction: 3
+  feasibility: 5
+  effort: 5
+  toil_hours_per_week: 0
+rationale:
+  value: "Closes the rows OPP-0128 left raw where refusals and reasons are worded,
+    so its second acceptance criterion (every command) can be met; same value as
+    OPP-0128. Confidence high. Evidence: OPP-0128, pr:#88,
+    docs/decisions/0074-bus-text-on-a-terminal.md."
+  time_criticality: "Nothing waits on it, and starting now would collide with open
+    work on the same lines, so it loses nothing by waiting. Confidence high.
+    Evidence: pr:#80, docs/decisions/0074-bus-text-on-a-terminal.md."
+  risk_reduction: "Same risk class as OPP-0128 (3): fields from a bus record shown
+    as written in a refusal or a reason; fail already cleans the bytes of each
+    line, so what is left is narrower. Confidence medium. Evidence: OPP-0128,
+    src/cli.ts, src/bus/render.ts."
+  feasibility: "At the floor, not above: the autonomy check block of src/cli.ts is
+    edited by open PR 80 and those rows wait for it to merge; src/bus/claims.ts,
+    src/dispatch and src/publish are being changed by other agents, so each row
+    there needs a look at claims and open PRs first. The autonomy show and set,
+    dispatch print and posts run rows can be built today; the item may need a
+    split. Confidence medium. Evidence: pr:#80, src/cli.ts, src/bus/claims.ts,
+    src/dispatch/dispatch.ts, src/publish/rules.ts."
+  effort: "OPP-0128 took 3 for one file nobody else held; this has about fifteen
+    lines in src/cli.ts plus wording in three other modules, one hostile-value
+    test per line, and rebases onto other agents' changes. Confidence medium.
+    Evidence: OPP-0128, OPP-0138, src/cli.ts."

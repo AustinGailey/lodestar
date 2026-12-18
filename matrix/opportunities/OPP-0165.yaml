@@ -1,0 +1,22 @@
+id: OPP-0165
+title: "Report and next: check the shape of an incident record's embedded item
+  when it is read"
+type: build
+pillar: security-stability
+status: candidate
+summary: An open incident record on the bus whose embedded fix item lacks fields
+  the scorer expects makes lodestar report and lodestar next stop with an
+  uncaught TypeError (src/matrix/score.ts, reached through nextReady from
+  buildReport in src/report/report.ts). The incident reader
+  (src/bus/incidents.ts) should check the embedded item against the Opportunity
+  schema on read and skip a record that fails it, as it already skips other
+  malformed records, with the skipped path reported; a test on a temp bus should
+  show report and next finish with such a record present.
+rationale:
+  effort: "Provisional 2 (raw guess 2; `lodestar velocity` suggests 2 for build
+    items). One check in the reader and tests for report and next on a temp bus."
+source:
+  - OPP-0128
+depends_on: []
+agent_mode: agent+review
+acceptance: []

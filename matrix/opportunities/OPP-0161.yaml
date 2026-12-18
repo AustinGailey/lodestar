@@ -2,7 +2,7 @@ id: OPP-0161
 title: "Print text that is not from the bus safely: GitHub text and uncaught errors"
 type: build
 pillar: security-stability
-status: candidate
+status: scored
 summary: "Found by the OPP-0128 audit (decision 0074), outside its scope because
   the text is not read from the bus. Rows, by command and line of src/cli.ts at
   1d0ec54: `steer pull` 1870, `branches prune` 1593, `issues sync` 2296 (text
@@ -16,3 +16,29 @@ source:
 depends_on: []
 agent_mode: agent+review
 acceptance: []
+scores:
+  value: 2
+  time_criticality: 1
+  risk_reduction: 3
+  feasibility: 8
+  effort: 3
+  toil_hours_per_week: 0
+rationale:
+  value: "Six print sites for text that comes from GitHub or from an uncaught
+    error, not from the bus; fewer people can write that text than can write a
+    bus record, so one below OPP-0128. Confidence medium. Evidence:
+    docs/decisions/0074-bus-text-on-a-terminal.md, OPP-0128, src/cli.ts."
+  time_criticality: "Nothing waits on it. Confidence high. Evidence:
+    docs/decisions/0074-bus-text-on-a-terminal.md."
+  risk_reduction: "Same class as OPP-0128 (3): text someone else wrote printed as
+    written, here issue and branch text from GitHub and the status description
+    sent to it. Confidence medium. Evidence: OPP-0128, src/review/github.ts,
+    src/cli.ts."
+  feasibility: "The three rules and their helpers exist; the lines sit outside the
+    autonomy check block that open PR 80 edits, though in the same file, so a
+    rebase is likely. Confidence high. Evidence: src/bus/render.ts,
+    src/untrusted.ts, src/cli.ts, src/review/github.ts, pr:#80."
+  effort: "Six sites and a test each, proven by reverting the line; OPP-0128 took
+    3 for many more lines, but the uncaught-error path and the status
+    description each need a new test setup. Confidence medium. Evidence:
+    OPP-0128, src/cli.ts, src/review/github.ts."
