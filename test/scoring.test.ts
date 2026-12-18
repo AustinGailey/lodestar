@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
@@ -13,7 +13,7 @@ import { fixItem } from '../src/bus/incidents.ts';
 import { loadMatrix } from '../src/matrix/load.ts';
 import { nextReady, pickVerdict } from '../src/matrix/next.ts';
 import { quickItem } from '../src/matrix/quick.ts';
-import { LEGACY_FILE, SCORE_KEYS, checkRationale, legacyLine, loadLegacy, missingRationale } from '../src/matrix/rationale.ts';
+import { SCORE_KEYS, checkRationale, missingRationale } from '../src/matrix/rationale.ts';
 import { ScoreProposal, applyScores, decide, openQuestions, questionMarker, questionText, refForm, scoreRefusal, type DecideContext } from '../src/matrix/scoring.ts';
 import { Opportunity } from '../src/matrix/schema.ts';
 import { makeRemote } from './helpers.ts';
@@ -65,75 +65,80 @@ const ctx = (over: Partial<DecideContext> = {}): DecideContext => ({ effortSugge
 test('rationale rule: an open scored item needs a non-empty reason for each of the five scores', () => {
   const scores = { value: 5, time_criticality: 5, risk_reduction: 5, feasibility: 8, effort: 3 };
   const ok = opp({ status: 'scored', scores, rationale: REASONS });
-  assert.deepEqual(checkRationale([ok], []), []);
+  assert.deepEqual(checkRationale([ok]), []);
 
   const missingKey = opp({ status: 'scored', scores, rationale: { value: 'r', time_criticality: 'r', risk_reduction: 'r', feasibility: 'r' } });
   assert.deepEqual(missingRationale(missingKey), ['effort']);
-  assert.match(checkRationale([missingKey], [])[0]!, /OPP-0002\.yaml: rationale: status "scored" requires a reason for each score; missing effort/);
+  assert.match(checkRationale([missingKey])[0]!, /OPP-0002\.yaml: rationale: status "scored" requires a reason for each score; missing effort/);
 
   const blank = opp({ status: 'selected', scores, acceptance: ['a'], rationale: { ...REASONS, value: '   ' } });
-  assert.match(checkRationale([blank], [])[0]!, /status "selected".*missing value/);
+  assert.match(checkRationale([blank])[0]!, /status "selected".*missing value/);
 
   const none = opp({ status: 'scored', scores });
-  assert.match(checkRationale([none], [])[0]!, /missing value, time_criticality, risk_reduction, feasibility, effort/);
+  assert.match(checkRationale([none])[0]!, /missing value, time_criticality, risk_reduction, feasibility, effort/);
 
   // Candidates, rejected and finished items are outside the rule: no rationale is invented for history.
-  assert.deepEqual(checkRationale([opp(), opp({ id: 'OPP-0003', status: 'rejected' }), opp({ id: 'OPP-0004', status: 'done', scores, acceptance: ['a'], actuals: { effort: 3, completed_at: '2026-12-01' } })], []), []);
+  assert.deepEqual(checkRationale([opp(), opp({ id: 'OPP-0003', status: 'rejected' }), opp({ id: 'OPP-0004', status: 'done', scores, acceptance: ['a'], actuals: { effort: 3, completed_at: '2026-12-01' } })]), []);
 });
 
-test('rationale rule: the legacy list exempts only an open item that still lacks rationale, so it can only shrink', () => {
-  const scores = { value: 5, time_criticality: 5, risk_reduction: 5, feasibility: 8, effort: 3 };
-  const legacy = opp({ status: 'scored', scores });
-  assert.deepEqual(checkRationale([legacy], ['OPP-0002']), []);
-  assert.match(legacyLine(['OPP-0002']), /1 legacy item .*OPP-0002$/);
+// The exemption list this rule once had (OPP-0077 removed it). The name is spelled in two halves so
+// that a search of the repo for it finds only history.
+const OLD_LIST = join('matrix', ['rationale', 'legacy.yaml'].join('-'));
+const OLD_NAME = ['rationale', 'legacy'].join('-');
 
-  const done = opp({ status: 'done', scores, acceptance: ['a'], actuals: { effort: 3, completed_at: '2026-12-01' } });
-  assert.match(checkRationale([done], ['OPP-0002'])[0]!, /rationale-legacy\.yaml: OPP-0002 is done.*remove it from the list/);
-  const fixed = opp({ status: 'scored', scores, rationale: REASONS });
-  assert.match(checkRationale([fixed], ['OPP-0002'])[0]!, /OPP-0002 now has a reason for each score: remove it/);
-  assert.match(checkRationale([opp()], ['OPP-0002'])[0]!, /OPP-0002 is candidate/);
-  assert.match(checkRationale([], ['OPP-0009'])[0]!, /OPP-0009 is not in the matrix/);
-  assert.match(checkRationale([legacy], ['OPP-0002', 'OPP-0002'])[0]!, /listed twice/);
+test('rationale rule: the exemption list file is gone, and no file under src/ names it', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  assert.equal(existsSync(join(root, OLD_LIST)), false);
+  assert.ok(!readdirSync(join(root, 'matrix')).some((f) => f.includes('legacy')));
+  const files = (readdirSync(join(root, 'src'), { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+  assert.ok(files.some((f) => f.endsWith(join('matrix', 'rationale.ts'))) && files.length > 50, 'the walk reaches the folders under src/');
+  for (const f of files) assert.ok(!readFileSync(f, 'utf8').includes(OLD_NAME), `${f} names the list`);
 });
 
-const ORIGINAL_TEN = ['OPP-0008', 'OPP-0009', 'OPP-0010', 'OPP-0014', 'OPP-0016', 'OPP-0018', 'OPP-0019', 'OPP-0020', 'OPP-0021', 'OPP-0022'];
+test('rationale rule: loadMatrix returns opportunities and errors, nothing else', () => {
+  assert.deepEqual(Object.keys(loadMatrix(repoRoot())), ['opportunities', 'errors']);
+});
 
-test('rationale rule on this repo: the matrix validates, and the legacy list holds no id outside the original ten', () => {
-  const { opportunities, errors, legacy } = loadMatrix(repoRoot());
+test('rationale rule on this repo: the matrix validates, and every scored or selected item has all five reasons', () => {
+  const { opportunities, errors } = loadMatrix(repoRoot());
   assert.deepEqual(errors, []);
-  assert.deepEqual(loadLegacy(repoRoot()).ids, legacy);
-  for (const id of legacy) assert.ok(ORIGINAL_TEN.includes(id), `${id} was added to ${LEGACY_FILE}: the list only shrinks`);
-  assert.ok(!legacy.includes('OPP-0008'), 'OPP-0008 is done and off the list');
-  assert.ok(legacy.length <= 9);
-  // Outside the list, every open scored item carries all five reasons.
-  for (const o of opportunities) if ((o.status === 'scored' || o.status === 'selected') && !legacy.includes(o.id)) assert.deepEqual(missingRationale(o), [], o.id);
+  const open = opportunities.filter((o) => o.status === 'scored' || o.status === 'selected');
+  assert.ok(open.length > 0);
+  for (const o of open) assert.deepEqual(missingRationale(o), [], o.id);
 });
 
-test('rationale rule: validate prints the legacy list on every run, and fails on a stale or a foreign entry', () => {
+test('rationale rule: a leftover exemption list is ignored: it exempts nothing, prints nothing and is not an error', () => {
   const { clones: [a] } = makeRemote(1);
   const dir = join(a!, 'matrix', 'opportunities');
-  const item = (id: string, extra = '') => `id: ${id}\ntitle: Legacy thing\ntype: build\npillar: golden-path\nstatus: scored\nsummary: s\nsource: [t]\nscores: { value: 5, time_criticality: 5, risk_reduction: 5, feasibility: 8, effort: 3 }\nagent_mode: autonomous\n${extra}`;
+  const item = (id: string, extra = '') => `id: ${id}\ntitle: Old thing\ntype: build\npillar: golden-path\nstatus: scored\nsummary: s\nsource: [t]\nscores: { value: 5, time_criticality: 5, risk_reduction: 5, feasibility: 8, effort: 3 }\nagent_mode: autonomous\n${extra}`;
+  const ERROR = 'OPP-0002.yaml: rationale: status "scored" requires a reason for each score; missing value, time_criticality, risk_reduction, feasibility, effort (`lodestar score` writes them)';
+  // What an old checkout may still hold: the item named, named twice, an unknown id, a file the old
+  // schema refused, and a file that is not YAML.
+  const leftovers = ['ids: [OPP-0002]\n', 'ids: [OPP-0002, OPP-0002]\n', 'ids: [OPP-0044]\n', 'ids: nope\n', 'ids: [unclosed\n'];
+
+  // An open scored item without reasons fails, with no list file and with each leftover.
   writeFileSync(join(dir, 'OPP-0002.yaml'), item('OPP-0002'));
-  let r = run(a!, ['validate']);
-  assert.equal(r.code, 1);
-  assert.match(r.err, /OPP-0002\.yaml: rationale: status "scored" requires a reason for each score/);
+  const bare = run(a!, ['validate']);
+  assert.equal(bare.code, 1);
+  assert.equal(bare.out, '');
+  assert.equal(bare.err, `error: 1 problem(s):\n  ${ERROR}\n`);
+  assert.deepEqual(loadMatrix(a!).errors, [ERROR]);
+  for (const text of leftovers) {
+    writeFileSync(join(a!, OLD_LIST), text);
+    assert.deepEqual(run(a!, ['validate']), bare, text);
+    assert.deepEqual(loadMatrix(a!).errors, [ERROR], text);
+  }
 
-  writeFileSync(join(a!, LEGACY_FILE), 'ids: [OPP-0002]\n');
-  r = run(a!, ['validate']);
-  assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /rationale: 1 legacy item .*shrink-only\): OPP-0002\nok: 2 opportunities valid/);
-
-  // The item gets its rationale: the entry must go.
+  // With its reasons the item passes, and validate prints the `ok:` line alone, whatever the file says.
+  rmSync(join(a!, OLD_LIST));
   writeFileSync(join(dir, 'OPP-0002.yaml'), item('OPP-0002', 'rationale: { value: r, time_criticality: r, risk_reduction: r, feasibility: r, effort: r }\n'));
-  r = run(a!, ['validate']);
-  assert.equal(r.code, 1);
-  assert.match(r.out, /OPP-0002/, 'the list is printed even when validation fails');
-  assert.match(r.err, /OPP-0002 now has a reason for each score: remove it from the list/);
-
-  writeFileSync(join(a!, LEGACY_FILE), 'ids: [OPP-0044]\n');
-  assert.match(run(a!, ['validate']).err, /OPP-0044 is not in the matrix/);
-  writeFileSync(join(a!, LEGACY_FILE), 'ids: nope\n');
-  assert.match(run(a!, ['validate']).err, /rationale-legacy\.yaml: ids/);
+  const fine = run(a!, ['validate']);
+  assert.deepEqual(fine, { code: 0, out: 'ok: 2 opportunities valid\n', err: '' });
+  for (const text of leftovers) {
+    writeFileSync(join(a!, OLD_LIST), text);
+    assert.deepEqual(run(a!, ['validate']), fine, text);
+    assert.deepEqual(loadMatrix(a!).errors, [], text);
+  }
 });
 
 test('rationale rule: the items the CLI itself creates as scored carry all five reasons', () => {

@@ -97,10 +97,7 @@ feasibility floor and the spend cap alone, so what agents may pick is decided as
 
 **The rule.** `lodestar validate` fails when a `scored` or `selected` item lacks a non-empty
 `rationale` entry for any of `value`, `time_criticality`, `risk_reduction`, `feasibility`, `effort`.
-`done`, `rejected` and `candidate` items are outside it: no reason is invented for history. Items
-scored before the rule are named in `matrix/rationale-legacy.yaml`, which `validate` prints on every
-run. That list only shrinks: an entry whose item is finished, rejected or has its rationale is an
-error until it is removed, and nothing may be added to it.
+`done`, `rejected` and `candidate` items are outside it: no reason is invented for history.
 
 ## Velocity and estimate calibration
 `npx lodestar velocity` reads every `done` item: actual points finished per week (the last 8

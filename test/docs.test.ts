@@ -125,7 +125,7 @@ test('skills: the Buddy skill has a scoring step that digs first, asks instead o
   assert.equal(ScoreProposal.safeParse(YAML.parse(example)).success, true);
   const guide = read('matrix/README.md');
   assert.match(guide, /^## Scoring a candidate, with a reason per score$/m);
-  assert.ok(guide.includes('matrix/rationale-legacy.yaml'));
+  assert.ok(!guide.includes('rationale-legacy'), 'the guide names no exemption list');
   assert.ok(read('src/cli.ts').includes("case 'score':"));
 });
 
