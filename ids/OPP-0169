@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0169",
+  "agent": "builder-0161",
+  "title": "Print matrix text outside table() safely (issues sync titles and the like)",
+  "at": "2026-12-18T12:19:13.961Z"
+}
