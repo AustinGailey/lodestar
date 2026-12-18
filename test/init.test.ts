@@ -141,10 +141,14 @@ test('init: the manual and the init block both say what an author does under any
       'The same holds for the reviewer of a plan where the plan check is `auto`',
     ]) assert.ok(part.issued.includes(said), `${what}: issued says ${JSON.stringify(said)}`);
     assert.ok(!/\b(always|every plan)\b/i.test(part.issued), `${what}: no promise that a plan reviewer is always issued`);
+    // Request first, then wait: both texts say it, each in its own case.
+    assert.ok(/request review( as in step 3)? and wait for the reviewer the dispatcher issues/i.test(part.issued), `${what}: issued says to request review, then wait`);
     for (const wait of ['wait for the reviewer', 'ask the human', '--kind blocker']) assert.ok(!part.any.includes(wait), `${what}: ${wait} is not under any`);
     assert.ok(part.closing.startsWith(CLOSING), `${what}: the closing rule stands outside both modes`);
     for (const quoted of Object.values(QUOTED)) assert.ok(step.includes(quoted), `${what}: quotes ${JSON.stringify(quoted)}`);
   }
+  // In the manual the closing rule is its own paragraph at the step's indent, not a line of the `issued` bullet.
+  assert.ok(read(lodestarRoot(), 'CLAUDE.md').includes(`(\`docs/dispatch.md\`).\n\n   ${CLOSING}\n5. `), 'the manual: the closing rule is a paragraph of step 4, outside the bullets');
   const [manual, block] = reviewSteps();
   assert.ok(manual!.step.includes('must come from a *different* agent') && block!.step.includes('comes from a different agent'));
   assert.ok(modes(block!.step, block!.anyMark, block!.issuedMark, 'the init block').any.includes('which must not run `hello`'), 'the block keeps the hello rule');
