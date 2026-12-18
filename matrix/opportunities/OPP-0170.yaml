@@ -1,0 +1,21 @@
+id: OPP-0170
+title: "oneLineText is not the hidden() predicate: GitHub text it cleans can
+  keep invisible characters"
+type: build
+pillar: security-stability
+status: candidate
+summary: "Found by OPP-0161. `oneLineText` (src/autonomy/routes.ts) strips C0
+  and C1 controls and a hand-listed set of bidi and zero-width characters, not
+  everything `hidden()` in src/untrusted.ts names: tag characters, variation
+  selectors, U+00AD, U+2060 to U+2065 and the fillers pass. It words
+  `answerText` (posted on GitHub and printed by `steer pull`, where OPP-0161 now
+  shows it through `visible`) and many reasons in src/autonomy that reach a
+  terminal through the autonomy checks. Build it on the one predicate, or show
+  its output by the rules of decision 0074 where it is printed; check which
+  reasons OPP-0159 already covers so that nothing is done twice. Waits for the
+  open work on src/autonomy/routes.ts to land."
+source:
+  - OPP-0161
+depends_on: []
+agent_mode: agent+review
+acceptance: []

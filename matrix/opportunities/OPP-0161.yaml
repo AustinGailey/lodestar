@@ -2,7 +2,7 @@ id: OPP-0161
 title: "Print text that is not from the bus safely: GitHub text and uncaught errors"
 type: build
 pillar: security-stability
-status: scored
+status: done
 summary: "Found by the OPP-0128 audit (decision 0074), outside its scope because
   the text is not read from the bus. Rows, by command and line of src/cli.ts at
   1d0ec54: `steer pull` 1870, `branches prune` 1593, `issues sync` 2296 (text
@@ -15,7 +15,26 @@ source:
   - OPP-0128
 depends_on: []
 agent_mode: agent+review
-acceptance: []
+acceptance:
+  - "`steer pull`, `branches prune` (keep, delete, failed) and `issues sync`
+    (update, close) print no character a terminal acts on and no forged line
+    when GitHub's answer holds escape sequences, C1 controls, bidi overrides,
+    invisible characters or line breaks in a comment id, a branch name, a PR
+    number, an issue number or an error body; tokens on stdout, escapes on
+    stderr; one test per printed line, each proven by reverting its line."
+  - "An uncaught error that is not a bus conflict prints one `error:` line
+    through `safeLine` and exits 1 with no stack, for an `Error` and for any
+    other thrown value; `LODESTAR_DEBUG=1` adds the stack, each line through
+    `safeLine`. `similar` still exits 2 and a bus conflict prints as before."
+  - "The cross-repo dependency warning is pinned by a test to carry no text from
+    the index file, in its three forms; its source is unchanged."
+  - "Decision 0074 is amended in place (rows SAFE or CHECKED with the helper, a
+    dated section with the error line, the switch and its limit), and the docs
+    name `LODESTAR_DEBUG`."
+  - "The commit status description is unchanged and carried by a new candidate."
+  - "No change to the autonomy block, dispatch, posts, claim, heartbeat, reap,
+    incident, next, heading, spend or score cases, nor to the files listed as
+    not touched in the plan review."
 scores:
   value: 2
   time_criticality: 1
@@ -42,3 +61,14 @@ rationale:
     3 for many more lines, but the uncaught-error path and the status
     description each need a new test setup. Confidence medium. Evidence:
     OPP-0128, src/cli.ts, src/review/github.ts."
+actuals:
+  effort: 3
+  completed_at: '2026-12-18'
+  pr: https://github.com/AustinGailey/lodestar/pull/93
+  notes: "The plan check cut the commit status description to OPP-0168 and moved
+    the `steer pull` fix into `describePull`, because keeping line feeds at the
+    print line would let a comment id forge a row. Five print lines and the
+    handler changed; 13 tests in test/foreign-text.test.ts, GitHub stood in for
+    by a fetch stub; 27 single-line mutations, each caught. Follow-ups:
+    OPP-0168 (status description), OPP-0169 (matrix text outside table()),
+    OPP-0170 (oneLineText), OPP-0171 (GitHub answers checked on read)."

@@ -1599,9 +1599,9 @@ async function main(argv: string[]) {
       // A claim that cannot be read hides the branch it protects.
       if (unreadable.length) fail(`unreadable claim record(s) on the bus: ${unreadable.map((s) => s.path).join(', ')}. Their branches cannot be told from merged ones, so nothing is deleted until a human repairs or removes them`);
       const result = await prune(githubBranches(token, slug), { busBranch: BUS_BRANCH, claimed, dryRun });
-      for (const k of result.keep) console.log(`keep    ${k.branch} (PR #${k.pr} merged, but ${k.reason})`);
-      for (const d of result.delete) console.log(`${dryRun ? 'would delete' : 'deleted'}  ${d.branch} (PR #${d.pr} merged)`);
-      for (const f of result.failed) console.error(`failed  ${f.branch}: ${f.error}`);
+      for (const k of result.keep) console.log(`keep    ${fieldText(k.branch, 120)} (PR #${fieldText(k.pr, 20)} merged, but ${visible(k.reason)})`);
+      for (const d of result.delete) console.log(`${dryRun ? 'would delete' : 'deleted'}  ${fieldText(d.branch, 120)} (PR #${fieldText(d.pr, 20)} merged)`);
+      for (const f of result.failed) console.error(safeLine(`failed  ${f.branch}: ${f.error}`));
       if (!result.delete.length && !result.failed.length) console.log('No merged branches to delete.');
       if (dryRun && result.delete.length) console.log(`dry run: ${result.delete.length} branch(es) not deleted`);
       if (result.failed.length) process.exit(1);
@@ -2314,7 +2314,7 @@ async function main(argv: string[]) {
       const existing = await tracker.list();
       for (const k of duplicates(existing)) console.error(`warning: ${k} has more than one issue; syncing the open one, close the others by hand`);
       const actions = planSync(matrixOrDie(repo), existing, (id) => `https://github.com/${slug}/blob/main/${MATRIX_DIR}/${id}.yaml`);
-      for (const a of actions) console.log(a.kind === 'create' ? `create  ${a.item.title}` : a.kind === 'update' ? `update  #${a.ref} ${a.item.title}` : `close   #${a.ref} ${a.key}`);
+      for (const a of actions) console.log(a.kind === 'create' ? `create  ${a.item.title}` : a.kind === 'update' ? `update  #${fieldText(a.ref, 20)} ${a.item.title}` : `close   #${fieldText(a.ref, 20)} ${a.key}`);
       if (!actions.length) return console.log('issues in sync');
       if (flags['dry-run']) return console.log(`dry run: ${actions.length} change(s) not applied`);
       await applySync(tracker, actions);
@@ -2347,6 +2347,11 @@ try {
     const message = (e instanceof Error ? e.message : String(e)).trim().split('\n')[0]!;
     usage(String((e as { code?: unknown }).code).startsWith('ERR_PARSE_ARGS') ? message : `similar could not read the matrix, so the idea was not checked: ${message}`);
   }
-  throw e;
+  // Anything else quotes text this code did not word (GitHub's response body, git's stderr, a file):
+  // one bounded line, as for a bus conflict, and no stack (decision 0074). LODESTAR_DEBUG=1 adds the
+  // stack, line by line through `safeLine`; there a line break inside the message starts a line.
+  console.error(`error: ${safeLine(e instanceof Error ? e.message : String(e))}`);
+  if (process.env.LODESTAR_DEBUG === '1' && e instanceof Error) for (const line of String(e.stack).split('\n')) console.error(safeLine(line, 4000));
+  process.exit(1);
 }
 

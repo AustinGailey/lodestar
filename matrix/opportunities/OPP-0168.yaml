@@ -1,0 +1,22 @@
+id: OPP-0168
+title: "Review gate: clean the commit status description sent to GitHub, and
+  never split a surrogate pair"
+type: build
+pillar: security-stability
+status: candidate
+summary: "Cut from OPP-0161 by its plan check. `setStatus`
+  (src/review/github.ts) sends the gate description as written, cut with
+  `slice(0, 140)`: reviewer ids and record paths from the bus reach GitHub's
+  checks list with bidi overrides or invisible characters intact, and the cut
+  can send half a surrogate pair. Decide the form for that surface (tokens cost
+  part of a 140-unit budget on a web page; strip or tokens is a real choice),
+  cut on a code-point boundary, keep the `Gate` object, the gate state and
+  `--json` unchanged, and write a decision record of its own, because decision
+  0074 says the module keeps that text as written. Agree it first with whoever
+  holds review gate automation. The test in test/bus-text.test.ts that pins the
+  description as written changes with it."
+source:
+  - OPP-0161
+depends_on: []
+agent_mode: agent+review
+acceptance: []

@@ -1,0 +1,18 @@
+id: OPP-0169
+title: Print matrix text outside table() safely (issues sync titles and the like)
+type: build
+pillar: security-stability
+status: candidate
+summary: Found by OPP-0161. `issues sync` prints an item's title on its create
+  and update lines as written, and other commands print this checkout's matrix
+  text outside `table()`. The matrix is a hand-written file that a pull request
+  can change, so a title can hold escape sequences, bidi overrides or invisible
+  characters. Audit every print of matrix text that does not go through
+  `table()`, apply the rules of decision 0074 (fieldText, visible, safeLine),
+  and add a hostile-value test per changed line, each proven by reverting its
+  line.
+source:
+  - OPP-0161
+depends_on: []
+agent_mode: agent+review
+acceptance: []

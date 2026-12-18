@@ -138,6 +138,16 @@ going out; it only lists them and writes nothing about posts
 ([docs/publishing.md](publishing.md#the-send-lock)). `--dry-run` prints what it would do and
 changes nothing.
 
+### Errors
+
+A command that fails prints `error: ...` on stderr and exits 1 (2 for a usage
+error). An error the CLI did not word
+itself (GitHub's answer, git's output, a file that could not be read) is printed as one line of at
+most 1000 characters with no stack trace, and hidden characters in it are written as escapes
+(`\u001b`, a line break as `\n`): the text is someone else's (decision 0074). Set
+`LODESTAR_DEBUG=1` to print the stack after that line. Under the switch a line break inside the
+message starts a line of its own; the bytes stay escaped.
+
 ### Malformed records
 
 Only the CLI writes to the bus, but a hand edit or a bad merge can leave a file that does not parse
