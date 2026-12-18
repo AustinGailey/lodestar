@@ -216,7 +216,7 @@ export function decideTransition(
 
 /** `allow` is the project's last word (the legal gate, from `legalCleared` in src/publish/rules.ts), asked about the record as it is now. */
 export function publishTransition(post: QueuedPost, url: string | undefined, at: string, allow?: (post: QueuedPost) => { ok: boolean; reason: string }): QueuedPost {
-  if (post.state !== 'approved') throw new BusConflict(`post ${post.id} is ${post.state}; only approved posts can be published`);
+  if (post.state !== 'approved') throw new BusConflict(`post ${shownPost(post.id)} is ${shownState(post.state)}; only approved posts can be published`);
   const v = allow?.(post);
   if (v && !v.ok) throw new BusConflict(v.reason);
   if (url !== undefined && !isHttpUrl(url)) throw new BusConflict('published link must be an http(s) URL');
@@ -266,6 +266,20 @@ export function recordText(text: unknown, max = RECORD_TEXT_MAX): string {
 }
 
 /**
+ * A post's id and state as `posts run` prints them in a refusal (OPP-0138): the record inside a
+ * transaction is not shape-checked, so both are free text and go through `recordText`.
+ */
+const shownPost = (id: unknown) => recordText(id) || 'with an id that cannot be shown';
+const shownState = (state: unknown) => recordText(state) || 'in a state that cannot be shown';
+
+/**
+ * The post id for a `post ID: ...` comment line a reason shows as a code span: the id itself only
+ * when it is a plain post id (as in `publishedCommand`), else the word ID, so no record can put
+ * text of its own inside a code span.
+ */
+export const commentId = (id: unknown): string => (typeof id === 'string' && id.length <= COMMAND_ID_MAX && SAFE_ID.test(id) ? id : 'ID');
+
+/**
  * When a send was held, for a held line: the record's time as this code formats it, or words saying
  * it is not recorded. Never the record's own text.
  */
@@ -283,7 +297,7 @@ export function heldSince(sendHeld: unknown): string {
  */
 export function lockTransition(post: QueuedPost, run: string, by: string, at: string, allow: (post: QueuedPost) => { ok: boolean; reason: string }): QueuedPost {
   if (!isSendRun(run)) throw new BusConflict('a send lock needs a run id of at least 8 random bytes, as hex');
-  if (post.state !== 'approved') throw new BusConflict(`post ${post.id} is ${post.state}; only approved posts can be sent`);
+  if (post.state !== 'approved') throw new BusConflict(`post ${shownPost(post.id)} is ${shownState(post.state)}; only approved posts can be sent`);
   const v = allow(post);
   if (!v.ok) throw new BusConflict(v.reason);
   if (post.sendHeld !== undefined) {

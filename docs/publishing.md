@@ -119,7 +119,9 @@ blocked   <id> to <channel>: held: a run by "<agent>" took this post at <time> a
 ```
 
 The holder is quoted, so a name an agent wrote cannot read as part of the sentence. `posts due`
-and `posts list` show the same note on a line of its own (`HELD: ...`) under the post's line. Two more places point at it
+and `posts list` show the same note on a line of its own (`HELD: ...`) under the post's line. The post's body follows
+behind a gutter (`   │ `), wherever a post is printed, so no line of a body can pass for that note; and every record field
+in a reason is cleaned the same way the holder is ([decision 0072](decisions/0072-record-text-in-post-reasons.md)). Two more places point at it
 ([decision 0045](decisions/0045-held-post-signals.md)); both only report, and neither frees the
 lock, writes to the post or sends anything:
 

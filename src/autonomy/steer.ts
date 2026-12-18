@@ -24,7 +24,7 @@ import { holdHoursFor, type PublishConfig } from '../publish/config.ts';
 import { approveVerdict } from '../publish/rules.ts';
 import type { CurrentHeading, Heading } from '../matrix/heading.ts';
 import type { Agent } from '../bus/agents.ts';
-import { listPosts, type QueuedPost } from '../bus/posts.ts';
+import { commentId, listPosts, type QueuedPost } from '../bus/posts.ts';
 import type { BusView } from '../bus/bus.ts';
 import type { Policy, Verdict } from './policy.ts';
 import { commandLines, headingLine, oneLineText, POST_ID, postHandle, REFUSALS, routeName, widens, type CommandLine, type Refusal, type Route } from './routes.ts';
@@ -293,7 +293,7 @@ export function steeredPublish(
   if (s.setup.state !== 'on' && s.setup.state !== 'unknown') return base();
   if (post.state !== 'queued' || !s.read || s.read.state === 'missing') return base();
   const say = postSay(s, post, postIds);
-  if (say?.route.kind === 'post' && !say.route.approve) return { ok: false, reason: `held on GitHub: \`post ${post.id}: ...\` by ${say.login} (${say.url}), so it is not published. ${VERIFIED_NOTE}` };
+  if (say?.route.kind === 'post' && !say.route.approve) return { ok: false, reason: `held on GitHub: \`post ${commentId(post.id)}: ...\` by ${say.login} (${say.url}), so it is not published. ${VERIFIED_NOTE}` };
   if (s.read.state !== 'ok') return base();
   if (say?.route.kind === 'post' && say.route.approve) {
     const v = approveVerdict({ ...policy, checks: { ...policy.checks, publish: 'auto' } }, { ...config, holdHours: {} }, agent, post, now, humans);
@@ -303,7 +303,7 @@ export function steeredPublish(
   if (v.ok) return v;
   const window = holdHoursFor(config, post);
   const waits = policy.checks.publish === 'human' || (window === undefined ? policy.checks.publish === 'hold' : window > 0);
-  return waits ? { ok: false, reason: `${v.reason}. ${VERIFIED_NOTE}; a listed login can pass it with a comment line \`post ${post.id}: Approved\` on issue #${s.read.issue}` } : v;
+  return waits ? { ok: false, reason: `${v.reason}. ${VERIFIED_NOTE}; a listed login can pass it with a comment line \`post ${commentId(post.id)}: Approved\` on issue #${s.read.issue}` } : v;
 }
 
 /**
@@ -331,9 +331,9 @@ export function sendHold(s: Steering, post: Pick<QueuedPost, 'id' | 'queuedAt' |
   if (say?.route.kind !== 'post' || say.route.approve) return undefined;
   const how =
     r.state === 'ok'
-      ? `A listed login's unedited comment line \`post ${post.id}: Approved\` on ${where} releases it`
+      ? `A listed login's unedited comment line \`post ${commentId(post.id)}: Approved\` on ${where} releases it`
       : `${r.reason ?? 'agents share a listed account'}. While agents share a listed account an approval can't count and rejecting on the bus is refused in verified mode: the hold stands until verified mode is turned off (humans.verified: false in ${CONFIG} on main)`;
-  return { ok: false, reason: `held on GitHub: \`post ${post.id}: ...\` by ${say.login} (${say.url}), so it is not sent. ${how}` };
+  return { ok: false, reason: `held on GitHub: \`post ${commentId(post.id)}: ...\` by ${say.login} (${say.url}), so it is not sent. ${how}` };
 }
 
 // ---------------------------------------------------------------------------------------------
