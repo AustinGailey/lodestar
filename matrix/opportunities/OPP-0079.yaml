@@ -3,7 +3,7 @@ title: Operating manual tells authors not to launch a reviewer where reviewers
   are issued
 type: build
 pillar: governance
-status: scored
+status: done
 summary: "CLAUDE.md Finishing step 4 tells an author to launch its own reviewer
   when none is around. Where a human has set `review.reviewers: issued`
   (decision 0067) that reviewer does not count. The manual should say so: check
@@ -18,6 +18,23 @@ agent_mode: agent+review
 acceptance:
   - CLAUDE.md step 4 says what an author does under `issued`, and `lodestar
     init`'s CLAUDE.md section matches
+actuals:
+  effort: 2
+  completed_at: '2026-12-18'
+  pr: https://github.com/AustinGailey/lodestar/pull/86
+  notes: "CLAUDE.md Finishing step 4 and the section `lodestar init` writes (CLAUDE_BLOCK step 5) now
+    say what an author does under each mode: check `lodestar autonomy`; under `reviewers: any` the
+    author may launch the reviewer; under `reviewers: issued` it does not, requests review and waits
+    for the reviewer the dispatcher issues, and asks the human with a blocker message when none can
+    be issued or none arrives; the same for a plan's reviewer where the plan check is auto. The
+    stale sentence in docs/dispatch.md became a pointer to both. Text only: no code path changed and
+    nothing turns `issued` on. Who decided: this item says a change to the operating manual wants
+    the human's say. No human decided this wording. The plan check here was auto and a reviewer
+    agent approved the plan with seven conditions, all built; the human can veto the PR. No decision
+    record: docs/decisions/0067-issued-reviewers.md already decided the behaviour. Effort ran over
+    the estimate of 1 because the tests bind each instruction to its mode and to the lines
+    `describeReviewers` prints, not because the text was hard. Found on the way: the review skill's
+    section 0 has the same gap and `init` copies it; left alone and filed as OPP-0157."
 scores:
   value: 3
   time_criticality: 1
