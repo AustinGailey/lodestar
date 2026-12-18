@@ -24,8 +24,9 @@ verdict and the lock still held. The gate is Python (`reliability/lodestar/gate.
    with no lock at all, refuse (exit 1, nothing run or recorded, one line naming the earlier verdict and its time) a
    token that already has a `releases` row for this app, and record `published` as before for a token never seen;
    compare the token with the lock without removing it; refuse a lock that has not printed `GO`; check the settings;
-   with no verify command, record `published` and exit 0 exactly as before; otherwise take the marker, compare the
-   token again, and finish. Any refusal is exit 1 with nothing run and the lock kept.
+   with no verify command, record `published` and exit 0 exactly as before (amended in part by 0073: ended by
+   SIGTERM or SIGHUP, that call still records `published` once and exits 128 + the signal); otherwise take the
+   marker, compare the token again, and finish. Any refusal is exit 1 with nothing run and the lock kept.
 3. **The `--done` guard.**
    - *GO mark.* The lock is written with `stage: gate` and rewritten (temp file, rename) to `stage: go` when the `GO`
      line is printed. `--done` is accepted only for `stage: go`; a lock without `stage` (written by the older
@@ -72,7 +73,9 @@ verdict and the lock still held. The gate is Python (`reliability/lodestar/gate.
      command's group is ended (SIGKILL after at most 2 seconds), because CI runners send SIGKILL a few seconds after
      SIGTERM. Exit code 128 + the signal number (143, 129);
    - during the publish: `publish-failed` with the reason, lock freed, same exit code. Before it: lock freed, no row;
-   - a signal during a record or the unlock changes nothing: one row, the verdict already decided, its exit code.
+   - a signal during a record or the unlock changes nothing: one row, the verdict already decided, its exit code
+     (amended in part by 0073: on a `--done` with no verify command the row is the same and the exit code is 128 +
+     the signal).
    Handlers are installed only in the main thread, never over a signal that is set to ignore (nohup), and the
    previous ones are restored on every way out. Ctrl-C behaves as before (verdict recorded, `KeyboardInterrupt`
    re-raised) and now also ends the running command's group after the record.

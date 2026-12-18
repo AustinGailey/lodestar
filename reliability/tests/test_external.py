@@ -1217,6 +1217,101 @@ print("RC", gate.release("shop", "ci", "n", cmd=["touch", "published"]), os.path
         self.assertFalse(os.path.exists(self.path("published")))
         self.assertEqual(self.releases(), [])
 
+    # ---- release: a --done with no verify command that is told to stop says so in its exit code (decision 0073)
+    # The child sends itself a real signal at one fixed line (a hook, no sleep) and the real handler takes it: POINT is
+    # "before the unlock" (inside release_lock, the lock read and not yet removed), "unlocked" (lock gone, nothing
+    # recorded yet), "recorded" (the row and the changelog line are written), "after the snapshot" (nothing left but
+    # the exit code) or "refused" (while a --done that is about to be refused looks at the lock). os.kill to the own
+    # process runs the Python handler before it returns, and the hook checks that: the flag must be the signal, or
+    # still None when the signal is set to ignore. Each hook run is written to the file `fired`.
+    DONE_HOOK = '''
+import os, signal, sys
+from lodestar import cli, gate
+SIGNAL, POINT, IGNORED, TOKEN = signal.Signals(%d), %r, %r, %r
+if IGNORED:
+    signal.signal(SIGNAL, signal.SIG_IGN)                # as under nohup
+def send(point, locked):
+    if point != POINT:
+        return
+    if os.path.exists(gate.lock_path("shop")) != locked:
+        raise AssertionError("at %%r the lock should %%s" %% (point, "still be there" if locked else "be gone"))
+    os.kill(os.getpid(), SIGNAL)
+    if gate.SIG.flag != (None if IGNORED else SIGNAL):
+        raise AssertionError("at %%r the handler left the flag at %%r" %% (point, gate.SIG.flag))
+    with open("fired", "a") as f:
+        f.write(point + "\\n")
+real_record, real_snapshot, real_owner = gate.record, gate.snapshot, gate.owner
+def in_lane(point):
+    if point == "release_lock":
+        send("before the unlock", True)
+def record(*a):
+    send("unlocked", False)
+    rid = real_record(*a)
+    send("recorded", False)
+    return rid
+def snapshot(app):
+    real_snapshot(app)
+    send("after the snapshot", False)
+def owner(app):
+    send("refused", True)
+    return real_owner(app)
+gate._in_lane, gate.record, gate.snapshot, gate.owner = in_lane, record, snapshot, owner
+sys.exit(cli.main(["release", "shop", "--who", "ci", "--done", TOKEN, "--version", "1"]))
+'''
+    DONE_POINTS = ("before the unlock", "unlocked", "recorded", "after the snapshot")
+
+    def done_signalled(self, sig, point, token, ignored=False):
+        if os.path.exists(self.path("fired")):
+            os.remove(self.path("fired"))
+        r = self.py(self.DONE_HOOK % (sig, point, ignored, token))
+        with open(self.path("fired")) as f:
+            self.assertEqual(f.read(), point + "\n", r.stdout + r.stderr)      # the signal was sent, once, at that point
+        return r
+
+    def done_told_to_stop(self, sig, code):
+        snapshot_line = "Map snapshot written: %s\n" % os.path.join(self.home, "map", "shop.json")
+        for n, point in enumerate(self.DONE_POINTS, 1):
+            with self.subTest(point=point):
+                token, _ = self.go()
+                r = self.done_signalled(sig, point, token)
+                self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+                self.assertEqual(r.stderr, "release: terminated by %s while --done was finishing: published is recorded and the lock is free\n" % sig.name)
+                self.assertEqual(r.stdout, snapshot_line)                       # stdout is what it is without a signal
+                rows = self.releases()
+                self.assertEqual(len(rows), n)                                  # one row for this release, not two and not none
+                self.assertEqual(rows[-1], ("published", {"token": token}))     # the same row as without a signal
+                self.assertEqual(len(self.changelog()), n)
+                self.assertRegex(self.changelog()[-1], r"^- \S+ · published · 1 · ci · $")   # and the same changelog line
+                self.assertFalse(self.locked())
+                self.assertEqual(self.lock_files(), [])
+                again = self.cli("release", "shop", "--who", "ci", "--done", token, "--version", "1")   # nothing was left half done
+                self.assertEqual(again.returncode, 1, again.stdout + again.stderr)
+                self.assertIn("this token already finished: published", again.stderr)
+                self.assertEqual(len(self.releases()), n)
+
+    def test_sigterm_on_a_done_without_verify_records_published_once_and_exits_143(self):
+        self.done_told_to_stop(signal.SIGTERM, 143)
+
+    def test_sighup_on_a_done_without_verify_records_published_once_and_exits_129(self):
+        self.done_told_to_stop(signal.SIGHUP, 129)
+
+    def test_an_ignored_sighup_on_a_done_without_verify_is_exit_0(self):
+        token, _ = self.go()
+        r = self.done_signalled(signal.SIGHUP, "recorded", token, ignored=True)   # as under nohup: no handler, no flag
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        self.assertEqual(self.releases(), [("published", {"token": token})])
+        self.assertFalse(self.locked())
+
+    def test_a_done_that_is_refused_stays_exit_1_when_a_signal_arrived(self):
+        token, _ = self.go()
+        r = self.done_signalled(signal.SIGTERM, "refused", token + "0")         # not the lock's token
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("lock token mismatch", r.stderr)
+        self.assertNotIn("terminated by", r.stderr)
+        self.assertEqual(self.releases(), [])                                   # nothing recorded, and the GO lock is kept
+        self.assertTrue(self.locked())
+        self.cli("release", "shop", "--abort", token)
+
     # ---- release: text for people is one line, and caller text never reaches a command string
     NASTY = "1.9 fix\nsecond line\r\x1b[31mred\x1b[0m ‮evil end $(touch injected) `touch injected` '; touch injected; '"
 

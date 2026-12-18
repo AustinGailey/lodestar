@@ -141,7 +141,9 @@ fi
   token) exits 1; a token that already finished (a cleanup step that runs twice) exits 0 and names its verdict.
 - `--abort <token>` while a `--done` is still verifying frees the lane at once and records `aborted`. The `--done`
   still ends with its own verdict for the same token; both changelog lines and both rows say that this happened.
-- With no verify command anywhere, `--done` does what it always did: records `published`, exits 0.
+- With no verify command anywhere, `--done` does what it always did: records `published`, exits 0. Ended by SIGTERM
+  or SIGHUP before it returns, it still frees the lock and records `published` once, then exits 143 or 129 with one
+  line on stderr (decision 0073).
 
 | Exit | Last line starts | Verdict recorded | Meaning |
 |---|---|---|---|
@@ -151,7 +153,7 @@ fi
 | 4 | `ROLLBACK FAILED` | `rollback-failed`, or `verify-failed` when no rollback command is set | published, failed verify, still live: a person has to act |
 | 124 | `PUBLISH FAILED` | `publish-failed` | the publish command ran over its timeout and was killed; not rolled back, may be partly live |
 | 127 | `PUBLISH FAILED` | `publish-failed` | the publish command could not start |
-| 129, 143 | `ROLLBACK FAILED`, or `PUBLISH FAILED` | `verify-failed` or `rollback-failed`; `publish-failed` during the publish; none before it | the gate was ended by SIGHUP (129) or SIGTERM (143) |
+| 129, 143 | `ROLLBACK FAILED`, or `PUBLISH FAILED`; no verdict line from a `--done` with no verify command | `verify-failed` or `rollback-failed`; `publish-failed` during the publish; none before it; `published` from a `--done` with no verify command | the gate was ended by SIGHUP (129) or SIGTERM (143) |
 | other | `PUBLISH FAILED` | `publish-failed` | the publish command's own exit code |
 | 1 | a `release: ...` usage message | none | a bad or missing value for a flag or in app.json, or a `--done` that was refused; nothing ran |
 
@@ -191,7 +193,13 @@ Limits of this:
   Otherwise the gate records `verify-failed`, or `rollback-failed` once the rollback had started, frees the lock,
   then ends the running command's group (SIGTERM at once, SIGKILL after at most 2 seconds) and exits 143 or 129.
   The release is still live and shows under Needs you;
-- a signal that arrives while a verdict is being written or the lock freed changes nothing.
+- a signal that arrives while a verdict is being written or the lock freed changes nothing when a verify command is
+  set (either path): one row, the verdict already decided, its exit code;
+- a `--done` with no verify command is only that unlock and that record. A signal that arrives before it returns
+  changes neither: the lock is freed and `published` is recorded once, as without a signal. The exit code is 143 or
+  129 and stderr has one line, `release: terminated by SIGTERM while --done was finishing: published is recorded and
+  the lock is free`. So 143 here does not mean the release failed: read the history (`--status`). A second `--done`
+  with that token is refused as already finished (decision 0073).
 
 Ctrl-C does the same as before (the verdict is recorded, the interrupt is passed on) and now also ends the running
 command's group. SIGKILL cannot be handled: the lock stays (`--status`, then `--abort <token>`), no verdict is
@@ -202,7 +210,8 @@ recorded, and the command that was running carries on in its own session.
   `--done` exits 1, keeps the lock and runs nothing, and the message says so.
 - With a verify command configured (flag or app.json), `--done` runs it, so it can now exit 3 or 4 where it always
   exited 0, and it takes as long as verify and rollback take. With none configured, its output, verdict and exit
-  code are unchanged.
+  code are unchanged, unless it is ended by SIGTERM or SIGHUP: the verdict is still `published`, the exit code is now
+  143 or 129 where it was 0 (decision 0073).
 - When the outside publish failed, call `--abort <token>`, not `--done`: `--done` says "it went out".
 - A `--done <token>` whose token already has a verdict (a re-run CI step, say) now exits 1 and records nothing; it
   used to record `published` again, which hid a still-live failed release from Needs you. Take a new `GO` instead.

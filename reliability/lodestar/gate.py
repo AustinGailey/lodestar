@@ -31,7 +31,9 @@ fails its check after publishing is rolled back, whether this process published 
   (decision 0041). --done and --abort given without a token (no value, or an empty one) are usage errors, exit 1,
   before any lock, record or command. --done is refused while the lock belongs to a release that runs its own publish
   command (only a lock that printed GO is finished with --done). With no verify command (flag or app.json) it records
-  "published" and exits 0 as it always did. With one, it takes $LODESTAR_HOME/locks/<app>.<token>.finishing (O_EXCL,
+  "published" and exits 0 as it always did; ended by SIGTERM or SIGHUP before it returns, it still frees the lock and
+  records "published" once, the same row as without a signal, says so in one line on stderr and exits 128+signal
+  (decision 0073). With one, it takes $LODESTAR_HOME/locks/<app>.<token>.finishing (O_EXCL,
   so two --done calls cannot both verify), checks the lock again, then does step 5 and 6. A --verify or --rollback
   given as a flag on the first call is not stored (no command is ever read back from the lock file): the lock only
   notes that the flag was given, and --done exits 1 until the flag is repeated or app.json supplies one.
@@ -51,7 +53,9 @@ fails its check after publishing is rolled back, whether this process published 
   command was running and did not exit 0). After it went out: the verdict is decided from what happened (a command
   that exited 0 counts as passed; otherwise "verify-failed", or "rollback-failed" once the rollback had started), it
   is recorded and the lock freed first, then the command's group is ended (2 s, then SIGKILL), exit 128+signal. A
-  signal during a record or the unlock changes nothing. SIGKILL cannot be handled: the lock stays and the command
+  signal during a record or the unlock changes nothing: the row and the lock are the same, and so is the exit code,
+  except on a --done with no verify command, where the unlock and the record are the whole call and the exit code is
+  128+signal (0073). SIGKILL cannot be handled: the lock stays and the command
   keeps running in its own session.
 
   Before the lock is taken the settings are checked: verify and rollback (flag or app.json) must be shell command
@@ -907,10 +911,15 @@ def _done(app, who, note, version, token, verify, rollback, attempts, wait, publ
             raise SystemExit("release --done: --%s was given when this lock was taken, and a command is never read back from the lock "
                              "file. Repeat --%s \"<command>\" on --done (or set app.json release.%s). %s" % (name, name, name, kept))
     who = who or L.get("who")
-    if not verify:   # nothing to check with: exactly what --done always did
+    if not verify:   # nothing to check with: exactly what --done always did; only the exit code says it was told to stop (0073)
         release_lock(app, token)
         record(app, who, version, note or "", "published", {"token": token})
         snapshot(app)
+        sig = SIG.flag   # read once, last: wherever the signal landed, the lock is free and the one row is written
+        if sig is not None:
+            print("release: terminated by %s while --done was finishing: published is recorded and the lock is free"
+                  % sig_name(sig), file=sys.stderr, flush=True)
+            return 128 + sig
         return 0
     note = note or L.get("note") or ""
     mp = marker_path(app, token)   # the token equals the lock's, so it is a gate-made hex token and safe in a file name
