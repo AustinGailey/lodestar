@@ -8,6 +8,7 @@
   `src/bus/posts.ts`, the comment line in `sendHold`, the list below, and wrapping behind the
   gutter). The plan check was `auto` at the autopilot level, so no human decided this. A human can
   veto it.
+- **See also:** decision 0074, which changes how the first line of a post is printed when no note is under it and sets the rules for other bus text.
 
 ## Context
 A post's record is written by agents. The reasons `posts run` gives for a blocked or failed post

@@ -1,0 +1,17 @@
+id: OPP-0160
+title: "Observatory: check what it shows of agent notes, claim notes and message text"
+type: build
+pillar: security-stability
+status: candidate
+summary: "Left out of OPP-0128 (decision 0074): src/warroom was off limits.
+  Audit every place the Observatory page and its data put bus text (agent id and
+  note, claim agent, branch and note, message from and body, post fields,
+  incident fields, review gate descriptions shared through
+  unreadableRequestGate) and show each to print only escaped or checked fields,
+  with a hostile-value test per field. The dashboard HTML file (`lodestar
+  dashboard`: agents, claims) belongs to the same check."
+source:
+  - OPP-0128
+depends_on: []
+agent_mode: agent+review
+acceptance: []

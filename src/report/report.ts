@@ -17,6 +17,7 @@ import type { ChannelView } from '../channels/types.ts';
 import { kitPath } from '../channels/kit.ts';
 import { pickupPause, postName, steerFooter, type SteerFooter, type Steering } from '../autonomy/steer.ts';
 import { flagTitle, quietTitle, signalLine, type SignalView } from '../signals/signals.ts';
+import { visible } from '../bus/render.ts';
 
 export interface RepoReport {
   source: string;
@@ -417,7 +418,15 @@ function spendLines(s: Spend, shipped: number): string[] {
   ];
 }
 
-const list = <T>(items: T[], line: (t: T) => string, empty: string) => (items.length ? items.map((i) => `- ${line(i)}`).join('\n') : `- ${empty}`);
+/**
+ * One line of the text report as written out: hidden characters as tokens and a line break inside
+ * a field as `␊` (`visible`, decision 0074), so nothing read from the bus acts on a terminal and no
+ * field starts a line or a section of its own. Every line `renderReport` builds from a report goes
+ * through here once, before the lines are joined.
+ */
+const shown = (line: string) => visible(line);
+
+const list = <T>(items: T[], line: (t: T) => string, empty: string) => (items.length ? items.map((i) => shown(`- ${line(i)}`)).join('\n') : `- ${empty}`);
 
 /** Warnings that are fixed text plus a count or a bus directory: they can carry nothing of where a project lives. */
 const PLAIN_WARNINGS = [
@@ -461,17 +470,17 @@ export function renderReport(reports: RepoReport[], { days = 1 } = {}): string {
   ];
   const body = reports.map((r) =>
     [
-      `## ${r.source}`,
-      `Automation level: ${r.level} (publish: ${r.publish})`,
+      shown(`## ${r.source}`),
+      shown(`Automation level: ${r.level} (publish: ${r.publish})`),
       '',
       '**Heading**',
-      ...courseLines(r.course, r.level),
+      ...courseLines(r.course, r.level).map(shown),
       '',
       '**Needs you**',
       list(r.needsYou, (n) => `${n.what}: ${n.detail}`, 'nothing'),
       '',
       '**Spend**',
-      ...spendLines(r.spend, r.shipped.length),
+      ...spendLines(r.spend, r.shipped.length).map(shown),
       ...(r.due.length ? ['', '**Due dates**', list(r.due, (d) => `${d.id} ${d.title}: due ${d.due} (${describeDays(d.daysLeft)})${d.owner ? `, owner ${d.owner}` : ''}`, '')] : []),
       '',
       '**Shipped**',
@@ -491,8 +500,8 @@ export function renderReport(reports: RepoReport[], { days = 1 } = {}): string {
       '',
       '**Next up**',
       list(r.nextUp, (n) => `${n.id} ${n.title}${n.wsjf !== null ? ` (WSJF ${n.wsjf.toFixed(1)})` : ''}${n.via === 'any' ? ' (not selected yet)' : n.via === 'incident' ? ' (fixes an open incident)' : ''}`, r.heading ? 'nothing ready fits the heading' : 'nothing is ready'),
-      ...(r.steer ? ['', ...steerLines(r.steer)] : []),
-      ...(r.warnings.length ? ['', `_Warnings: ${r.warnings.join('; ')}_`] : []),
+      ...(r.steer ? ['', ...steerLines(r.steer).map(shown)] : []),
+      ...(r.warnings.length ? ['', shown(`_Warnings: ${r.warnings.join('; ')}_`)] : []),
     ].join('\n'),
   );
   return [...head, '', ...body.flatMap((b) => [b, ''])].join('\n').trimEnd() + '\n';

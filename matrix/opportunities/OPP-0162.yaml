@@ -1,0 +1,14 @@
+id: OPP-0162
+title: "incident close: work out the write-up location from the incident id"
+type: build
+pillar: security-stability
+status: candidate
+summary: "`incident close` should work out the write-up location from the
+  incident id and not take it from the record (src/cli.ts, the `incident close`
+  case; src/bus/incidents.ts has the function that names the write-up from an
+  id)."
+source:
+  - OPP-0128
+depends_on: []
+agent_mode: agent+review
+acceptance: []

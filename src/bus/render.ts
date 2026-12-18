@@ -77,7 +77,16 @@ export const TO_SHOWN = 3;
 /** Longest tool line (`── id`, `from`, `end of`) when no terminal width is known. */
 export const LINE_MAX = 160;
 
-const short = (s: string) => ([...s].length > FIELD_MAX ? [...s].slice(0, FIELD_MAX - 1).join('') + '\u2026' : s);
+/**
+ * One value from a record (an id, a note, a branch name), for a line this code words: one line,
+ * every hidden character as a token (a line feed as `␊`), and at most `max` characters, ending in
+ * `…` when cut. The rule for a field in decision 0074; `inbox`, `status`, `rank`, `review status`
+ * and a post's first line all show record fields this way.
+ */
+export function fieldText(value: unknown, max = FIELD_MAX): string {
+  const shown = [...visible(String(value ?? ''))];
+  return shown.length > max ? shown.slice(0, max - 1).join('') + '\u2026' : shown.join('');
+}
 
 /** Columns a string takes, by the same conservative count. */
 const width = (s: string) => [...s].reduce((n, c) => n + cols(c), 0);
@@ -124,7 +133,7 @@ export function bodyLines(text: unknown, columns?: number): string[] {
  * width, tool lines are cut at `LINE_MAX` and body lines are left whole, one printed line each.
  */
 export function renderMessage(m: Message, o: RenderOptions = {}): string {
-  const field = (v: unknown) => short(visible(String(v ?? '')));
+  const field = (v: unknown) => fieldText(v);
   const names = Array.isArray(m.to) ? m.to : [m.to];
   const more = names.length - TO_SHOWN;
   const to = names.slice(0, TO_SHOWN).map(field).join(', ') + (more > 0 ? ` and ${more} more` : '');
