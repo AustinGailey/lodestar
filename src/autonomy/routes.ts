@@ -193,7 +193,8 @@ export function parseLine(raw: string, index: number): CommandLine | null {
     const rule = NAMED[kind];
     const id = rule.norm(named[2]!);
     if (!rule.id.test(id)) return { index, text, refused: rule.refused };
-    const approve = APPROVE.test(oneLineText(named[3]!));
+    // `text` is already bounded and stripped (`oneLineText` above), so the say is read as it stands.
+    const approve = APPROVE.test(named[3]!);
     const route: Route = kind === 'order' ? { kind, opp: id, approve } : kind === 'release' ? { kind, sha: id, approve } : { kind, id, approve };
     return { index, text, route };
   }

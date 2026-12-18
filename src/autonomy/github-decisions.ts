@@ -12,16 +12,49 @@
  *   post <id|handle>: hold          (decision 0050) lets an agent record that rejection on the bus
  *
  * Fail closed: an unreadable issue, an unreadable anchor, a dirty tree or an unknown HEAD decides
- * nothing that widens.
+ * nothing that widens. What is written to a file or a record (a PI or sprint decision, a post's
+ * rejection) is recorded only from a read with an account agents don't share (`ok`): while agents
+ * share a listed account nobody can tell who wrote a line, and a record outlives verified mode.
+ *
+ * The CLI keeps one call per site: which verdict, who decided, the note and every refusal are
+ * chosen here, by functions that take the verified setting, the steering and the fetcher.
  */
 import type { Agent } from '../bus/agents.ts';
+import type { BusView } from '../bus/bus.ts';
 import type { Message } from '../bus/messages.ts';
-import type { QueuedPost } from '../bus/posts.ts';
+import { commentId, decidePost, listPosts, type QueuedPost } from '../bus/posts.ts';
+import { fieldText, visible } from '../bus/render.ts';
 import { git } from '../git.ts';
+import { PI_DIR } from '../matrix/pi.ts';
+import { SPRINT_DIR } from '../matrix/sprint.ts';
+import { rejectedLockNote } from '../publish/rules.ts';
 import { releaseVerdict, workVerdict, type Policy, type Verdict } from './policy.ts';
-import { oneLineText, type Route } from './routes.ts';
-import { counted, postSay, type Said, type SteerEnv, type Steering } from './steer.ts';
-import { openEvidence, VERIFIED_NOTE, type Fetcher } from './verified.ts';
+import { mainSnapshot, verifiedMaybeOn } from './provenance.ts';
+import { oneLineText, widens, type Route } from './routes.ts';
+import { busPostIds, counted, postSay, type Said, type SteerEnv, type Steering } from './steer.ts';
+import { openEvidence, verifiedConfig, VERIFIED_NOTE, type Fetcher, type VerifiedConfig } from './verified.ts';
+
+/** Verified mode as a check was given it (`gatedPolicy`): main's settings, or none. */
+type Verified = VerifiedConfig | null | undefined;
+
+/**
+ * Whether a decision that has a GitHub path here takes it: verified mode on in this checkout or in
+ * main as last fetched, read without a fetch (`verifiedMaybeOn`; unreadable counts as on). So a
+ * checkout cut before main turned verified mode on can't decide on the bus (decisions 0049, 0071).
+ * False: the command runs as it did before, with no fetch and no GitHub call.
+ */
+export function verifiedMaybe(repo: string): boolean {
+  return verifiedMaybeOn(() => verifiedConfig(repo), mainSnapshot(repo, { fetch: false }));
+}
+
+/** `f`, called at most once: a command reads the decisions issue one time for every check it decides. */
+export function once<T>(f: () => T): () => T {
+  let got: { value: T } | undefined;
+  return () => (got ??= { value: f() }).value;
+}
+
+/** A login and its comment link as a line shows them: GitHub's text, each as a field (decision 0074). */
+const byWhom = (said: { login: string; url: string }) => `${fieldText(said.login)} (${fieldText(said.url, 200)})`;
 
 /** The newest counted line `match` accepts, written after `after` when given. */
 export function newestSaid(s: Steering, match: (r: Route) => boolean, after?: string): Said | undefined {
@@ -33,11 +66,15 @@ export function newestSaid(s: Steering, match: (r: Route) => boolean, after?: st
 
 /** Why no comment line can be read now, or undefined when the decisions issue was read. */
 export function routeUnavailable(s: Steering): string | undefined {
-  if (s.setup.state === 'off') return 'verified mode is off in lodestar.yaml on main (or main was never fetched), so the decisions issue is not read';
-  if (s.setup.state === 'inert') return s.setup.reason;
-  if (!s.read || s.read.state === 'missing') return s.read?.reason ?? 'the decisions issue could not be read';
+  if (s.setup.state === 'off') return "verified mode is off in lodestar.yaml on main as just read (or main was never fetched, or this checkout's lodestar.yaml can't be read), so the decisions issue is not read";
+  // A reason is worded where the read was made and may quote GitHub: a foreign line (decision 0074).
+  if (s.setup.state === 'inert') return visible(s.setup.reason);
+  if (!s.read || s.read.state === 'missing') return visible(s.read?.reason ?? 'the decisions issue could not be read');
   return undefined;
 }
+
+/** Why nothing is recorded from a read that is not `ok`, in fixed words. */
+const NOT_OK = "agents share a listed account (or verified mode on main is unknown), so nobody can tell who wrote a line and nothing is recorded from it";
 
 const where = (s: Steering) => (s.read?.issue ? `issue #${s.read.issue}` : 'the decisions issue');
 
@@ -45,15 +82,12 @@ const where = (s: Steering) => (s.read?.issue ? `issue #${s.read.issue}` : 'the 
 // Work orders
 
 /**
- * The orders the work check reads in verified mode: only a synthetic `github:<login>` order built
- * from the newest counted `order` line for `opp`, and only when that line approves. Bus order
- * messages never count here (no mixing), and the only human is that login.
+ * The order the work check reads in verified mode: the newest counted `order` line for `opp`, and
+ * only when it approves (any other text withdraws it). Bus order messages never count here (no mixing).
  */
-export function githubOrders(s: Steering, opp: string): { messages: Message[]; humans: Set<string>; said?: Said } {
+export function githubOrder(s: Steering, opp: string): Said | undefined {
   const said = newestSaid(s, (r) => r.kind === 'order' && r.opp === opp);
-  if (!said || said.route.kind !== 'order' || !said.route.approve) return { messages: [], humans: new Set() };
-  const from = `github:${said.login}`;
-  return { messages: [{ id: `github-${said.comment}-${said.index}`, from, to: ['all'], kind: 'order', opp, at: said.at, body: said.text }], humans: new Set([from]), said };
+  return said && widens(said.route) ? said : undefined;
 }
 
 /** The work check in verified mode. */
@@ -64,10 +98,31 @@ export function githubWorkVerdict(policy: Policy, agent: Agent, s: Steering, opp
   const why = routeUnavailable(s);
   if (why) return { ok: false, reason: `${base.reason}. ${VERIFIED_NOTE}; a work order is a comment line ${line} on the decisions issue, which can't be read now: ${why}` };
   if (!opp) return { ok: false, reason: `${base.reason}. ${VERIFIED_NOTE}; a listed login orders an item with a comment line ${line} on ${where(s)}` };
-  const { messages, humans, said } = githubOrders(s, opp);
-  const v = workVerdict(policy, agent, { opp, messages, humans });
-  if (v.ok && said) return { ok: true, reason: `ordered on GitHub by ${said.login} (${said.url})` };
+  const said = githubOrder(s, opp);
+  if (said) return { ok: true, reason: `ordered on GitHub by ${byWhom(said)}` };
   return { ok: false, reason: `${base.reason}. ${VERIFIED_NOTE}; a listed login orders it with a comment line ${line} on ${where(s)}` };
+}
+
+/**
+ * The work check as `autonomy check work` and `claim` ask it. Verified mode off (or `unused`: a
+ * `--for-human` claim never reads the verdict): the bus check, as before, and `steer` is not called.
+ */
+export async function workDecision(mode: { verified: Verified; unused?: boolean }, policy: Policy, agent: Agent, steer: () => Promise<Steering>, ask: { opp: string | undefined; messages: Message[]; humans: Set<string> }): Promise<Verdict> {
+  return mode.verified && !mode.unused ? githubWorkVerdict(policy, agent, await steer(), ask.opp) : workVerdict(policy, agent, ask);
+}
+
+/**
+ * The work check for `quick`, whose item is new: no order can name it, so no order line is read
+ * and the verdict is the bus check's in every case. Only the refusal's words depend on verified
+ * mode: there the order is a comment line, not a bus message.
+ */
+export function quickWork(verified: Verified, policy: Policy, agent: Agent, humans: Set<string>): Verdict {
+  const v = workVerdict(policy, agent, { humans });
+  if (v.ok) return v;
+  const how = verified
+    ? `. ${VERIFIED_NOTE} \`quick\` cannot take work on its own here: ask a listed login to create the item and order it with a comment line \`order OPP-XXXX: Approved\` on the decisions issue, then \`lodestar claim\` it.`
+    : ' `quick` cannot take work on its own here: ask the human to create the item and send you an `order` for it, then `lodestar claim` it.';
+  return { ok: false, reason: `${v.reason}${how}` };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -110,8 +165,13 @@ export function githubReleaseVerdict(policy: Policy, agent: Agent, s: Steering, 
   if (!checkout.head) return wait("this checkout's HEAD could not be read");
   if (checkout.clean !== true) return wait('the working tree has uncommitted changes (or could not be read), which no approval covers');
   const said = newestSaid(s, (r) => r.kind === 'release' && r.sha === checkout.head);
-  if (said?.route.kind === 'release' && said.route.approve) return { ok: true, reason: `release of ${checkout.head} approved on GitHub by ${said.login} (${said.url})` };
+  if (said && widens(said.route)) return { ok: true, reason: `release of ${checkout.head} approved on GitHub by ${byWhom(said)}` };
   return wait(`none counts for this HEAD yet: \`release ${checkout.head}: Approved\` on ${where(s)}`);
+}
+
+/** The release check as `autonomy check release` asks it. Verified mode off: as before, nothing is read. */
+export async function releaseDecision(verified: Verified, policy: Policy, agent: Agent, steer: () => Promise<Steering>, checkout: () => Checkout): Promise<Verdict> {
+  return verified ? githubReleaseVerdict(policy, agent, await steer(), checkout()) : releaseVerdict(policy, agent);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -141,7 +201,7 @@ export async function githubFileDecision(s: Steering, env: SteerEnv, kind: 'pi' 
   const refuse = (why: string): FileDecision => ({ ok: false, reason: `${VERIFIED_NOTE}. A listed login decides this with a comment line ${ask} on the decisions issue, written after the file's newest commit on main, and ${why}. Nothing was written` });
   const why = routeUnavailable(s);
   if (why) return refuse(`it can't be read now: ${why}`);
-  if (s.setup.state !== 'on') return refuse('verified mode on main is unknown');
+  if (s.setup.state !== 'on' || s.read?.state !== 'ok') return refuse(NOT_OK);
   const access = await openEvidence(s.setup.cfg, env);
   if (access.state === 'missing') return refuse(`GitHub can't be read: ${access.reason}`);
   let anchor: string;
@@ -151,24 +211,102 @@ export async function githubFileDecision(s: Steering, env: SteerEnv, kind: 'pi' 
     return refuse(`the file's newest commit on main could not be read (${oneLineText((e as Error).message)}), so no line counts`);
   }
   const said = newestSaid(s, (r) => r.kind === kind && r.id === id, anchor);
-  if (!said || (said.route.kind !== 'pi' && said.route.kind !== 'sprint')) return refuse('no such line counts yet');
-  if (said.route.approve !== approve) return refuse(`the newest line that counts says the opposite (${said.url})`);
+  if (!said) return refuse('no such line counts yet');
+  if (widens(said.route) !== approve) return refuse(`the newest line that counts says the opposite (${fieldText(said.url, 200)})`);
   return { ok: true, by: `github:${said.login}`, url: said.url, login: said.login };
+}
+
+/** The folder a PI or sprint file lives in, as a path on main. */
+const FILE_DIR = { pi: PI_DIR, sprint: SPRINT_DIR } as const;
+
+/** PI-only flags that pick part of a PI: refused on the GitHub path, where the line names the whole PI. */
+export const PARTIAL_REFUSAL = 'in verified mode a PI is selected whole from its GitHub line: --only and --drop are refused. Nothing was written';
+
+/** Who decides a PI or sprint, and where they said so (`from`, a comment link shown as a field). */
+export type Decider = { ok: true; by: string; from?: string } | { ok: false; reason: string };
+
+/**
+ * Who decides `pi select`, `pi reject` and `sprint accept`. `maybe` is `verifiedMaybe`: false is the
+ * bus path as before (a registered human, or `bus.refusal`), and nothing is read. True is the GitHub
+ * path only: a bus human decides nothing there, whatever this checkout's lodestar.yaml says.
+ */
+export async function fileDecider(
+  maybe: boolean,
+  bus: { id: string; human: boolean; refusal: string },
+  ask: { kind: 'pi' | 'sprint'; id: string; approve: boolean; partial?: boolean },
+  steer: () => Promise<Steering>,
+  env: SteerEnv,
+): Promise<Decider> {
+  if (!maybe) return bus.human ? { ok: true, by: bus.id } : { ok: false, reason: bus.refusal };
+  if (ask.partial) return { ok: false, reason: PARTIAL_REFUSAL };
+  const d = await githubFileDecision(await steer(), env, ask.kind, ask.id, `${FILE_DIR[ask.kind]}/${ask.id}.yaml`, ask.approve);
+  return d.ok ? { ok: true, by: d.by, from: fieldText(d.url, 200) } : d;
+}
+
+/** The note a PI or sprint file keeps: where the decision was made on GitHub, then what was typed. */
+export function decisionNote(from: string | undefined, typed: string | undefined): string | undefined {
+  return from ? `decided on GitHub: ${from}${typed ? `; ${typed}` : ''}` : typed;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Rejecting a post on the bus
 
 /**
- * In verified mode an agent may record a post's rejection on the bus only when the newest counted
+ * In verified mode an agent may record a post's rejection on the bus only when main's setup is on,
+ * the decisions issue was read with an account agents don't share (`ok`), and the newest counted
  * line about that post, written after it was queued, is a hold: the bus act then records a no a
- * listed login already gave, so it can only narrow.
+ * listed login already gave, so it can only narrow. With a shared read the line may be an agent's,
+ * and a rejection, unlike a hold, does not end when verified mode is turned off: it is refused.
+ * The post id comes from a bus record, so the comment line shows it only when it is a plain post
+ * id (`commentId`, decisions 0072 and 0074).
  */
 export function githubRejectVerdict(s: Steering, post: Pick<QueuedPost, 'id' | 'queuedAt'>, ids: readonly string[]): ({ ok: true; said: Said } | { ok: false }) & { reason: string } {
+  const how = `${VERIFIED_NOTE}. Rejecting a post on the bus records a hold a listed login gave with a comment line \`post ${commentId(post.id)}: hold\` on the decisions issue`;
   const why = routeUnavailable(s);
-  const how = `${VERIFIED_NOTE}. Rejecting a post on the bus records a hold a listed login gave with a comment line \`post ${post.id}: hold\` on the decisions issue`;
-  if (why) return { ok: false, reason: `${how}, which can't be read now: ${why}` };
+  if (why) return { ok: false, reason: `${how}, which can't be read now: ${why}. Nothing was written` };
+  if (s.setup.state !== 'on' || s.read?.state !== 'ok') return { ok: false, reason: `${how}, and ${NOT_OK}: the hold itself still stops the post. Nothing was written` };
   const said = postSay(s, post, ids);
-  if (said?.route.kind === 'post' && !said.route.approve) return { ok: true, said, reason: `held on GitHub by ${said.login} (${said.url})` };
-  return { ok: false, reason: `${how}, and the newest line that counts for this post is not a hold` };
+  if (said && !widens(said.route)) return { ok: true, said, reason: `held on GitHub by ${byWhom(said)}` };
+  return { ok: false, reason: `${how}, and the newest line that counts for this post is not a hold. Nothing was written` };
+}
+
+/** Who decided a rejection an agent recorded: the listed login and its comment, as read in this run. */
+export interface Authority {
+  login: string;
+  url: string;
+}
+
+export type Rejected = { ok: true; post: QueuedPost; authority: Authority } | { ok: false; reason: string };
+
+/**
+ * `posts reject` on the GitHub path: record on the bus the rejection of a post a listed login holds.
+ * It can only reject, and only after `githubRejectVerdict` passed; every other case returns the
+ * refusal and writes nothing. The record keeps the agent that ran the command as `decidedBy` (the
+ * actor). The authority is returned from the counted line held in memory; the record's `reason`
+ * starts with it in fixed form for a reader, and no code reads it back (a field of its own is
+ * OPP-0173). A post's rejection is a human's act on the bus (`decideTransition`), so this one
+ * call, whose verdict is always `reject`, is made with the human role.
+ */
+export function rejectOnHold(repo: string, agent: Agent, s: Steering, view: BusView, id: string, typed?: string): Rejected {
+  const target = listPosts(view).find((p) => p.id === id);
+  if (!target) return { ok: false, reason: `no queued post ${id}` };
+  const held = githubRejectVerdict(s, target, busPostIds(view));
+  if (!held.ok) return held;
+  const post = decidePost(repo, { ...agent, role: 'human' }, id, 'reject', typed ? `${held.reason}; ${typed}` : held.reason);
+  return { ok: true, post, authority: { login: held.said.login, url: held.said.url } };
+}
+
+/**
+ * The lines printed under a decided post's first line, for both paths of `posts approve` and
+ * `posts reject`: who recorded and who decided, when the decision came from GitHub (`authority`,
+ * never parsed from the record's `reason`), and the one line saying an earlier send may already be
+ * out, when a run had taken a post that is now rejected.
+ */
+export function decidedNotes(post: Pick<QueuedPost, 'state' | 'decidedBy' | 'sending'>, authority?: Authority): string[] {
+  const lines: string[] = [];
+  if (authority) lines.push(`recorded by ${fieldText(post.decidedBy)}; decided on GitHub by ${byWhom(authority)}`);
+  // A run had taken this post: rejecting it stops every later run, but that one send may be out.
+  const taken = post.state === 'rejected' ? rejectedLockNote(post) : undefined;
+  if (taken) lines.push(taken);
+  return lines;
 }

@@ -51,7 +51,7 @@ import { logEvent, SEVERITIES, type Severity } from './bus/events.ts';
 import { Cap, UNITS, describeCap, describeTotals, fileCap, liftPause, pickupVerdict, recordSpend, setCap, spendStatus, type SpendStatus, type Unit } from './bus/spend.ts';
 import { decidePost, DuplicateRef, heldSince, kindOf, listPosts, recordText, markPublished, queuePost, recordLegal, type QueuedPost } from './bus/posts.ts';
 import { adapterFor, loadPublishConfig } from './publish/config.ts';
-import { approveVerdict, duePosts, heldNote, isHumanActor, legalCleared, legalGateFor, legalRecordVerdict, legalState, lockNote, rejectedLockNote, scheduleProblem, stuckPosts } from './publish/rules.ts';
+import { approveVerdict, duePosts, heldNote, isHumanActor, legalCleared, legalGateFor, legalRecordVerdict, legalState, lockNote, scheduleProblem, stuckPosts } from './publish/rules.ts';
 import { describeResult, heldSummary, runDue, runExitCode, shownChannel, shownId } from './publish/run.ts';
 import { serve, snapshotOnce, writeSnapshot } from './warroom/server.ts';
 import { githubSlugSources, readLive } from './warroom/sources.ts';
@@ -72,11 +72,11 @@ import { DOCS_HELP, docsCommand } from './docs/cli.ts';
 import { reap, DEFAULT_ARCHIVE_DAYS, DEFAULT_GRACE_HOURS, DEFAULT_SIGNAL_DAYS, MIN_SIGNAL_DAYS, KEEP_PERIODS } from './bus/reaper.ts';
 import { dispatchState, effectiveLimit, loadDispatchConfig } from './dispatch/config.ts';
 import { dispatchPass, passLine, resetSlot } from './dispatch/dispatch.ts';
-import { checkoutOf, githubFileDecision, githubRejectVerdict, githubReleaseVerdict, githubWorkVerdict } from './autonomy/github-decisions.ts';
+import { checkoutOf, decidedNotes, decisionNote, fileDecider, once, quickWork, rejectOnHold, releaseDecision, verifiedMaybe, workDecision } from './autonomy/github-decisions.ts';
 import { busPostIds, headingUnknownLine, pickupPause, sendHold, steerSetup, steeredHeading, steeredPublish, steeringFor, type Steering } from './autonomy/steer.ts';
 import { describePull, plansWaiting, pullRefusal, steerPull } from './autonomy/steer-pull.ts';
 import { DISPATCH_CMD_ENV, DryRunLauncher, configuredLauncher } from './dispatch/launcher.ts';
-import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, releaseVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
+import { CHECKS, HOLDABLE_CHECKS, LEVELS, MODES, currentPolicy, describe, mergeVerdict, selectVerdict, setLevel, workVerdict, type Check, type HoldableCheck, type Mode, type Policy } from './autonomy/policy.ts';
 
 const HELP = `lodestar — Opportunity Matrix + agent coordination
 
@@ -264,6 +264,11 @@ const errorText = (message: string) => `error: ${message}`.split('\n').map((line
 function fail(message: string): never {
   console.error(errorText(message));
   process.exit(1);
+}
+
+/** A decision that passed, or the command fails with its reason. */
+function passed<T extends { ok: true }>(r: T | { ok: false; reason: string }): T {
+  return r.ok ? r : fail(r.reason);
 }
 
 const ago = (iso: string) => {
@@ -538,6 +543,7 @@ async function describeVerified(repo: string): Promise<string | null> {
       ? `  steering by reply: comment lines \`post ID: hold\`, \`pickup: pause\`, \`pickup: resume\`, \`heading: ...\` on issue #${cfg.decisionsIssue} (docs/autonomy.md "Steering by reply").`
       : `  steering by reply: off until humans.decisions_issue is set.`,
     `  work orders, releases, PI and sprint decisions: comment lines \`order OPP-XXXX: Approved\`, \`release <full HEAD sha>: Approved\`, \`pi PI-NN: Approved\`, \`sprint SPRINT-NN: Approved\` on the decisions issue (decision 0070).`,
+    `  rejecting a post: \`lodestar posts reject\` records a hold a listed login gave (\`post ID: hold\`), only from a read with an account agents don't share (decision 0070).`,
     `  the legal gate, the spend cap and its lift, and Observatory commands have no GitHub route yet (OPP-0149). The way out is always humans.verified: false in ${CONFIG_FILE} on main.`,
   ];
   const pin = repositoryPinWarning(cfg);
@@ -630,16 +636,19 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
       const agent = deciderOf(repo, requireAgent(repo), verified);
       let v: { ok: boolean; reason: string };
       switch (check) {
-        case 'work':
-          // In verified mode only a GitHub `order` line orders work (decision 0070).
-          v = verified ? githubWorkVerdict(policy, agent, await steering(repo), flags.opp as string | undefined) : workVerdict(policy, agent, { opp: flags.opp as string | undefined, messages: flags.opp ? thread(view, flags.opp as string) : [], humans });
+        case 'work': {
+          // In verified mode only a GitHub `order` line orders work (decision 0070). The decisions
+          // issue is read once, for the order and for the pickup pause.
+          const read = once(() => steering(repo));
+          v = await workDecision({ verified }, policy, agent, read, { opp: flags.opp as string | undefined, messages: flags.opp ? thread(view, flags.opp as string) : [], humans });
           // The spend cap pauses pickup whatever the level says, and an order does not lift it.
           if (v.ok) {
             const holds = flags.opp ? listClaims(view).some((c) => c.opp === flags.opp && c.agent === agent.id) : false;
-            const pickup = pickupVerdict(spendStatus(repo, view, humans), agent, { holds, steer: pickupPause(await steering(repo)) });
+            const pickup = pickupVerdict(spendStatus(repo, view, humans), agent, { holds, steer: pickupPause(await read()) });
             if (!pickup.ok) v = pickup;
           }
           break;
+        }
         case 'select': {
           v = selectVerdict(policy);
           const id = flags.opp as string | undefined;
@@ -728,7 +737,7 @@ async function autonomy(repo: string, sub: string | undefined, positionals: stri
         }
         case 'release':
           // In verified mode a `release <HEAD sha>: Approved` line approves this clean checkout (decision 0070).
-          v = verified ? githubReleaseVerdict(policy, agent, await steering(repo), checkoutOf(repo)) : releaseVerdict(policy, agent);
+          v = await releaseDecision(verified, policy, agent, () => steering(repo), () => checkoutOf(repo));
           break;
         case 'publish': {
           const id = (flags.post as string) ?? fail('autonomy check publish needs --post ID');
@@ -1279,24 +1288,24 @@ async function main(argv: string[]) {
           fail(`the bus could not be read, so it cannot be checked that a human is deciding. Nothing was written.`);
         }
         // In verified mode the decision is a listed login's `pi PI-NN:` line on GitHub (decision 0070), recorded by any agent.
-        let by = agent.id;
-        let from: string | undefined;
-        if (verifiedConfig(repo)) {
-          if (flags.only !== undefined || flags.drop !== undefined) fail('in verified mode a PI is selected whole from its GitHub line: --only and --drop are refused. Nothing was written');
-          const d = await githubFileDecision(await steering(repo), steerEnvOf(repo), 'pi', id, `matrix/pis/${id}.yaml`, sub === 'select');
-          if (!d.ok) fail(d.reason);
-          by = d.by;
-          from = d.url;
-        } else if (!isHumanActor(agent, humansOf(view))) {
-          fail(`only a human can ${sub} a PI. An agent never decides one: when the human has decided, carry it in a PR that quotes the decision and where it was made (matrix/README.md, "PI proposals").`);
-        }
+        // Which path decides is main's verified mode as last fetched, not only this checkout's (`verifiedMaybe`).
+        const decider = passed(
+          await fileDecider(
+            verifiedMaybe(repo),
+            { id: agent.id, human: isHumanActor(agent, humansOf(view)), refusal: `only a human can ${sub} a PI. An agent never decides one: when the human has decided, carry it in a PR that quotes the decision and where it was made (matrix/README.md, "PI proposals").` },
+            { kind: 'pi', id, approve: sub === 'select', partial: flags.only !== undefined || flags.drop !== undefined },
+            () => steering(repo),
+            steerEnvOf(repo),
+          ),
+        );
+        const by = decider.by;
         const file = join(repo, PI_DIR, `${id}.yaml`);
         if (!existsSync(file)) fail(`${PI_DIR}/${id}.yaml is not on this checkout`);
         const loaded = loadPis(repo);
         const opps = matrixOrDie(repo);
         const problems = [...loaded.errors, ...checkPis(loaded.pis, opps.map((o) => o.id))];
         if (problems.length) fail(`a PI file is invalid (run \`lodestar validate\`); nothing was written:\n  ${errorLines(problems)}`);
-        const note = oneLine(from ? `decided on GitHub: ${from}${flags.note ? `; ${flags.note}` : ''}` : (flags.note ?? ''));
+        const note = oneLine(decisionNote(decider.from, flags.note) ?? '');
         // The note goes into a tracked, public file.
         let matcher: RegExp | null;
         try {
@@ -1324,7 +1333,7 @@ async function main(argv: string[]) {
           });
           for (const f of flips) writeFileSync(f.path, f.text);
           writeFileSync(file, r.piText);
-          console.log(`${id}: selected by ${agent.id} on ${on}: ${r.chosen.join(', ')}`);
+          console.log(`${id}: selected by ${by} on ${on}: ${r.chosen.join(', ')}`);
           console.log(r.flip.length ? `  scored -> selected: ${r.flip.join(', ')} (the status line only)` : '  every chosen item was already selected; no item file changed');
           console.log(`Commit ${PI_DIR}/${id}.yaml and the item files in a PR; it reaches main through the review gate.`);
           return;
@@ -1394,21 +1403,21 @@ async function main(argv: string[]) {
           fail('the bus could not be read, so it cannot be checked that a human is deciding. Nothing was written.');
         }
         // In verified mode the decision is a listed login's `sprint SPRINT-NN: Approved` line on GitHub (decision 0070).
-        let by = agent.id;
-        let from: string | undefined;
-        if (verifiedConfig(repo)) {
-          const d = await githubFileDecision(await steering(repo), steerEnvOf(repo), 'sprint', id, `matrix/sprints/${id}.yaml`, true);
-          if (!d.ok) fail(d.reason);
-          by = d.by;
-          from = d.url;
-        } else if (!isHumanActor(agent, humansOf(view))) {
-          fail('only a human can accept a sprint. An agent never decides one: when the human has decided, carry it in a PR that quotes the decision and where it was made (matrix/README.md, "Sprints and burndown").');
-        }
+        // Which path decides is main's verified mode as last fetched, not only this checkout's (`verifiedMaybe`).
+        const decider = passed(
+          await fileDecider(
+            verifiedMaybe(repo),
+            { id: agent.id, human: isHumanActor(agent, humansOf(view)), refusal: 'only a human can accept a sprint. An agent never decides one: when the human has decided, carry it in a PR that quotes the decision and where it was made (matrix/README.md, "Sprints and burndown").' },
+            { kind: 'sprint', id, approve: true },
+            () => steering(repo),
+            steerEnvOf(repo),
+          ),
+        );
+        const by = decider.by;
         const file = join(repo, SPRINT_DIR, `${id}.yaml`);
         if (!existsSync(file)) fail(`${SPRINT_DIR}/${id}.yaml is not on this checkout`);
         sprintsOrDie(matrixOrDie(repo));
-        const typed = publicText(flags.note, 'note');
-        const note = from ? `decided on GitHub: ${from}${typed ? `; ${typed}` : ''}` : typed;
+        const note = decisionNote(decider.from, publicText(flags.note, 'note'));
         const on = dayFlag();
         const r = planAcceptance(readFileSync(file, 'utf8'), { by, on, note });
         if (!r.ok) fail(`${id} was not accepted; nothing was written:\n  ${r.problems.join('\n  ')}`);
@@ -1594,8 +1603,9 @@ async function main(argv: string[]) {
       if (gated.wait !== undefined) fail(`${gated.wait} \`quick\` cannot take work while the policy is unproven.`);
       const { humans, policy: quickPolicy } = gated;
       const who = deciderOf(repo, currentAgent(repo) ?? { id: 'unregistered', role: 'builder' as const }, gated.verified);
-      const work = withVerifiedNote(repo, workVerdict(quickPolicy, who, { humans }));
-      if (!work.ok) fail(`${work.reason} \`quick\` cannot take work on its own here: ask the human to create the item and send you an \`order\` for it, then \`lodestar claim\` it.`);
+      // The refusal's words follow main's verified mode (`gated.verified`), not this checkout's; no order line is read.
+      const work = quickWork(gated.verified, quickPolicy, who, humans);
+      if (!work.ok) fail(work.reason);
       // A quick item is a pickup like any other, so the spend pause stops it too.
       const pickup = pickupVerdict(spendStatus(repo, view, humans), who, { steer: pickupPause(await steering(repo)) });
       if (!pickup.ok) fail(pickup.reason);
@@ -1678,14 +1688,18 @@ async function main(argv: string[]) {
       const humans = gated.wait === undefined ? gated.humans : decidingHumans(repo, view);
       const policy = gated.wait === undefined ? gated.policy : currentPolicy(repo, view, humans);
       // In verified mode a bus identity with the human role is judged as an agent here (decision 0049).
-      const decider = deciderOf(repo, agent, gated.wait === undefined ? gated.verified : undefined);
-      // Verified mode is main's (decision 0071), never this checkout's. With `--for-human` the work verdict is not used, so the decisions issue is not read.
-      const work = gated.wait === undefined && gated.verified && !forHuman ? githubWorkVerdict(policy, decider, await steering(repo), oppId) : workVerdict(policy, decider, { opp: oppId, messages: view ? thread(view, oppId) : [], humans });
+      const verified = gated.wait === undefined ? gated.verified : undefined;
+      const decider = deciderOf(repo, agent, verified);
+      // Verified mode is main's (decision 0071), never this checkout's: there only a GitHub `order` line orders work
+      // (decision 0070). With `--for-human` the work verdict is not used, so the decisions issue is not read for it.
+      // It is read once, for the order and for the pickup pause.
+      const read = once(() => steering(repo));
+      const work = await workDecision({ verified, unused: forHuman }, policy, decider, read, { opp: oppId, messages: view ? thread(view, oppId) : [], humans });
       if (!work.ok && !forHuman) fail(work.reason);
       // The weekly spend cap: no new self-claim while pickup is paused, `--steal` included. A claim
       // this agent already holds is a heartbeat, and stays allowed.
       const holds = view ? listClaims(view).some((c) => c.opp === oppId && c.agent === agent.id) : false;
-      const pickup = pickupVerdict(spendStatus(repo, view, humans), decider, { holds, forHuman, steer: pickupPause(await steering(repo)) });
+      const pickup = pickupVerdict(spendStatus(repo, view, humans), decider, { holds, forHuman, steer: pickupPause(await read()) });
       if (!pickup.ok) fail(pickup.reason);
       const planMode = policy.checks.plan;
       const c = claim(repo, agent, oppId, branchFor(oppId, opp.title), { steal: flags.steal, note: flags.note, forHuman });
@@ -2217,13 +2231,17 @@ async function main(argv: string[]) {
           const humans = decidingHumans(repo, view);
           // Identities are declared, not authenticated: the human role only counts for an identity registered as a human.
           const actor: Agent = isHumanActor(agent, humans) || agent.role !== 'human' ? agent : { ...agent, role: 'builder' };
-          if (sub === 'reject' && verifiedConfig(repo)) {
-            // Verified mode (decision 0070): the bus act only records a hold a listed login gave on GitHub.
-            const target = listPosts(view).find((x) => x.id === id) ?? fail(`no post ${id}`);
-            const held = githubRejectVerdict(await steering(repo), target, busPostIds(view));
-            if (!held.ok) fail(held.reason);
-            show(decidePost(repo, { ...agent, role: 'human' }, id, 'reject', `${held.reason}${flags.reason ? `; ${flags.reason}` : ''}`));
-            return;
+          // Both paths print through this: the post, who recorded and who decided when that came from
+          // GitHub, and the one line saying an earlier send may already be out (`decidedNotes`).
+          const shownDecided = (p: QueuedPost, authority?: Parameters<typeof decidedNotes>[1]) => {
+            show(p);
+            for (const line of decidedNotes(p, authority)) console.log(line);
+          };
+          if (sub === 'reject' && verifiedMaybe(repo)) {
+            // Verified mode (decision 0070), in this checkout or in main as last fetched: the bus act
+            // only records a hold a listed login gave on GitHub, and nobody on the bus rejects as a human.
+            const done = passed(rejectOnHold(repo, agent, await steering(repo), view, id, flags.reason));
+            return shownDecided(done.post, done.authority);
           }
           if (actor !== agent && sub === 'reject') {
             fail(`${agent.id} declares the human role but is not registered as a human on the bus (\`lodestar hello --role human\`); only a human rejects a post`);
@@ -2233,11 +2251,7 @@ async function main(argv: string[]) {
             const base = () => publishInVerified(repo, policy, config, p, approveVerdict(policy, config, deciderOf(repo, agent), p, Date.now(), humans));
             return steer ? steeredPublish(steer, { policy, config, agent: deciderOf(repo, agent), post: p, postIds: busPostIds(view), humans }, base) : base();
           });
-          show(decided);
-          // A run had taken this post: rejecting it stops every later run, but that one send may be out.
-          const taken = decided.state === 'rejected' ? rejectedLockNote(decided) : undefined;
-          if (taken) console.log(taken);
-          return;
+          return shownDecided(decided);
         }
         case 'due': {
           const all = listPosts(fetchBus(repo));
