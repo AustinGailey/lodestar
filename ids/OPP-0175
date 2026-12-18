@@ -1,0 +1,6 @@
+{
+  "id": "OPP-0175",
+  "agent": "builder-0119",
+  "title": "Verified decision lines: check the decided file against main, answer the new line kinds in steer pull, and skip the read when a check is auto",
+  "at": "2026-12-18T20:37:01.738Z"
+}
