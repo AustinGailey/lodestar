@@ -23,7 +23,8 @@ post.
   is bounded at 200 characters, every other field at 100, the quoted schedule of an unreadable time at 40.
 - **Only what is printed changes.** Every rule still compares the raw fields, so no verdict changes.
 - **A comment line names a post only when its id is a plain post id** (`commentId`, the test
-  `publishedCommand` uses). Any other id prints as the word `ID`.
+  `publishedCommand` uses). Any other id prints as the word `ID`. This covers the send step
+  (`sendHold`) and the publish check (`steeredPublish`).
 - **A post's body is printed behind the gutter** (`   │ `, the one `inbox` uses) by `bodyLines` in
   `src/bus/render.ts`: hidden characters are shown as tokens, and at a known terminal width each
   line wraps behind the gutter. The `HELD:` and `SENDING:` notes are never behind it, so no body

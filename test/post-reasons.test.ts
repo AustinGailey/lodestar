@@ -14,7 +14,7 @@ import { resolve } from '../src/autonomy/policy.ts';
 import { parsePublish } from '../src/publish/config.ts';
 import { approveVerdict, legalCleared, legalRecordVerdict, scheduleProblem, sendVerdict } from '../src/publish/rules.ts';
 import { describeResult } from '../src/publish/run.ts';
-import { sendHold, type Steering } from '../src/autonomy/steer.ts';
+import { sendHold, steeredPublish, type Steering } from '../src/autonomy/steer.ts';
 import { postHandle } from '../src/autonomy/routes.ts';
 import { makeRemote } from './helpers.ts';
 
@@ -168,6 +168,26 @@ test('a hold on GitHub: the comment line in the reason names the post only when 
   assert.match(hostile!.reason, /`post ID: Approved` on issue #7 releases it$/);
   assert.doesNotMatch(hostile!.reason, /p1|lodestar posts approve|p9/, hostile!.reason);
   assert.deepEqual(hostile!.reason.match(/`[^`]*`/g), ['`post ID: ...`', '`post ID: Approved`'], 'the only code spans are this code\'s own');
+
+  // The same two comment lines in the publish check (`steeredPublish`), for a queued post: a hold
+  // by handle, and with no comment at all the line that says how a listed login passes it.
+  const human = resolve({ level: 'guided', checks: { publish: 'human' } }, 'file');
+  const queued = post({ id: bad, queuedAt });
+  const judge = (comments: (typeof hold)[]) =>
+    steeredPublish({ ...steering, read: { ...steering.read!, comments } }, { policy: human, config: parsePublish({}), agent: approver, post: queued, postIds: [bad], now: NOW }, () => ({ ok: false, reason: 'base' }));
+  const heldQueued = judge([byHandle]);
+  assert.equal(heldQueued.ok, false);
+  assert.match(heldQueued.reason, /^held on GitHub: `post ID: \.\.\.` by octocat .*, so it is not published\. /);
+  const waits = judge([]);
+  assert.equal(waits.ok, false);
+  assert.match(waits.reason, /a listed login can pass it with a comment line `post ID: Approved` on issue #7$/);
+  for (const v of [heldQueued, waits]) {
+    assert.doesNotMatch(v.reason, /p1|lodestar posts approve|p9/, v.reason);
+    for (const span of v.reason.match(/`[^`]*`/g) ?? []) assert.match(span, /^`post ID: (\.\.\.|Approved)`$/, v.reason);
+  }
+  // A plain id shows in both, as before.
+  const plainQueued = steeredPublish(steering, { policy: human, config: parsePublish({}), agent: approver, post: post({ id, queuedAt }), postIds: [id], now: NOW }, () => ({ ok: false, reason: 'base' }));
+  assert.match(plainQueued.reason, new RegExp(`^held on GitHub: \`post ${id}: \\.\\.\\.\` by octocat `));
 });
 
 test('bodyLines: every line of a body sits behind the gutter, hidden characters are shown, long lines wrap behind it', () => {
