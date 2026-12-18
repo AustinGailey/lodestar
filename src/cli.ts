@@ -33,7 +33,7 @@ import { nextReady, pickVerdict } from './matrix/next.ts';
 import { buildDashboard, type DashboardInputs, type Privacy } from './dashboard/model.ts';
 import { renderDashboard } from './dashboard/render.ts';
 import { HistoryError, SPRINT_DIR, SPRINT_ID, buildBurndown, checkSprints, loadSprints, nextSprintId, planAcceptance, planDraft, readHistory, renderBurndown } from './matrix/sprint.ts';
-import { errorLines, nameText, safeLine } from './untrusted.ts';
+import { errorLines, issueList, nameText, safeLine, yamlErrorText } from './untrusted.ts';
 import { PI_DIR, PI_ID, buildProposal, checkPis, describeProposal, loadPis, nextPiId, oneLine, planRejection, planSelection, renderProposal, selectItemText } from './matrix/pi.ts';
 import { CONFIG_FILE, Heading, currentHeading, describeHeading, fileHeading, setHeading, unknownIds } from './matrix/heading.ts';
 import { closedOnMain, matrixOnMain, statusOnMain } from './matrix/durable.ts';
@@ -1082,7 +1082,7 @@ async function main(argv: string[]) {
       process.stdout.write(flags.json ? JSON.stringify(countdown, null, 2) + '\n' : renderCountdown(countdown));
       if (dueCheck) {
         const problems = checkCountdown(countdown);
-        if (problems.length) fail(`${problems.length} date problem(s):\n  ${problems.join('\n  ')}`);
+        if (problems.length) fail(`${problems.length} date problem(s):\n  ${errorLines(problems)}`);
       }
       return;
     }
@@ -1293,7 +1293,7 @@ async function main(argv: string[]) {
             return console.log(`${id}: rejected by ${agent.id} on ${on}. No item was touched. Commit ${PI_DIR}/${id}.yaml in a PR.`);
           }
           const r = planSelection(piText, opps, { by: agent.id, on, note, only: ids(flags.only), drop: ids(flags.drop) });
-          if (!r.ok) fail(`${id} was not selected; nothing was written:\n  ${r.problems.join('\n  ')}`);
+          if (!r.ok) fail(`${id} was not selected; nothing was written:\n  ${errorLines(r.problems)}`);
           // Every new text is worked out before the first write, so a refusal leaves the tree as it was.
           const flips = r.flip.map((opp) => {
             const path = join(repo, MATRIX_DIR, `${opp}.yaml`);
@@ -1465,10 +1465,10 @@ async function main(argv: string[]) {
       try {
         raw = YAML.parse(readFileSync(resolvePath(from), 'utf8'));
       } catch (e) {
-        fail(`could not read the proposal ${from}: ${(e as Error).message.split('\n')[0]}`);
+        fail(`could not read the proposal ${from}: ${yamlErrorText(e)}`);
       }
       const parsed = ScoreProposal.safeParse(raw);
-      if (!parsed.success) fail(`the proposal is invalid:\n  ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('\n  ')}`);
+      if (!parsed.success) fail(`the proposal is invalid:\n  ${parsed.error.issues.map((i) => issueList([i])).join('\n  ')}`);
       const proposal = parsed.data;
       const calibration = calibrate(buildVelocity(opps, Date.now()), proposal.effort.raw, { type: opp.type, pillar: opp.pillar });
       const decision = decide(proposal, {
@@ -1476,7 +1476,7 @@ async function main(argv: string[]) {
         refExists: (ref, form) =>
           form === 'opp' ? opps.some((o) => o.id === ref) : form === 'bus' ? view.exists(`messages/${ref.slice('bus:'.length)}.md`) : form === 'path' ? existsSync(join(repo, ref)) : true,
       });
-      if (decision.kind === 'invalid') fail(`the proposal is invalid; nothing was written:\n  ${decision.problems.join('\n  ')}`);
+      if (decision.kind === 'invalid') fail(`the proposal is invalid; nothing was written:\n  ${errorLines(decision.problems)}`);
 
       // What `score` writes is public: the rationale goes into a tracked file, a question onto the bus.
       let matcher: RegExp | null;

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import YAML from 'yaml';
 import { CONFIG_FILE } from '../autonomy/policy.ts';
 import { day } from './schema.ts';
-import { pathText, quoted } from '../untrusted.ts';
+import { pathText, quoted, yamlErrorText } from '../untrusted.ts';
 
 export interface MilestonesResult {
   /** The well-formed entries. Bad ones are left out and reported in `errors`. */
@@ -46,7 +46,7 @@ export function loadMilestones(repo: string): MilestonesResult {
   try {
     doc = YAML.parse(readFileSync(file, 'utf8')) as { milestones?: unknown } | null;
   } catch (e) {
-    return { milestones: {}, errors: [`${CONFIG_FILE}: invalid YAML: ${(e as Error).message.split('\n')[0]}`] };
+    return { milestones: {}, errors: [`${CONFIG_FILE}: invalid YAML: ${yamlErrorText(e)}`] };
   }
   return parseMilestones(doc?.milestones);
 }

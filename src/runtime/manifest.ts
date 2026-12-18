@@ -7,6 +7,7 @@
  */
 import YAML from 'yaml';
 import { z } from 'zod';
+import { issueList } from '../untrusted.ts';
 
 /** Lowercase snake_case: valid as an MCP tool name everywhere and never rewritten by a host. */
 const Name = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/, 'use lowercase letters, digits and _ (start with a letter, 48 at most)');
@@ -46,7 +47,7 @@ export const BuddyManifestSchema = z
 export type BuddyManifest = z.infer<typeof BuddyManifestSchema>;
 
 const explain = (what: string, err: z.ZodError) =>
-  new Error(`${what} is not valid: ${err.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')}`);
+  new Error(`${what} is not valid: ${issueList(err.issues)}`);
 
 export function parseBuddyManifest(yamlText: string, what = 'Buddy manifest'): BuddyManifest {
   const parsed = BuddyManifestSchema.safeParse(YAML.parse(yamlText));

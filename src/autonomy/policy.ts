@@ -19,6 +19,7 @@ import { BusConflict, transact, type BusView } from '../bus/bus.ts';
 import { identityOf, requireHuman, RoleUnknown, type Agent } from '../bus/agents.ts';
 import { stampOf } from '../bus/events.ts';
 import type { Message } from '../bus/messages.ts';
+import { issueList, yamlErrorText } from '../untrusted.ts';
 
 export const CHECKS = ['work', 'select', 'plan', 'merge', 'release', 'publish'] as const;
 export type Check = (typeof CHECKS)[number];
@@ -119,7 +120,13 @@ export const CONFIG_FILE = 'lodestar.yaml';
 export function fileSettings(repo: string): Settings | null {
   const file = join(repo, CONFIG_FILE);
   if (!existsSync(file)) return null;
-  const doc = YAML.parse(readFileSync(file, 'utf8')) as { autonomy?: unknown } | null;
+  let doc: { autonomy?: unknown } | null;
+  try {
+    doc = YAML.parse(readFileSync(file, 'utf8')) as { autonomy?: unknown } | null;
+  } catch (e) {
+    // The parser's own message runs over several lines and quotes the file.
+    throw new Error(`${CONFIG_FILE}: invalid YAML: ${yamlErrorText(e)}`);
+  }
   if (!doc?.autonomy) return null;
   return parseAutonomy(doc.autonomy);
 }
@@ -127,7 +134,7 @@ export function fileSettings(repo: string): Settings | null {
 /** The `autonomy:` key, validated. Throws, saying why (`where` names the file), when it is invalid. */
 export function parseAutonomy(raw: unknown, where: string = CONFIG_FILE): Settings {
   const parsed = Settings.safeParse(raw);
-  if (!parsed.success) throw new Error(`${where}: autonomy is invalid: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
+  if (!parsed.success) throw new Error(`${where}: autonomy is invalid: ${issueList(parsed.error.issues)}`);
   const problem = validateSettings(parsed.data);
   if (problem) throw new Error(`${where}: ${problem}`);
   return parsed.data;

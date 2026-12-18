@@ -1,0 +1,27 @@
+id: OPP-0156
+title: Signals, review, dispatch, publish, humans and Observatory readers print
+  schema and YAML errors on one safe line
+type: build
+pillar: security-stability
+status: candidate
+summary: "OPP-0141 routed the planner checks and the heading, autonomy, spend,
+  channels, milestones, rationale-legacy and runtime-manifest readers through
+  src/untrusted.ts (issueList, yamlErrorText, errorLines). The same raw pattern
+  (a zod issue path and message, or the first line of a parser error, joined
+  straight into a thrown or printed line) is left in readers that item did not
+  name: the review, dispatch, publish and humans config readers, the Observatory
+  project, portfolio and settings readers, and the runtime dispatcher's input
+  check. Also left: YAML.parse with no catch in parseBuddyManifest and
+  parseSkillManifest (the parser's multi-line message, which quotes the file, is
+  thrown as it is); loadChannels, which throws on an unresolved alias in
+  channels.yaml although it promises errors instead of a throw (the alias is
+  only resolved at toJS, after the doc.errors check); and the bus-read lines
+  that keep the first line of an error raw (spend records, signals, warnings on
+  stderr). Route each through the helpers, with a hostile-key and a hostile-YAML
+  test per reader, each proven by reverting the line. Several of these files sit
+  in areas other items hold, so check claims and open PRs first."
+source:
+  - OPP-0141
+depends_on: []
+agent_mode: agent+review
+acceptance: []

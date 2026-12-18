@@ -14,6 +14,7 @@ import YAML from 'yaml';
 import type { z } from 'zod';
 import { linkedinConfigErrors } from './linkedin.ts';
 import { facebookConfigErrors, instagramConfigErrors } from './meta.ts';
+import { issueText, yamlErrorText } from '../untrusted.ts';
 import { CHANNEL_ID, Channel, PLATFORMS, type ChannelStatus, type Platform } from './types.ts';
 
 export const CHANNELS_FILE = 'channels.yaml';
@@ -39,7 +40,8 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 /**
  * Schema issues as plain `field message` strings. A union (the adapter) reports the branch that
  * got furthest, so a bad `token_env` is named instead of "Invalid input". Values are never echoed:
- * a secret pasted where a variable name belongs must not travel into a report.
+ * a secret pasted where a variable name belongs must not travel into a report. An unknown key is
+ * the file's own text, so it is quoted and bounded (`issueText`).
  */
 function issuesOf(issues: readonly z.core.$ZodIssue[], prefix: PropertyKey[] = []): string[] {
   return issues.flatMap((i) => {
@@ -48,7 +50,7 @@ function issuesOf(issues: readonly z.core.$ZodIssue[], prefix: PropertyKey[] = [
       const branch = i.errors.find((b) => b.some((x) => x.path.length > 0)) ?? i.errors.at(-1)!;
       return issuesOf(branch, path);
     }
-    return [`${path.map(String).join('.') || '(entry)'} ${i.message}`];
+    return [`${path.map(String).join('.') || '(entry)'} ${issueText(i)}`];
   });
 }
 
@@ -86,7 +88,7 @@ export function loadChannels(repo: string): { channels: Channel[]; errors: strin
   if (!existsSync(file)) return { channels: [], errors: [] };
   const doc = YAML.parseDocument(readFileSync(file, 'utf8'));
   // Only the first line of a parser message: the rest quotes the file.
-  if (doc.errors.length) return { channels: [], errors: doc.errors.map((e) => `${CHANNELS_FILE}: invalid YAML: ${e.message.split('\n')[0]}`) };
+  if (doc.errors.length) return { channels: [], errors: doc.errors.map((e) => `${CHANNELS_FILE}: invalid YAML: ${yamlErrorText(e)}`) };
   const root = doc.toJS() as unknown;
   if (root === null || root === undefined) return { channels: [], errors: [] };
   if (typeof root !== 'object' || Array.isArray(root)) return { channels: [], errors: [`${CHANNELS_FILE}: expected a \`channels:\` list at the top`] };
